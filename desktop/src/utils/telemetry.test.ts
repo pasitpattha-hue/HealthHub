@@ -68,14 +68,14 @@ describe('HealthHub formatting & parsers', () => {
     expect(workouts[0].elevation).toBe(420);
     expect(workouts[0].gctMs).toBe(245);
 
-    const bodyCols = new Array(38).fill('');
+    const bodyCols = Array.from({ length: 38 }, () => '');
     bodyCols[0] = 'Date';
     bodyCols[1] = 'Source';
     bodyCols[2] = 'Weight';
     bodyCols[5] = 'SMM';
     bodyCols[20] = 'BMR';
     bodyCols[24] = 'APT';
-    const bodyValues = new Array(38).fill('');
+    const bodyValues: (string | number)[] = Array.from({ length: 38 }, () => '');
     bodyValues[0] = '15/11/2026';
     bodyValues[1] = 'VISBODY 3D';
     bodyValues[2] = 68.4;

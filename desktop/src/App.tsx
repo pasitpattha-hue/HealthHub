@@ -87,6 +87,28 @@ export function App() {
     }, 3800);
   }, []);
 
+  const applyTelemetryState = useCallback((nextTelemetry: AllTelemetryState) => {
+    const periods = extractAvailablePeriods(nextTelemetry);
+    setTelemetry(nextTelemetry);
+    setDates(periods.dates);
+    setWeeks(periods.weeks);
+    setMonths(periods.months);
+
+    setSelectedDate((prev) =>
+      periods.dates.length > 0 && !periods.dates.includes(prev) ? periods.dates[0] : prev
+    );
+    setSelectedWeek((prev) =>
+      periods.weeks.length > 0 && !periods.weeks.some((w) => w.key === prev)
+        ? periods.weeks[0].key
+        : prev
+    );
+    setSelectedMonth((prev) =>
+      periods.months.length > 0 && !periods.months.some((m) => m.key === prev)
+        ? periods.months[0].key
+        : prev
+    );
+  }, []);
+
   const syncData = useCallback(
     async (targetSheetId: string = spreadsheetId) => {
       setIsSyncing(true);
@@ -110,25 +132,7 @@ export function App() {
           gymData: parseGymData(gymRes.rows),
         };
 
-        const periods = extractAvailablePeriods(nextTelemetry);
-        setTelemetry(nextTelemetry);
-        setDates(periods.dates);
-        setWeeks(periods.weeks);
-        setMonths(periods.months);
-
-        setSelectedDate((prev) =>
-          periods.dates.length > 0 && !periods.dates.includes(prev) ? periods.dates[0] : prev
-        );
-        setSelectedWeek((prev) =>
-          periods.weeks.length > 0 && !periods.weeks.some((w) => w.key === prev)
-            ? periods.weeks[0].key
-            : prev
-        );
-        setSelectedMonth((prev) =>
-          periods.months.length > 0 && !periods.months.some((m) => m.key === prev)
-            ? periods.months[0].key
-            : prev
-        );
+        applyTelemetryState(nextTelemetry);
 
         const now = new Date();
         const timeStr = `${now.toLocaleDateString('th-TH')} ${now.toLocaleTimeString('th-TH', {
@@ -148,7 +152,19 @@ export function App() {
         setIsSyncing(false);
       }
     },
-    [spreadsheetId, showToast]
+    [spreadsheetId, showToast, applyTelemetryState]
+  );
+
+  const handleImportBackup = useCallback(
+    (importedTelemetry: AllTelemetryState, label: string) => {
+      applyTelemetryState(importedTelemetry);
+      setLastSyncLabel(`นำเข้าจากไฟล์สำรอง: ${label}`);
+      showToast(
+        `นำเข้า JSON Backup สำเร็จ (${importedTelemetry.nutritionData.length} มื้อ, ${importedTelemetry.workoutData.length} กิจกรรม, ${importedTelemetry.gymData.length} เซ็ตเวท)`,
+        'success'
+      );
+    },
+    [applyTelemetryState, showToast]
   );
 
   useEffect(() => {
@@ -326,8 +342,11 @@ export function App() {
         isOpen={isSettingsOpen}
         spreadsheetId={spreadsheetId}
         gasUrl={gasUrl}
+        telemetry={telemetry}
         onClose={() => setIsSettingsOpen(false)}
         onSave={handleSaveSettings}
+        onImportBackup={handleImportBackup}
+        onToast={showToast}
       />
       <AddMealModal
         isOpen={isAddMealOpen}

@@ -8,10 +8,10 @@
 
 | โฟลเดอร์ / ไฟล์ | หน้าที่ |
 | :--- | :--- |
-| `app/` | แอป **Android Native** (Jetpack Compose, Room DB, Health Connect, Huawei Health, Gemini Camera Meal Analyzer) |
-| `desktop/` | แอป **Desktop (Electron + React 19 + TypeScript + Vite + Recharts)** พร้อม Build เป็น `HealthHub Crystal.exe` |
-| `public/` & `web/` | เวอร์ชัน Web Dashboard แบบ Standalone HTML/JS |
-| `start-desktop.*` | ตัวเปิดใช้งานเว็บ Dashboard บนเครื่อง (`start-desktop.bat` / `.ps1` / `.pyw` / `.vbs`) |
+| `app/` | แอป **Android Native** (Jetpack Compose, Room DB พร้อม Explicit Migrations, Health Connect, Huawei Health, Gemini Camera Meal Analyzer) |
+| `desktop/` | แอป **Desktop หลัก (Electron + React 19 + TypeScript + Vite + Recharts)** พร้อม Build เป็น `HealthHub Crystal.exe` |
+| `web/` | เวอร์ชัน Web Dashboard แบบ Lightweight Legacy Fallback สำหรับ `start-desktop.*` (ลบโฟลเดอร์ `public/` ที่ซ้ำซ้อนออกแล้ว) |
+| `start-desktop.*` | ตัวเปิดใช้งานบนเครื่อง (`start-desktop.bat` เปิด `HealthHub Crystal.exe` ก่อน และ Fallback ไป `web/` ผ่าน `.vbs`/`.pyw`/`.ps1`) |
 | `desktop/Create-Desktop-Shortcut.bat` | สคริปต์สร้าง Shortcut ของแอป Desktop |
 
 ---
@@ -26,7 +26,8 @@
 
 ### Desktop App (`desktop/`)
 - **6 มุมมองหลัก:** `OverviewView`, `NutritionView`, `WorkoutView`, `BodycompView`, `SleepView`, `GymView`
-- **Google Sheets / GAS Sync:** ตั้งค่า Spreadsheet ID หรือ URL และ Google Apps Script Endpoint ได้ในหน้า **Settings** (`desktop/src/utils/constants.ts` ใช้ค่า Placeholder `YOUR_GOOGLE_SPREADSHEET_ID`)
+- **Google Drive & Google Sheets (`2026_HealthHub`):** เชื่อมต่อ Google Sheet หลักในโฟลเดอร์ Google Drive `/HealthHub/` (แท็บ `DASHBOARD`, `NUTRITION`, `WORKOUT`, `BODYCOMP`, `SLEEP`, `GYM_CHECKLIST`) ตั้งค่า Spreadsheet ID/URL และ GAS Endpoint ได้ในหน้า **Settings** (`desktop/src/utils/constants.ts` ใช้ค่า Placeholder `YOUR_GOOGLE_SPREADSHEET_ID`)
+- **1-Click Export & Backup:** รองรับ **Export Excel Workbook (`.xls` SpreadsheetML ครบ 6 แท็บ)**, **Export Multi-Tab CSV (`.csv` UTF-8 BOM)** และ **Export/Import JSON Backup (`healthhub_backup.json`)** ในหน้า Settings
 
 ---
 
@@ -58,10 +59,12 @@
 
 ### คำสั่ง Build & Test
 ```bash
-# Desktop (TypeScript + Vitest)
+# Desktop (TypeScript + Oxlint + Vitest + Vite Build)
 cd desktop
 npm run typecheck
+npm run lint
 npm test
+npm run build
 ```
 
 ```powershell
@@ -75,5 +78,6 @@ gradle :app:compileDebugKotlin --no-daemon
 
 ## 🔒 ความปลอดภัยและข้อมูลส่วนตัว (Privacy Notice)
 
-- ไฟล์ `.env`, `.env.local`, `debug.keystore`, `local.properties`, `app/google-services.json`, และ Build Outputs ถูกกันไว้ใน `.gitignore` แล้ว
+- ไฟล์ `.env`, `.env.local`, `debug.keystore`, `local.properties`, `app/google-services.json`, `release-artifacts/` และ Build Outputs ถูกกันไว้ใน `.gitignore` แล้ว
+- Android ใช้ `android:allowBackup="false"`, `network_security_config.xml` (บังคับ HTTPS เป็นค่าเริ่มต้น อนุญาต HTTP เฉพาะ `localhost` / `127.0.0.1` / `10.0.2.2`) และ Room Explicit `Migration` (ไม่ลบฐานข้อมูลเดิมเมื่ออัปเกรดเวอร์ชัน)
 - ชุดข้อมูลเริ่มต้นใน [SeedData.kt](app/src/main/java/com/example/data/local/SeedData.kt) และค่า `YOUR_GOOGLE_SPREADSHEET_ID` ใน Repository เป็น **Dummy Data** ทั้งหมด — กรุณาใส่ Google Sheet URL และ `GEMINI_API_KEY` ของคุณเองใน `.env` หรือหน้า Settings ของแอปเมื่อใช้งานจริง

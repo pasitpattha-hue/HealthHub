@@ -1,4 +1,5 @@
 import { DEFAULT_SPREADSHEET_ID } from './constants';
+import { normalizeToDisplayDate, normalizeToIsoDate } from './dateNormalizer';
 
 export function extractSpreadsheetId(input: string): string {
   if (!input) return DEFAULT_SPREADSHEET_ID;
@@ -10,25 +11,12 @@ export function extractSpreadsheetId(input: string): string {
 }
 
 export function toDisplayDate(raw: unknown): string {
-  if (!raw) return '';
-  const clean = String(raw).trim().replace(/['"]/g, '');
-  const dateToken = clean.split(/[\sT]/)[0];
-  if (dateToken.includes('/')) return dateToken;
-  if (dateToken.includes('-')) {
-    const parts = dateToken.split('-');
-    if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
-  }
-  return dateToken;
+  return normalizeToDisplayDate(raw);
 }
 
 export function toIsoDate(raw: string): string {
   if (!raw) return '';
-  const display = toDisplayDate(raw);
-  const parts = display.split('/');
-  if (parts.length === 3) {
-    return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
-  }
-  return raw;
+  return normalizeToIsoDate(raw) || raw;
 }
 
 export function parseNum(val: unknown, fallback = 0): number {

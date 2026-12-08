@@ -3,11 +3,18 @@ package com.example.data.remote
 import android.util.Log
 import com.example.data.local.BodyCompEntity
 import com.example.data.local.DailyLogEntity
+import com.example.data.local.IceProfileEntity
+import com.example.data.local.LabResultEntity
+import com.example.data.local.MedicalVisitEntity
+import com.example.data.local.MedicationEntity
 import com.example.data.local.MicrocycleWorkoutEntity
 import com.example.data.local.NutritionEntryEntity
 import com.example.data.local.SleepEntity
+import com.example.data.local.VaccineEntity
 import com.example.data.local.WorkoutEntity
 import com.example.data.model.HealthConstants
+import com.example.domain.HubOutboxGenerator
+import com.example.util.DateNormalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -25,7 +32,12 @@ data class ParsedSheetData(
     val bodyComps: List<BodyCompEntity> = emptyList(),
     val sleeps: List<SleepEntity> = emptyList(),
     val gymExercises: List<MicrocycleWorkoutEntity> = emptyList(),
-    val dailyLogs: List<DailyLogEntity> = emptyList()
+    val dailyLogs: List<DailyLogEntity> = emptyList(),
+    val medicalVisits: List<MedicalVisitEntity> = emptyList(),
+    val medications: List<MedicationEntity> = emptyList(),
+    val vaccines: List<VaccineEntity> = emptyList(),
+    val labResults: List<LabResultEntity> = emptyList(),
+    val iceProfile: IceProfileEntity? = null
 )
 
 class GoogleAppsScriptService {
@@ -59,50 +71,17 @@ class GoogleAppsScriptService {
         }
 
         /**
-         * Normalizes dates from various formats (dd/MM/yyyy, yyyy-MM-dd, yyyy-MM-dd HH:mm)
+         * Normalizes dates from various formats (dd/MM/yyyy, yyyy-MM-dd, Excel serial numbers like 46361.0)
          * to standard ISO yyyy-MM-dd. Returns empty string if input is not a valid calendar date.
          */
-        fun normalizeToIsoDate(raw: String): String {
-            val clean = raw.trim().replace("\"", "").replace("'", "")
-            if (clean.isBlank()) return ""
-
-            // Take token before space or 'T' if contains time
-            val datePart = clean.split(Regex("[\\sT]")).firstOrNull() ?: clean
-
-            if (datePart.contains("/")) {
-                val parts = datePart.split("/")
-                if (parts.size == 3) {
-                    val day = parts[0].toIntOrNull() ?: return ""
-                    val month = parts[1].toIntOrNull() ?: return ""
-                    val year = parts[2].toIntOrNull() ?: return ""
-                    if (year in 2000..2100 && month in 1..12 && day in 1..31) {
-                        return String.format("%04d-%02d-%02d", year, month, day)
-                    }
-                }
-                return ""
-            }
-            if (datePart.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$"))) {
-                val parts = datePart.split("-")
-                val year = parts[0].toIntOrNull() ?: return ""
-                val month = parts[1].toIntOrNull() ?: return ""
-                val day = parts[2].toIntOrNull() ?: return ""
-                if (year in 2000..2100 && month in 1..12 && day in 1..31) {
-                    return datePart
-                }
-            }
-            return ""
-        }
+        fun normalizeToIsoDate(raw: String): String = DateNormalizer.normalizeToIsoDate(raw)
 
         /**
-         * Converts ISO yyyy-MM-dd to Thai/Sheet display format dd/MM/yyyy.
+         * Converts ISO yyyy-MM-dd (or Excel serial / mixed date) to Thai/Sheet display format dd/MM/yyyy.
          */
         fun normalizeToDisplayDate(isoDate: String): String {
-            val parts = isoDate.split("-")
-            return if (parts.size == 3) {
-                "${parts[2]}/${parts[1]}/${parts[0]}"
-            } else {
-                isoDate
-            }
+            val normalized = DateNormalizer.normalizeToDisplayDate(isoDate)
+            return normalized.ifBlank { isoDate }
         }
 
         /**
@@ -231,13 +210,20 @@ class GoogleAppsScriptService {
             val dashboardCsv = fetchSheetCsv(resolvedId, "📊 DASHBOARD")
             val dailyLogs = synthesizeDailyLogs(dashboardCsv, nutritionEntries, workouts, bodyComps, sleeps)
 
-            if (nutritionEntries.isEmpty() && workouts.isEmpty() && dailyLogs.isEmpty()) {
+            // 7-11. Fetch Medical & Records tabs (optional in older sheets)
+            val medicalVisits = parseMedicalVisitsCsv(fetchSheetCsv(resolvedId, "🏥 MEDICAL_VISITS"))
+            val medications = parseMedicationsCsv(fetchSheetCsv(resolvedId, "💊 MEDICATIONS"))
+            val vaccines = parseVaccinesCsv(fetchSheetCsv(resolvedId, "💉 VACCINES"))
+            val labResults = parseLabResultsCsv(fetchSheetCsv(resolvedId, "🧪 LAB_RESULTS"))
+            val iceProfile = parseIceProfileCsv(fetchSheetCsv(resolvedId, "🆘 ICE_PROFILE"))
+
+            if (nutritionEntries.isEmpty() && workouts.isEmpty() && dailyLogs.isEmpty() && medicalVisits.isEmpty()) {
                 return@withContext Result.failure(
                     Exception("ไม่สามารถดึงข้อมูลจาก Google Sheet ได้ (กรุณาตรวจสอบอินเทอร์เน็ตหรือสิทธิ์การแชร์ชีต)")
                 )
             }
 
-            Log.d(TAG, "Successfully pulled sheet: ${nutritionEntries.size} meals, ${workouts.size} workouts, ${dailyLogs.size} daily logs")
+            Log.d(TAG, "Successfully pulled sheet: ${nutritionEntries.size} meals, ${workouts.size} workouts, ${dailyLogs.size} daily logs, ${medicalVisits.size} medical visits")
             Result.success(
                 ParsedSheetData(
                     nutritionEntries = nutritionEntries,
@@ -245,7 +231,12 @@ class GoogleAppsScriptService {
                     bodyComps = bodyComps,
                     sleeps = sleeps,
                     gymExercises = gymExercises,
-                    dailyLogs = dailyLogs
+                    dailyLogs = dailyLogs,
+                    medicalVisits = medicalVisits,
+                    medications = medications,
+                    vaccines = vaccines,
+                    labResults = labResults,
+                    iceProfile = iceProfile
                 )
             )
         } catch (e: Exception) {
@@ -752,5 +743,217 @@ class GoogleAppsScriptService {
             Log.w(TAG, "Error syncing meal to GAS: ${e.message}")
             false
         }
+    }
+
+    fun parseMedicalVisitsCsv(csv: String?): List<MedicalVisitEntity> {
+        if (csv.isNullOrBlank()) return emptyList()
+        val rows = parseCsv(csv)
+        if (rows.size <= 1) return emptyList()
+        val headers = rows[0]
+        val visitIdIdx = findColIndex(headers, 0, "visitid", "visit_id")
+        val dateIdx = findColIndex(headers, 1, "date", "วันที่")
+        val hospitalIdx = findColIndex(headers, 2, "hospital", "clinic", "โรงพยาบาล")
+        val doctorIdx = findColIndex(headers, 3, "doctor", "แพทย์")
+        val symptomsIdx = findColIndex(headers, 4, "symptoms", "อาการ")
+        val diagIdx = findColIndex(headers, 5, "diagnosis", "วินิจฉัย")
+        val costIdx = findColIndex(headers, 6, "totalcost", "cost", "ค่าใช้จ่าย")
+        val statusIdx = findColIndex(headers, 7, "insuranceclaimstatus", "claimstatus", "status")
+        val claimAmtIdx = findColIndex(headers, 8, "claimamount", "เคลม")
+        val netIdx = findColIndex(headers, 9, "netoutofpocket", "net")
+        val recvDateIdx = findColIndex(headers, 10, "claimreceiveddate", "received")
+        val extRefIdx = findColIndex(headers, 11, "externalrefid")
+        val claimRefIdx = findColIndex(headers, 12, "claimrefid")
+        val urlIdx = findColIndex(headers, 13, "attachmentdriveurl", "url")
+        val notesIdx = findColIndex(headers, 14, "notes", "หมายเหตุ")
+        val followUpIdx = findColIndex(headers, 15, "followupdate", "followup")
+
+        val results = mutableListOf<MedicalVisitEntity>()
+        for (i in 1 until rows.size) {
+            val row = rows[i]
+            val isoDate = normalizeToIsoDate(row.getOrNull(dateIdx).orEmpty())
+            if (isoDate.isBlank()) continue
+            val hospital = row.getOrNull(hospitalIdx)?.trim().orEmpty()
+            val diag = row.getOrNull(diagIdx)?.trim().orEmpty()
+            val symptoms = row.getOrNull(symptomsIdx)?.trim().orEmpty()
+            if (hospital.isBlank() && diag.isBlank() && symptoms.isBlank()) continue
+
+            val visitId = row.getOrNull(visitIdIdx)?.trim().orEmpty().ifBlank { "MV-$i" }
+            val totalCost = HubOutboxGenerator.roundMoney(row.getOrNull(costIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0)
+            val claimStatus = row.getOrNull(statusIdx)?.trim()?.lowercase().orEmpty().ifBlank { "none" }
+            val claimAmount = HubOutboxGenerator.roundMoney(row.getOrNull(claimAmtIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0)
+            val parsedNet = row.getOrNull(netIdx)?.replace(",", "")?.toDoubleOrNull()
+            val netOutOfPocket = parsedNet?.let { HubOutboxGenerator.roundMoney(it) }
+                ?: HubOutboxGenerator.computeNetOutOfPocket(totalCost, claimStatus, claimAmount)
+
+            results.add(
+                MedicalVisitEntity(
+                    visitId = visitId,
+                    date = isoDate,
+                    hospital = hospital,
+                    doctor = row.getOrNull(doctorIdx)?.trim().orEmpty(),
+                    symptoms = symptoms,
+                    diagnosis = diag,
+                    totalCost = totalCost,
+                    insuranceClaimStatus = claimStatus,
+                    claimAmount = claimAmount,
+                    netOutOfPocket = netOutOfPocket,
+                    claimReceivedDate = normalizeToIsoDate(row.getOrNull(recvDateIdx).orEmpty()),
+                    externalRefId = row.getOrNull(extRefIdx)?.trim().orEmpty().ifBlank { "hh_visit_$visitId" },
+                    claimRefId = row.getOrNull(claimRefIdx)?.trim().orEmpty().ifBlank { "hh_claim_$visitId" },
+                    attachmentDriveUrl = row.getOrNull(urlIdx)?.trim().orEmpty(),
+                    followUpDate = normalizeToIsoDate(row.getOrNull(followUpIdx).orEmpty()),
+                    notes = row.getOrNull(notesIdx)?.trim().orEmpty(),
+                    isSynced = true
+                )
+            )
+        }
+        return results
+    }
+
+    fun parseMedicationsCsv(csv: String?): List<MedicationEntity> {
+        if (csv.isNullOrBlank()) return emptyList()
+        val rows = parseCsv(csv)
+        if (rows.size <= 1) return emptyList()
+        val headers = rows[0]
+        val medIdIdx = findColIndex(headers, 0, "medid", "med_id")
+        val nameIdx = findColIndex(headers, 1, "name", "ชื่อยา")
+        val dosageIdx = findColIndex(headers, 2, "dosage", "ขนาด")
+        val scheduleIdx = findColIndex(headers, 3, "schedule", "เวลา")
+        val startIdx = findColIndex(headers, 4, "startdate", "start")
+        val endIdx = findColIndex(headers, 5, "enddate", "end")
+        val ongoingIdx = findColIndex(headers, 6, "isongoing", "ongoing")
+        val visitIdx = findColIndex(headers, 7, "linkedvisitid", "visitid")
+        val costIdx = findColIndex(headers, 8, "cost", "ราคา")
+        val notesIdx = findColIndex(headers, 9, "notes", "หมายเหตุ")
+
+        val results = mutableListOf<MedicationEntity>()
+        for (i in 1 until rows.size) {
+            val row = rows[i]
+            val name = row.getOrNull(nameIdx)?.trim().orEmpty()
+            if (name.isBlank()) continue
+            val medId = row.getOrNull(medIdIdx)?.trim().orEmpty().ifBlank { "MED-$i" }
+            val ongoingRaw = row.getOrNull(ongoingIdx)?.trim().orEmpty()
+            results.add(
+                MedicationEntity(
+                    medId = medId,
+                    name = name,
+                    dosage = row.getOrNull(dosageIdx)?.trim().orEmpty(),
+                    schedule = row.getOrNull(scheduleIdx)?.trim().orEmpty(),
+                    startDate = normalizeToIsoDate(row.getOrNull(startIdx).orEmpty()),
+                    endDate = normalizeToIsoDate(row.getOrNull(endIdx).orEmpty()),
+                    isOngoing = ongoingRaw.equals("TRUE", ignoreCase = true) || ongoingRaw == "1",
+                    linkedVisitId = row.getOrNull(visitIdx)?.trim().orEmpty(),
+                    cost = HubOutboxGenerator.roundMoney(row.getOrNull(costIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0),
+                    notes = row.getOrNull(notesIdx)?.trim().orEmpty(),
+                    isSynced = true
+                )
+            )
+        }
+        return results
+    }
+
+    fun parseVaccinesCsv(csv: String?): List<VaccineEntity> {
+        if (csv.isNullOrBlank()) return emptyList()
+        val rows = parseCsv(csv)
+        if (rows.size <= 1) return emptyList()
+        val headers = rows[0]
+        val vaxIdIdx = findColIndex(headers, 0, "vaccineid", "vax_id")
+        val nameIdx = findColIndex(headers, 1, "name", "วัคซีน")
+        val doseIdx = findColIndex(headers, 2, "dosenumber", "dose")
+        val dateIdx = findColIndex(headers, 3, "dateadministered", "date")
+        val hospIdx = findColIndex(headers, 4, "hospital", "โรงพยาบาล")
+        val boosterIdx = findColIndex(headers, 5, "nextboosterdate", "booster")
+        val lotIdx = findColIndex(headers, 6, "lotnumber", "lot")
+        val costIdx = findColIndex(headers, 7, "cost", "ราคา")
+        val extIdx = findColIndex(headers, 8, "externalrefid")
+
+        val results = mutableListOf<VaccineEntity>()
+        for (i in 1 until rows.size) {
+            val row = rows[i]
+            val name = row.getOrNull(nameIdx)?.trim().orEmpty()
+            val dateAdmin = normalizeToIsoDate(row.getOrNull(dateIdx).orEmpty())
+            if (name.isBlank() || dateAdmin.isBlank()) continue
+            val vaccineId = row.getOrNull(vaxIdIdx)?.trim().orEmpty().ifBlank { "VAX-$i" }
+            results.add(
+                VaccineEntity(
+                    vaccineId = vaccineId,
+                    name = name,
+                    doseNumber = (row.getOrNull(doseIdx)?.toIntOrNull() ?: 1).coerceAtLeast(1),
+                    dateAdministered = dateAdmin,
+                    hospital = row.getOrNull(hospIdx)?.trim().orEmpty(),
+                    nextBoosterDate = normalizeToIsoDate(row.getOrNull(boosterIdx).orEmpty()),
+                    lotNumber = row.getOrNull(lotIdx)?.trim().orEmpty(),
+                    cost = HubOutboxGenerator.roundMoney(row.getOrNull(costIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0),
+                    externalRefId = row.getOrNull(extIdx)?.trim().orEmpty().ifBlank { "hh_vax_$vaccineId" },
+                    isSynced = true
+                )
+            )
+        }
+        return results
+    }
+
+    fun parseLabResultsCsv(csv: String?): List<LabResultEntity> {
+        if (csv.isNullOrBlank()) return emptyList()
+        val rows = parseCsv(csv)
+        if (rows.size <= 1) return emptyList()
+        val headers = rows[0]
+        val labIdIdx = findColIndex(headers, 0, "labid", "lab_id")
+        val dateIdx = findColIndex(headers, 1, "date", "วันที่")
+        val facIdx = findColIndex(headers, 2, "facility", "lab", "โรงพยาบาล")
+        val metricIdx = findColIndex(headers, 3, "metricname", "metric")
+        val valIdx = findColIndex(headers, 4, "value", "ผล")
+        val unitIdx = findColIndex(headers, 5, "unit", "หน่วย")
+        val minIdx = findColIndex(headers, 6, "refmin", "min")
+        val maxIdx = findColIndex(headers, 7, "refmax", "max")
+        val statusIdx = findColIndex(headers, 8, "status")
+
+        val results = mutableListOf<LabResultEntity>()
+        for (i in 1 until rows.size) {
+            val row = rows[i]
+            val date = normalizeToIsoDate(row.getOrNull(dateIdx).orEmpty())
+            val metric = row.getOrNull(metricIdx)?.trim().orEmpty()
+            if (date.isBlank() || metric.isBlank()) continue
+            val value = row.getOrNull(valIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+            val refMin = row.getOrNull(minIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+            val refMax = row.getOrNull(maxIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+            val status = row.getOrNull(statusIdx)?.trim()?.lowercase().orEmpty().ifBlank {
+                if (refMax > refMin && (value < refMin || value > refMax)) "abnormal" else "normal"
+            }
+            results.add(
+                LabResultEntity(
+                    labId = row.getOrNull(labIdIdx)?.trim().orEmpty().ifBlank { "LAB-$i" },
+                    date = date,
+                    facility = row.getOrNull(facIdx)?.trim().orEmpty(),
+                    metricName = metric,
+                    value = value,
+                    unit = row.getOrNull(unitIdx)?.trim().orEmpty(),
+                    refMin = refMin,
+                    refMax = refMax,
+                    status = status,
+                    isSynced = true
+                )
+            )
+        }
+        return results
+    }
+
+    fun parseIceProfileCsv(csv: String?): IceProfileEntity? {
+        if (csv.isNullOrBlank()) return null
+        val rows = parseCsv(csv)
+        if (rows.size <= 1) return null
+        val row = rows[1]
+        if (row.all { it.isBlank() }) return null
+        return IceProfileEntity(
+            id = 1,
+            bloodType = row.getOrNull(0)?.trim().orEmpty().ifBlank { "O+" },
+            drugAllergies = row.getOrNull(1)?.trim().orEmpty().ifBlank { "ไม่มีประวัติแพ้ยา (None known)" },
+            foodAllergies = row.getOrNull(2)?.trim().orEmpty().ifBlank { "ไม่มี (None)" },
+            chronicConditions = row.getOrNull(3)?.trim().orEmpty().ifBlank { "ไม่มีโรคประจำตัว (None)" },
+            emergencyContactName = row.getOrNull(4)?.trim().orEmpty(),
+            emergencyContactPhone = row.getOrNull(5)?.trim().orEmpty(),
+            insurancePolicyNo = row.getOrNull(6)?.trim().orEmpty(),
+            insuranceHotline = row.getOrNull(7)?.trim().orEmpty(),
+            socialSecurityHospital = row.getOrNull(8)?.trim().orEmpty()
+        )
     }
 }

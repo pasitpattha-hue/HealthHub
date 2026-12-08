@@ -1,11 +1,15 @@
 import type { AllTelemetryState, DayEnergy } from '../types/health';
 import {
+  DEFAULT_ACTIVE_YEAR,
+  DEFAULT_ICE_PROFILE,
   DEFAULT_SPREADSHEET_ID,
   EXPORT_TAB_NAMES,
   GOOGLE_DRIVE_FOLDER,
   JSON_BACKUP_FILENAME,
   PRIMARY_WORKBOOK_NAME,
+  getWorkbookNameForYear,
 } from './constants';
+import { buildHubOutbox, buildUpcomingObligations } from './hubOutbox';
 import { computeSingleDayEnergy, extractAvailablePeriods } from './telemetry';
 
 export type CellValue = string | number | boolean | null | undefined;
@@ -306,7 +310,92 @@ export function buildExportTabs(telemetry: AllTelemetryState): ExportSheetTab[] 
     ]),
   };
 
-  return [dashboardTab, nutritionTab, workoutTab, bodycompTab, sleepTab, gymTab];
+  return [
+    dashboardTab,
+    nutritionTab,
+    workoutTab,
+    bodycompTab,
+    sleepTab,
+    gymTab,
+    {
+      name: EXPORT_TAB_NAMES.medicalVisits,
+      headers: [
+        'visitId', 'date', 'hospital', 'doctor', 'symptoms', 'diagnosis', 'totalCost',
+        'insuranceClaimStatus', 'claimAmount', 'netOutOfPocket', 'claimReceivedDate',
+        'externalRefId', 'claimRefId', 'attachmentDriveUrl', 'notes', 'followUpDate',
+      ],
+      rows: (telemetry.medicalVisits || []).map((v) => [
+        v.visitId, v.date, v.hospital, v.doctor, v.symptoms, v.diagnosis, v.totalCost,
+        v.insuranceClaimStatus, v.claimAmount, v.netOutOfPocket, v.claimReceivedDate,
+        v.externalRefId, v.claimRefId, v.attachmentDriveUrl, v.notes, v.followUpDate || '',
+      ]),
+    },
+    {
+      name: EXPORT_TAB_NAMES.medications,
+      headers: ['medId', 'name', 'dosage', 'schedule', 'startDate', 'endDate', 'isOngoing', 'linkedVisitId', 'cost', 'notes'],
+      rows: (telemetry.medications || []).map((m) => [
+        m.medId, m.name, m.dosage, m.schedule, m.startDate, m.endDate,
+        m.isOngoing ? 'TRUE' : 'FALSE', m.linkedVisitId, m.cost, m.notes,
+      ]),
+    },
+    {
+      name: EXPORT_TAB_NAMES.vaccines,
+      headers: ['vaccineId', 'name', 'doseNumber', 'dateAdministered', 'hospital', 'nextBoosterDate', 'lotNumber', 'cost', 'externalRefId'],
+      rows: (telemetry.vaccines || []).map((vx) => [
+        vx.vaccineId, vx.name, vx.doseNumber, vx.dateAdministered, vx.hospital,
+        vx.nextBoosterDate, vx.lotNumber, vx.cost, vx.externalRefId,
+      ]),
+    },
+    {
+      name: EXPORT_TAB_NAMES.labResults,
+      headers: ['labId', 'date', 'facility', 'metricName', 'value', 'unit', 'refMin', 'refMax', 'status'],
+      rows: (telemetry.labResults || []).map((l) => [
+        l.labId, l.date, l.facility, l.metricName, l.value, l.unit, l.refMin, l.refMax, l.status,
+      ]),
+    },
+    {
+      name: EXPORT_TAB_NAMES.iceProfile,
+      headers: [
+        'bloodType', 'drugAllergies', 'foodAllergies', 'chronicConditions',
+        'emergencyContactName', 'emergencyContactPhone', 'insurancePolicyNo',
+        'insuranceHotline', 'socialSecurityHospital',
+      ],
+      rows: [
+        (() => {
+          const ice = telemetry.iceProfile || DEFAULT_ICE_PROFILE;
+          return [
+            ice.bloodType, ice.drugAllergies, ice.foodAllergies, ice.chronicConditions,
+            ice.emergencyContactName, ice.emergencyContactPhone, ice.insurancePolicyNo,
+            ice.insuranceHotline, ice.socialSecurityHospital,
+          ];
+        })(),
+      ],
+    },
+    {
+      name: EXPORT_TAB_NAMES.hubOutbox,
+      headers: [
+        'externalRefId', 'sourceApp', 'sourceYear', 'type', 'subCategory', 'amount',
+        'date', 'title', 'note', 'suggestedWalletId', 'taxDeductible', 'taxCategory',
+        'linkedEntityId', 'status', 'updatedAt',
+      ],
+      rows: buildHubOutbox(telemetry).map((ev) => [
+        ev.externalRefId, ev.sourceApp, ev.sourceYear, ev.type, ev.subCategory, ev.amount,
+        ev.date, ev.title, ev.note, ev.suggestedWalletId || '', ev.taxDeductible ? 'TRUE' : 'FALSE',
+        ev.taxCategory, ev.linkedEntityId, ev.status, ev.updatedAt,
+      ]),
+    },
+    {
+      name: EXPORT_TAB_NAMES.upcomingObligations,
+      headers: [
+        'obligationId', 'sourceApp', 'title', 'dueDate', 'estimatedAmount',
+        'confidence', 'remainingDays', 'categoryHint', 'updatedAt',
+      ],
+      rows: buildUpcomingObligations(telemetry).map((ob) => [
+        ob.obligationId, ob.sourceApp, ob.title, ob.dueDate, ob.estimatedAmount,
+        ob.confidence, ob.remainingDays, ob.categoryHint, ob.updatedAt,
+      ]),
+    },
+  ];
 }
 
 function renderSpreadsheetMlCell(value: CellValue, isHeader = false): string {
@@ -387,11 +476,12 @@ export function serializeJsonBackup(
   options?: { spreadsheetId?: string; exportedAt?: string }
 ): string {
   const spreadsheetId = options?.spreadsheetId || '';
+  const activeYear = telemetry.activeYear ?? DEFAULT_ACTIVE_YEAR;
   const payload: HealthHubJsonBackup = {
     schemaVersion: 1,
     app: 'HealthHub',
     driveFolder: GOOGLE_DRIVE_FOLDER,
-    workbookName: PRIMARY_WORKBOOK_NAME,
+    workbookName: getWorkbookNameForYear(activeYear),
     exportedAt: options?.exportedAt || new Date().toISOString(),
     spreadsheetIdConfigured: Boolean(spreadsheetId && spreadsheetId !== DEFAULT_SPREADSHEET_ID),
     counts: {
@@ -440,7 +530,11 @@ export function parseJsonBackup(rawText: string): ParsedJsonBackupResult {
     Array.isArray(source.bodycompData) ||
     Array.isArray(source.sleepData) ||
     Array.isArray(source.gymData) ||
-    Array.isArray(source.dashboardData);
+    Array.isArray(source.dashboardData) ||
+    Array.isArray(source.medicalVisits) ||
+    Array.isArray(source.medications) ||
+    Array.isArray(source.vaccines) ||
+    Array.isArray(source.labResults);
 
   if (!hasKnownKey) {
     throw new Error('ไม่พบข้อมูล HealthHub telemetry ในไฟล์ JSON นี้');
@@ -456,6 +550,12 @@ export function parseJsonBackup(rawText: string): ParsedJsonBackupResult {
     bodycompData: Array.isArray(source.bodycompData) ? source.bodycompData : [],
     sleepData: Array.isArray(source.sleepData) ? source.sleepData : [],
     gymData: Array.isArray(source.gymData) ? source.gymData : [],
+    medicalVisits: Array.isArray(source.medicalVisits) ? source.medicalVisits : [],
+    medications: Array.isArray(source.medications) ? source.medications : [],
+    vaccines: Array.isArray(source.vaccines) ? source.vaccines : [],
+    labResults: Array.isArray(source.labResults) ? source.labResults : [],
+    iceProfile: source.iceProfile && typeof source.iceProfile === 'object' ? (source.iceProfile as AllTelemetryState['iceProfile']) : undefined,
+    activeYear: typeof source.activeYear === 'number' ? source.activeYear : DEFAULT_ACTIVE_YEAR,
   };
 
   return {

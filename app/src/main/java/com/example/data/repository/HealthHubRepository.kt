@@ -3,20 +3,27 @@ package com.example.data.repository
 import com.example.data.local.AppDatabase
 import com.example.data.local.BodyCompEntity
 import com.example.data.local.DailyLogDao
-import com.example.data.local.DailySummaryEntity
 import com.example.data.local.GymExerciseEntity
 import com.example.data.local.HealthDao
+import com.example.data.local.IceProfileEntity
+import com.example.data.local.LabResultEntity
 import com.example.data.local.MealEntity
+import com.example.data.local.MedicalDao
+import com.example.data.local.MedicalVisitEntity
+import com.example.data.local.MedicationEntity
 import com.example.data.local.NutritionDao
 import com.example.data.local.SeedData
 import com.example.data.local.SettingEntity
 import com.example.data.local.SleepEntity
+import com.example.data.local.VaccineEntity
 import com.example.data.local.WorkoutDao
 import com.example.data.local.WorkoutEntity
 import com.example.data.model.DailySummary
 import com.example.data.model.DeviceSource
 import com.example.data.model.HealthConstants
 import com.example.data.remote.GoogleAppsScriptService
+import com.example.domain.YearlyRolloverManager
+import com.example.domain.YearlyRolloverPlan
 import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -34,6 +41,7 @@ class HealthHubRepository(
     private val nutritionDao: NutritionDao = database.nutritionDao(),
     private val workoutDao: WorkoutDao = database.workoutDao(),
     private val healthDao: HealthDao = database.healthDao(),
+    private val medicalDao: MedicalDao = database.medicalDao(),
     private val gasService: GoogleAppsScriptService = GoogleAppsScriptService()
 ) {
 
@@ -50,6 +58,13 @@ class HealthHubRepository(
             workoutDao.insertWorkouts(SeedData.initialWorkouts)
             healthDao.insertBodyComps(SeedData.initialBodyComp)
             healthDao.insertSleeps(SeedData.initialSleep)
+        }
+        if (medicalDao.getIceProfileOnce() == null) {
+            medicalDao.upsertIceProfile(SeedData.initialIceProfile)
+            medicalDao.insertMedicalVisits(SeedData.initialMedicalVisits)
+            medicalDao.insertMedications(SeedData.initialMedications)
+            medicalDao.insertVaccines(SeedData.initialVaccines)
+            medicalDao.insertLabResults(SeedData.initialLabResults)
         }
     }
 
@@ -101,6 +116,97 @@ class HealthHubRepository(
 
     fun getGymExercisesForDay(dayCode: String): Flow<List<GymExerciseEntity>> =
         workoutDao.getMicrocycleWorkoutsForDay(dayCode)
+
+    fun getAllMedicalVisits(): Flow<List<MedicalVisitEntity>> =
+        medicalDao.getAllMedicalVisits()
+
+    fun getAllMedications(): Flow<List<MedicationEntity>> =
+        medicalDao.getAllMedications()
+
+    fun getAllVaccines(): Flow<List<VaccineEntity>> =
+        medicalDao.getAllVaccines()
+
+    fun getAllLabResults(): Flow<List<LabResultEntity>> =
+        medicalDao.getAllLabResults()
+
+    fun getIceProfile(): Flow<IceProfileEntity?> =
+        medicalDao.getIceProfile()
+
+    suspend fun saveMedicalVisit(visit: MedicalVisitEntity): Long =
+        medicalDao.insertMedicalVisit(visit)
+
+    suspend fun deleteMedicalVisit(id: Long) =
+        medicalDao.deleteMedicalVisitById(id)
+
+    suspend fun saveMedication(med: MedicationEntity): Long =
+        medicalDao.insertMedication(med)
+
+    suspend fun deleteMedication(id: Long) =
+        medicalDao.deleteMedicationById(id)
+
+    suspend fun saveVaccine(vaccine: VaccineEntity): Long =
+        medicalDao.insertVaccine(vaccine)
+
+    suspend fun deleteVaccine(id: Long) =
+        medicalDao.deleteVaccineById(id)
+
+    suspend fun saveLabResult(lab: LabResultEntity): Long =
+        medicalDao.insertLabResult(lab)
+
+    suspend fun deleteLabResult(id: Long) =
+        medicalDao.deleteLabResultById(id)
+
+    suspend fun saveIceProfile(profile: IceProfileEntity) =
+        medicalDao.upsertIceProfile(profile)
+
+    suspend fun executeYearlyRollover(fromYear: Int, toYear: Int): YearlyRolloverPlan {
+        val gym = workoutDao.getAllMicrocycleWorkouts().first()
+        val meds = medicalDao.getAllMedications().first()
+        val vaccines = medicalDao.getAllVaccines().first()
+        val labs = medicalDao.getAllLabResults().first()
+        val visits = medicalDao.getAllMedicalVisits().first()
+
+        val plan = YearlyRolloverManager.buildRolloverPlan(
+            fromYear = fromYear,
+            toYear = toYear,
+            gymExercises = gym,
+            medications = meds,
+            vaccines = vaccines,
+            labResults = labs,
+            medicalVisits = visits
+        )
+
+        database.withTransaction {
+            dailyLogDao.deleteAllDailyLogs()
+            nutritionDao.deleteAllNutritionEntries()
+            workoutDao.deleteAllWorkouts()
+            healthDao.deleteAllBodyComp()
+            healthDao.deleteAllSleep()
+
+            workoutDao.deleteAllMicrocycleWorkouts()
+            if (plan.carriedGymTemplates.isNotEmpty()) {
+                workoutDao.insertMicrocycleWorkouts(plan.carriedGymTemplates)
+            }
+
+            medicalDao.deleteAllMedicalVisits()
+            if (plan.targetYearMedicalVisits.isNotEmpty()) {
+                medicalDao.insertMedicalVisits(plan.targetYearMedicalVisits)
+            }
+
+            medicalDao.deleteAllMedications()
+            if (plan.carriedOngoingMeds.isNotEmpty()) {
+                medicalDao.insertMedications(plan.carriedOngoingMeds)
+            }
+
+            medicalDao.deleteAllLabResults()
+            if (plan.carriedLabBaselines.isNotEmpty()) {
+                medicalDao.insertLabResults(plan.carriedLabBaselines)
+            }
+
+            healthDao.setSetting(SettingEntity("active_year", toYear.toString()))
+        }
+        return plan
+    }
 
     suspend fun addMealAndRecalculate(meal: MealEntity): Long {
         val insertedId = nutritionDao.insertNutritionEntry(meal)
@@ -266,6 +372,29 @@ class HealthHubRepository(
                         dailyLogDao.deleteAllDailyLogs()
                         dailyLogDao.upsertDailyLogs(data.dailyLogs)
                         count += data.dailyLogs.size
+                    }
+                    if (data.medicalVisits.isNotEmpty()) {
+                        medicalDao.deleteAllMedicalVisits()
+                        medicalDao.insertMedicalVisits(data.medicalVisits)
+                        count += data.medicalVisits.size
+                    }
+                    if (data.medications.isNotEmpty()) {
+                        medicalDao.deleteAllMedications()
+                        medicalDao.insertMedications(data.medications)
+                        count += data.medications.size
+                    }
+                    if (data.vaccines.isNotEmpty()) {
+                        medicalDao.deleteAllVaccines()
+                        medicalDao.insertVaccines(data.vaccines)
+                        count += data.vaccines.size
+                    }
+                    if (data.labResults.isNotEmpty()) {
+                        medicalDao.deleteAllLabResults()
+                        medicalDao.insertLabResults(data.labResults)
+                        count += data.labResults.size
+                    }
+                    data.iceProfile?.let { profile ->
+                        medicalDao.upsertIceProfile(profile)
                     }
 
                     // Re-merge any remaining unsynced local meals into daily_logs

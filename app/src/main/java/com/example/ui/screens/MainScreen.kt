@@ -216,6 +216,15 @@ fun MainScreen(
     val showSettingsDialog by viewModel.showSettingsDialog.collectAsState()
     val showEcosystemDialog by viewModel.showEcosystemDialog.collectAsState()
     val showReelShowcaseDialog by viewModel.showReelShowcaseDialog.collectAsState()
+    val showMedicalScreen by viewModel.showMedicalScreen.collectAsState()
+    val activeYear by viewModel.activeYear.collectAsState()
+    val medicalVisits by viewModel.medicalVisits.collectAsState()
+    val medications by viewModel.medications.collectAsState()
+    val vaccines by viewModel.vaccines.collectAsState()
+    val labResults by viewModel.labResults.collectAsState()
+    val iceProfile by viewModel.iceProfile.collectAsState()
+    val hubOutboxEvents by viewModel.hubOutboxEvents.collectAsState()
+    val upcomingObligations by viewModel.upcomingObligations.collectAsState()
     val gasWebhookUrl by viewModel.gasWebhookUrl.collectAsState()
     val spreadsheetId by viewModel.spreadsheetId.collectAsState()
     val isSheetSyncing by viewModel.isSheetSyncing.collectAsState()
@@ -294,8 +303,12 @@ fun MainScreen(
         }
     }
 
-    BackHandler(enabled = selectedTabIndex != MainScreenTab.DASHBOARD.index) {
-        viewModel.selectTab(MainScreenTab.DASHBOARD.index)
+    BackHandler(enabled = showMedicalScreen || selectedTabIndex != MainScreenTab.DASHBOARD.index) {
+        if (showMedicalScreen) {
+            viewModel.closeMedicalScreen()
+        } else {
+            viewModel.selectTab(MainScreenTab.DASHBOARD.index)
+        }
     }
 
     LaunchedEffect(snackbarMessage) {
@@ -337,7 +350,10 @@ fun MainScreen(
             bottomBar = {
                 BottomNavigationBar(
                     selectedIndex = selectedTabIndex,
-                    onTabSelected = { viewModel.selectTab(it) },
+                    onTabSelected = {
+                        viewModel.closeMedicalScreen()
+                        viewModel.selectTab(it)
+                    },
                     items = bottomNavItems,
                     onOpenTrends = { showInsightsModal = true }
                 )
@@ -391,7 +407,30 @@ fun MainScreen(
                     }
                     .padding(innerPadding)
             ) {
-                AnimatedContent(
+                if (showMedicalScreen) {
+                    MedicalScreen(
+                        activeYear = activeYear,
+                        visits = medicalVisits,
+                        medications = medications,
+                        vaccines = vaccines,
+                        labResults = labResults,
+                        iceProfile = iceProfile,
+                        hubOutbox = hubOutboxEvents,
+                        upcomingObligations = upcomingObligations,
+                        onBack = { viewModel.closeMedicalScreen() },
+                        onSwitchYear = { viewModel.switchActiveYear(it) },
+                        onExecuteRollover = { viewModel.executeYearlyRollover(it) },
+                        onAddVisit = { viewModel.addMedicalVisit(it) },
+                        onDeleteVisit = { viewModel.deleteMedicalVisit(it) },
+                        onAddMedication = { viewModel.addMedication(it) },
+                        onDeleteMedication = { viewModel.deleteMedication(it) },
+                        onAddVaccine = { viewModel.addVaccine(it) },
+                        onDeleteVaccine = { viewModel.deleteVaccine(it) },
+                        onAddLabResult = { viewModel.addLabResult(it) },
+                        onDeleteLabResult = { viewModel.deleteLabResult(it) },
+                        onSaveIceProfile = { viewModel.saveIceProfile(it) }
+                    )
+                } else AnimatedContent(
                     targetState = MainScreenTab.fromIndex(selectedTabIndex),
                     transitionSpec = { fadeIn() togetherWith fadeOut() },
                     label = "main_screen_tab_transition"
@@ -428,6 +467,7 @@ fun MainScreen(
                             onOpenEcosystemGuide = { viewModel.openEcosystemDialog() },
                             onOpenReelShowcase = { viewModel.openReelShowcaseDialog() },
                             onNavigateToNutrition = { viewModel.selectTab(MainScreenTab.NUTRITION.index) },
+                            onOpenMedical = { viewModel.openMedicalScreen() },
                             isSheetSyncing = isSheetSyncing,
                             sheetSyncStatus = sheetSyncStatus,
                             lastSheetSyncTime = lastSheetSyncTime,
@@ -710,6 +750,7 @@ fun DashboardScreen(
     onOpenEcosystemGuide: () -> Unit = {},
     onOpenReelShowcase: () -> Unit = {},
     onNavigateToNutrition: () -> Unit = {},
+    onOpenMedical: () -> Unit = {},
     isSheetSyncing: Boolean = false,
     sheetSyncStatus: String? = null,
     lastSheetSyncTime: String? = null,
@@ -744,6 +785,7 @@ fun DashboardScreen(
         onOpenEcosystemGuide = onOpenEcosystemGuide,
         onOpenReelShowcase = onOpenReelShowcase,
         onNavigateToNutrition = onNavigateToNutrition,
+        onOpenMedical = onOpenMedical,
         isSheetSyncing = isSheetSyncing,
         sheetSyncStatus = sheetSyncStatus,
         lastSheetSyncTime = lastSheetSyncTime,

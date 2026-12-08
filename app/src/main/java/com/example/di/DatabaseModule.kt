@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import com.example.data.local.AppDatabase
 import com.example.data.local.DailyLogDao
 import com.example.data.local.HealthDao
+import com.example.data.local.MedicalDao
 import com.example.data.local.NutritionDao
 import com.example.data.local.WorkoutDao
 import com.example.data.remote.GeminiService
@@ -43,6 +44,10 @@ object DatabaseModule {
         return database.healthDao()
     }
 
+    fun provideMedicalDao(database: AppDatabase): MedicalDao {
+        return database.medicalDao()
+    }
+
     fun provideGoogleAppsScriptService(): GoogleAppsScriptService {
         return GoogleAppsScriptService()
     }
@@ -60,6 +65,7 @@ object DatabaseModule {
                 nutritionDao = provideNutritionDao(db),
                 workoutDao = provideWorkoutDao(db),
                 healthDao = provideHealthDao(db),
+                medicalDao = provideMedicalDao(db),
                 gasService = provideGoogleAppsScriptService()
             )
             repositoryInstance = instance

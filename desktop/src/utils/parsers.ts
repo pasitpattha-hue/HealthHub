@@ -1,12 +1,22 @@
 import type {
   BodyCompEntry,
   GymEntry,
+  IceProfile,
+  InsuranceClaimStatus,
+  LabResultEntry,
+  LabResultStatus,
   MealEntry,
+  MedicalVisitEntry,
+  MedicationEntry,
   RawSheetRow,
   SleepEntry,
+  VaccineEntry,
   WorkoutEntry,
 } from '../types/health';
+import { DEFAULT_ICE_PROFILE } from './constants';
+import { normalizeToIsoDate } from './dateNormalizer';
 import { parseNum, toDisplayDate, toIsoDate } from './format';
+import { computeNetOutOfPocket, roundMoney } from './hubOutbox';
 
 interface GvizCell {
   v?: string | number | boolean | null;
@@ -249,4 +259,136 @@ export function parseGymData(rows: RawSheetRow[]): GymEntry[] {
     })
     .filter((item) => Boolean(item.exercise))
     .sort((a, b) => toIsoDate(b.date).localeCompare(toIsoDate(a.date)));
+}
+
+function normalizeClaimStatus(raw: unknown): InsuranceClaimStatus {
+  const s = String(raw ?? '').trim().toLowerCase();
+  if (s === 'pending' || s === 'approved' || s === 'rejected' || s === 'none') return s;
+  if (s.includes('อนุมัติ') || s.includes('paid')) return 'approved';
+  if (s.includes('รอ') || s.includes('submit')) return 'pending';
+  if (s.includes('ปฏิเสธ') || s.includes('deny')) return 'rejected';
+  return 'none';
+}
+
+function normalizeLabStatus(raw: unknown, value: number, refMin: number, refMax: number): LabResultStatus {
+  const s = String(raw ?? '').trim().toLowerCase();
+  if (s === 'normal' || s === 'borderline' || s === 'abnormal') return s;
+  if (refMax > refMin && value > 0) {
+    if (value < refMin || value > refMax) return 'abnormal';
+  }
+  return 'normal';
+}
+
+export function parseMedicalVisitsData(rows: RawSheetRow[]): MedicalVisitEntry[] {
+  return rows
+    .map((r, idx): MedicalVisitEntry => {
+      const visitId = String(getFieldByKeywords(r, 0, 'visitid', 'visit_id') || `MV-${idx + 1}`).trim();
+      const date = normalizeToIsoDate(getFieldByKeywords(r, 1, 'date', 'วันที่'));
+      const totalCost = roundMoney(parseNum(getFieldByKeywords(r, 6, 'totalcost', 'cost', 'ค่าใช้จ่าย'), 0));
+      const insuranceClaimStatus = normalizeClaimStatus(getFieldByKeywords(r, 7, 'claimstatus', 'status'));
+      const claimAmount = roundMoney(parseNum(getFieldByKeywords(r, 8, 'claimamount', 'เคลม'), 0));
+      const parsedNet = parseNum(getFieldByKeywords(r, 9, 'netoutofpocket', 'net'), -1);
+      const netOutOfPocket =
+        parsedNet >= 0 ? roundMoney(parsedNet) : computeNetOutOfPocket(totalCost, insuranceClaimStatus, claimAmount);
+
+      return {
+        visitId,
+        date,
+        hospital: String(getFieldByKeywords(r, 2, 'hospital', 'clinic', 'โรงพยาบาล') || '').trim(),
+        doctor: String(getFieldByKeywords(r, 3, 'doctor', 'แพทย์') || '').trim(),
+        symptoms: String(getFieldByKeywords(r, 4, 'symptoms', 'อาการ') || '').trim(),
+        diagnosis: String(getFieldByKeywords(r, 5, 'diagnosis', 'วินิจฉัย') || '').trim(),
+        totalCost,
+        insuranceClaimStatus,
+        claimAmount,
+        netOutOfPocket,
+        claimReceivedDate: normalizeToIsoDate(getFieldByKeywords(r, 10, 'claimreceiveddate', 'received')),
+        externalRefId: String(getFieldByKeywords(r, 11, 'externalrefid') || `hh_visit_${visitId}`).trim(),
+        claimRefId: String(getFieldByKeywords(r, 12, 'claimrefid') || `hh_claim_${visitId}`).trim(),
+        attachmentDriveUrl: String(getFieldByKeywords(r, 13, 'attachmentdriveurl', 'attachment', 'url') || '').trim(),
+        notes: String(getFieldByKeywords(r, 14, 'notes', 'หมายเหตุ') || '').trim(),
+        followUpDate: normalizeToIsoDate(getFieldByKeywords(r, 15, 'followupdate', 'followup', 'นัดติดตาม')),
+      };
+    })
+    .filter((v) => Boolean(v.date && (v.hospital || v.diagnosis || v.symptoms)))
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
+export function parseMedicationsData(rows: RawSheetRow[]): MedicationEntry[] {
+  return rows
+    .map((r, idx): MedicationEntry => {
+      const raw = r._raw || [];
+      const ongoingRaw = String(getFieldByKeywords(r, 6, 'isongoing', 'ongoing') ?? '').trim().toUpperCase();
+      return {
+        medId: String(getFieldByKeywords(r, 0, 'medid', 'med_id') || `MED-${idx + 1}`).trim(),
+        name: String(getFieldByKeywords(r, 1, 'name', 'ชื่อยา') || '').trim(),
+        dosage: String(getFieldByKeywords(r, 2, 'dosage', 'ขนาด') || '').trim(),
+        schedule: String(getFieldByKeywords(r, 3, 'schedule', 'เวลา') || '').trim(),
+        startDate: normalizeToIsoDate(getFieldByKeywords(r, 4, 'startdate', 'start')),
+        endDate: normalizeToIsoDate(getFieldByKeywords(r, 5, 'enddate', 'end')),
+        isOngoing: ongoingRaw === 'TRUE' || ongoingRaw === '1' || ongoingRaw === 'YES',
+        linkedVisitId: String(getFieldByKeywords(r, 7, 'linkedvisitid', 'visitid') || '').trim(),
+        cost: roundMoney(parseNum(getFieldByKeywords(r, 8, 'cost', 'ราคา') ?? raw[8], 0)),
+        notes: String(getFieldByKeywords(r, 9, 'notes', 'หมายเหตุ') || '').trim(),
+      };
+    })
+    .filter((m) => Boolean(m.name));
+}
+
+export function parseVaccinesData(rows: RawSheetRow[]): VaccineEntry[] {
+  return rows
+    .map((r, idx): VaccineEntry => {
+      const vaccineId = String(getFieldByKeywords(r, 0, 'vaccineid', 'vax_id') || `VAX-${idx + 1}`).trim();
+      return {
+        vaccineId,
+        name: String(getFieldByKeywords(r, 1, 'name', 'วัคซีน') || '').trim(),
+        doseNumber: Math.max(1, Math.round(parseNum(getFieldByKeywords(r, 2, 'dosenumber', 'dose'), 1))),
+        dateAdministered: normalizeToIsoDate(getFieldByKeywords(r, 3, 'dateadministered', 'date')),
+        hospital: String(getFieldByKeywords(r, 4, 'hospital', 'โรงพยาบาล') || '').trim(),
+        nextBoosterDate: normalizeToIsoDate(getFieldByKeywords(r, 5, 'nextboosterdate', 'booster')),
+        lotNumber: String(getFieldByKeywords(r, 6, 'lotnumber', 'lot') || '').trim(),
+        cost: roundMoney(parseNum(getFieldByKeywords(r, 7, 'cost', 'ราคา'), 0)),
+        externalRefId: String(getFieldByKeywords(r, 8, 'externalrefid') || `hh_vax_${vaccineId}`).trim(),
+      };
+    })
+    .filter((v) => Boolean(v.name && v.dateAdministered))
+    .sort((a, b) => b.dateAdministered.localeCompare(a.dateAdministered));
+}
+
+export function parseLabResultsData(rows: RawSheetRow[]): LabResultEntry[] {
+  return rows
+    .map((r, idx): LabResultEntry => {
+      const value = parseNum(getFieldByKeywords(r, 4, 'value', 'ผล'), 0);
+      const refMin = parseNum(getFieldByKeywords(r, 6, 'refmin', 'min'), 0);
+      const refMax = parseNum(getFieldByKeywords(r, 7, 'refmax', 'max'), 0);
+      return {
+        labId: String(getFieldByKeywords(r, 0, 'labid', 'lab_id') || `LAB-${idx + 1}`).trim(),
+        date: normalizeToIsoDate(getFieldByKeywords(r, 1, 'date', 'วันที่')),
+        facility: String(getFieldByKeywords(r, 2, 'facility', 'lab', 'โรงพยาบาล') || '').trim(),
+        metricName: String(getFieldByKeywords(r, 3, 'metricname', 'metric', 'รายการ') || '').trim(),
+        value,
+        unit: String(getFieldByKeywords(r, 5, 'unit', 'หน่วย') || '').trim(),
+        refMin,
+        refMax,
+        status: normalizeLabStatus(getFieldByKeywords(r, 8, 'status'), value, refMin, refMax),
+      };
+    })
+    .filter((l) => Boolean(l.date && l.metricName))
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
+export function parseIceProfileData(rows: RawSheetRow[]): IceProfile | undefined {
+  const first = rows.find((r) => (r._raw || []).some((cell) => String(cell || '').trim().length > 0));
+  if (!first) return undefined;
+  return {
+    bloodType: String(getFieldByKeywords(first, 0, 'bloodtype', 'กรุ๊ปเลือด') || DEFAULT_ICE_PROFILE.bloodType).trim(),
+    drugAllergies: String(getFieldByKeywords(first, 1, 'drugallergies', 'แพ้ยา') || DEFAULT_ICE_PROFILE.drugAllergies).trim(),
+    foodAllergies: String(getFieldByKeywords(first, 2, 'foodallergies', 'แพ้อาหาร') || DEFAULT_ICE_PROFILE.foodAllergies).trim(),
+    chronicConditions: String(getFieldByKeywords(first, 3, 'chronicconditions', 'โรคประจำตัว') || DEFAULT_ICE_PROFILE.chronicConditions).trim(),
+    emergencyContactName: String(getFieldByKeywords(first, 4, 'emergencycontactname', 'contactname') || DEFAULT_ICE_PROFILE.emergencyContactName).trim(),
+    emergencyContactPhone: String(getFieldByKeywords(first, 5, 'emergencycontactphone', 'phone') || DEFAULT_ICE_PROFILE.emergencyContactPhone).trim(),
+    insurancePolicyNo: String(getFieldByKeywords(first, 6, 'insurancepolicyno', 'policy') || DEFAULT_ICE_PROFILE.insurancePolicyNo).trim(),
+    insuranceHotline: String(getFieldByKeywords(first, 7, 'insurancehotline', 'hotline') || DEFAULT_ICE_PROFILE.insuranceHotline).trim(),
+    socialSecurityHospital: String(getFieldByKeywords(first, 8, 'socialsecurityhospital', 'sso') || DEFAULT_ICE_PROFILE.socialSecurityHospital).trim(),
+  };
 }

@@ -15,9 +15,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WorkoutEntity::class,
         BodyCompEntity::class,
         SleepEntity::class,
-        SettingEntity::class
+        SettingEntity::class,
+        MedicalVisitEntity::class,
+        MedicationEntity::class,
+        VaccineEntity::class,
+        LabResultEntity::class,
+        IceProfileEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -26,6 +31,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun nutritionDao(): NutritionDao
     abstract fun workoutDao(): WorkoutDao
     abstract fun healthDao(): HealthDao
+    abstract fun medicalDao(): MedicalDao
 
     companion object {
         const val DATABASE_NAME = "healthhub_database.db"
@@ -357,12 +363,123 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `medical_visits` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `visitId` TEXT NOT NULL,
+                        `date` TEXT NOT NULL,
+                        `hospital` TEXT NOT NULL,
+                        `doctor` TEXT NOT NULL,
+                        `symptoms` TEXT NOT NULL,
+                        `diagnosis` TEXT NOT NULL,
+                        `totalCost` REAL NOT NULL,
+                        `insuranceClaimStatus` TEXT NOT NULL,
+                        `claimAmount` REAL NOT NULL,
+                        `netOutOfPocket` REAL NOT NULL,
+                        `claimReceivedDate` TEXT NOT NULL,
+                        `externalRefId` TEXT NOT NULL,
+                        `claimRefId` TEXT NOT NULL,
+                        `attachmentDriveUrl` TEXT NOT NULL,
+                        `followUpDate` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `isSynced` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_medical_visits_date` ON `medical_visits` (`date`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_medical_visits_visitId` ON `medical_visits` (`visitId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `medications` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `medId` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `dosage` TEXT NOT NULL,
+                        `schedule` TEXT NOT NULL,
+                        `startDate` TEXT NOT NULL,
+                        `endDate` TEXT NOT NULL,
+                        `isOngoing` INTEGER NOT NULL,
+                        `linkedVisitId` TEXT NOT NULL,
+                        `cost` REAL NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `isSynced` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_medications_medId` ON `medications` (`medId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `vaccines` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `vaccineId` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `doseNumber` INTEGER NOT NULL,
+                        `dateAdministered` TEXT NOT NULL,
+                        `hospital` TEXT NOT NULL,
+                        `nextBoosterDate` TEXT NOT NULL,
+                        `lotNumber` TEXT NOT NULL,
+                        `cost` REAL NOT NULL,
+                        `externalRefId` TEXT NOT NULL,
+                        `isSynced` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_vaccines_vaccineId` ON `vaccines` (`vaccineId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_vaccines_nextBoosterDate` ON `vaccines` (`nextBoosterDate`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `lab_results` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `labId` TEXT NOT NULL,
+                        `date` TEXT NOT NULL,
+                        `facility` TEXT NOT NULL,
+                        `metricName` TEXT NOT NULL,
+                        `value` REAL NOT NULL,
+                        `unit` TEXT NOT NULL,
+                        `refMin` REAL NOT NULL,
+                        `refMax` REAL NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `isSynced` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_lab_results_labId` ON `lab_results` (`labId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_lab_results_date` ON `lab_results` (`date`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ice_profile` (
+                        `id` INTEGER NOT NULL,
+                        `bloodType` TEXT NOT NULL,
+                        `drugAllergies` TEXT NOT NULL,
+                        `foodAllergies` TEXT NOT NULL,
+                        `chronicConditions` TEXT NOT NULL,
+                        `emergencyContactName` TEXT NOT NULL,
+                        `emergencyContactPhone` TEXT NOT NULL,
+                        `insurancePolicyNo` TEXT NOT NULL,
+                        `insuranceHotline` TEXT NOT NULL,
+                        `socialSecurityHospital` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
             MIGRATION_3_4,
             MIGRATION_4_5,
-            MIGRATION_5_6
+            MIGRATION_5_6,
+            MIGRATION_6_7
         )
 
         fun getInstance(context: Context): AppDatabase {

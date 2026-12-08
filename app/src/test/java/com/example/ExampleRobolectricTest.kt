@@ -292,8 +292,8 @@ class ExampleRobolectricTest {
             fallbackIntakeKcal = 2030
         )
         assertEquals(2030, bidirectional.nutrientPush.totalEnergyKcal)
-        assertEquals(89.0, bidirectional.nutrientPush.totalProteinG, 0.01)
-        assertEquals(3190, bidirectional.nutrientPush.totalSodiumMg)
+        assertEquals(135.0, bidirectional.nutrientPush.totalProteinG, 0.01)
+        assertEquals(1950, bidirectional.nutrientPush.totalSodiumMg)
         assertEquals(-181, bidirectional.netEnergyBalanceKcal)
         assertEquals(true, bidirectional.statusMessage.startsWith("⚠️"))
 
@@ -400,9 +400,9 @@ class ExampleRobolectricTest {
         assertEquals(7, recent7.size)
         assertEquals("2026-10-23", recent7.first().date)
         assertEquals(2030, recent7.first().intakeKcal)
-        assertEquals(89, recent7.first().proteinG)
-        assertEquals(2211, recent7.first().tdeeKcal)
-        assertEquals(-181, recent7.first().netEnergyBalanceKcal)
+        assertEquals(135, recent7.first().proteinG)
+        assertEquals(2461, recent7.first().tdeeKcal)
+        assertEquals(-431, recent7.first().netEnergyBalanceKcal)
 
         val totalIntake = recent7.sumOf { it.intakeKcal }
         val totalTdee = recent7.sumOf { it.tdeeKcal }
@@ -415,12 +415,12 @@ class ExampleRobolectricTest {
             assertEquals(2008 + s.activeBurnKcal + s.tefKcal, s.tdeeKcal)
         }
 
-        // Verify 23/10/2026 meals match Google Sheet exactly
+        // Verify 23/10/2026 synthetic meals match SeedData
         val oct23Meals = com.example.data.local.SeedData.initialMeals.filter { it.date == "2026-10-23" }
         assertEquals(4, oct23Meals.size)
         assertEquals(2030, oct23Meals.sumOf { it.calories })
-        assertEquals(89, oct23Meals.sumOf { it.proteinG }.toInt())
-        assertEquals(3190, oct23Meals.sumOf { it.sodiumMg })
+        assertEquals(135, oct23Meals.sumOf { it.proteinG }.toInt())
+        assertEquals(1950, oct23Meals.sumOf { it.sodiumMg })
 
         // Verify fat pace estimation formula
         val estKg = cumulativeNet / 7700.0
@@ -571,11 +571,11 @@ class ExampleRobolectricTest {
         assertEquals(7, weeklyMacros.size)
         val oct23Before = weeklyMacros.last()
         assertEquals("2026-10-23", oct23Before.dateStr)
-        assertEquals(89, oct23Before.proteinG)
-        assertEquals(184, oct23Before.carbsG)
-        assertEquals(87, oct23Before.fatG)
+        assertEquals(135, oct23Before.proteinG)
+        assertEquals(210, oct23Before.carbsG)
+        assertEquals(65, oct23Before.fatG)
         assertEquals(2030, oct23Before.intakeKcal)
-        assertEquals(false, oct23Before.isProteinGoalMet)
+        assertEquals(true, oct23Before.isProteinGoalMet)
 
         // 2. Simulate capturing a meal photo (Salmon Quinoa Bowl: 540 kcal, 42g P, 48g C, 16g F) and logging it
         val salmonBitmap = com.example.ui.screens.SampleTelemetryGenerators.generateNutritionSample()
@@ -600,9 +600,9 @@ class ExampleRobolectricTest {
         )
 
         val oct23After = updatedWeeklyMacros.last()
-        assertEquals(131, oct23After.proteinG) // 89g + 42g = 131g (>= 120g goal met!)
-        assertEquals(232, oct23After.carbsG)   // 184g + 48g = 232g
-        assertEquals(103, oct23After.fatG)     // 86.5g + 16g = 102.5g -> 103g
+        assertEquals(177, oct23After.proteinG) // 135g + 42g = 177g
+        assertEquals(258, oct23After.carbsG)   // 210g + 48g = 258g
+        assertEquals(81, oct23After.fatG)      // 65g + 16g = 81g
         assertEquals(2570, oct23After.intakeKcal)
         assertEquals(true, oct23After.isProteinGoalMet)
         assertEquals(100, oct23After.proteinCaloriePct + oct23After.carbsCaloriePct + oct23After.fatCaloriePct)

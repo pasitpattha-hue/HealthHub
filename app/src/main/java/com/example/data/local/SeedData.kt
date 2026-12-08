@@ -277,4 +277,113 @@ object SeedData {
             avgHrvMs = 74
         )
     )
+
+    val initialMedicalVisits = listOf(
+        MedicalVisitEntity(
+            visitId = "MV-DEMO-01",
+            date = "2026-10-12",
+            hospital = "คลินิกเวชศาสตร์การกีฬา (Demo)",
+            doctor = "นพ.ตัวอย่าง สุขภาพดี",
+            symptoms = "ตรวจเช็กอาการปวดเข่าหลังวิ่งเทรล",
+            diagnosis = "Mild Patellofemoral Strain",
+            totalCost = 1850.0,
+            insuranceClaimStatus = "approved",
+            claimAmount = 1500.0,
+            netOutOfPocket = 350.0,
+            claimReceivedDate = "2026-10-20",
+            externalRefId = "hh_visit_MV-DEMO-01",
+            claimRefId = "hh_claim_MV-DEMO-01",
+            followUpDate = "2027-01-15",
+            notes = "กายภาพบำบัดและเสริมกล้ามเนื้อ Glute/VMO"
+        )
+    )
+
+    val initialMedications = listOf(
+        MedicationEntity(
+            medId = "MED-DEMO-01",
+            name = "Vitamin D3 2000 IU (Demo)",
+            dosage = "1 แคปซูล",
+            schedule = "วันละ 1 ครั้ง หลังอาหารเช้า",
+            startDate = "2026-09-01",
+            endDate = "",
+            isOngoing = true,
+            linkedVisitId = "",
+            cost = 450.0,
+            notes = "บำรุงกระดูกและภูมิคุ้มกัน"
+        )
+    )
+
+    val initialVaccines = listOf(
+        VaccineEntity(
+            vaccineId = "VAX-DEMO-01",
+            name = "Influenza 4 Strains (Demo)",
+            doseNumber = 1,
+            dateAdministered = "2026-10-01",
+            hospital = "รพ.ตัวอย่าง เมดิคอล",
+            nextBoosterDate = "2027-10-01",
+            lotNumber = "DEMO-LOT-2026",
+            cost = 890.0,
+            externalRefId = "hh_vax_VAX-DEMO-01"
+        )
+    )
+
+    val initialLabResults = listOf(
+        LabResultEntity(
+            labId = "LAB-DEMO-01",
+            date = "2026-10-05",
+            facility = "ศูนย์ตรวจสุขภาพ (Demo)",
+            metricName = "HbA1c",
+            value = 5.3,
+            unit = "%",
+            refMin = 4.0,
+            refMax = 5.6,
+            status = "normal"
+        ),
+        LabResultEntity(
+            labId = "LAB-DEMO-02",
+            date = "2026-10-05",
+            facility = "ศูนย์ตรวจสุขภาพ (Demo)",
+            metricName = "LDL",
+            value = 112.0,
+            unit = "mg/dL",
+            refMin = 0.0,
+            refMax = 130.0,
+            status = "normal"
+        ),
+        LabResultEntity(
+            labId = "LAB-DEMO-03",
+            date = "2026-10-05",
+            facility = "ศูนย์ตรวจสุขภาพ (Demo)",
+            metricName = "HDL",
+            value = 62.0,
+            unit = "mg/dL",
+            refMin = 40.0,
+            refMax = 100.0,
+            status = "normal"
+        ),
+        LabResultEntity(
+            labId = "LAB-DEMO-04",
+            date = "2026-10-05",
+            facility = "ศูนย์ตรวจสุขภาพ (Demo)",
+            metricName = "FBS",
+            value = 88.0,
+            unit = "mg/dL",
+            refMin = 70.0,
+            refMax = 99.0,
+            status = "normal"
+        )
+    )
+
+    val initialIceProfile = IceProfileEntity(
+        id = 1,
+        bloodType = "O+",
+        drugAllergies = "ไม่มีประวัติแพ้ยา (None known)",
+        foodAllergies = "ไม่มี (None)",
+        chronicConditions = "ไม่มีโรคประจำตัว (None)",
+        emergencyContactName = "ผู้ติดต่อฉุกเฉิน (Demo Contact)",
+        emergencyContactPhone = "080-000-0000",
+        insurancePolicyNo = "HEALTH-DEMO-2026",
+        insuranceHotline = "1766",
+        socialSecurityHospital = "โรงพยาบาลตามสิทธิ (Demo Hospital)"
+    )
 }

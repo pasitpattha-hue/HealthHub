@@ -7,6 +7,7 @@ import { ReelModal } from './components/modals/ReelModal';
 import { SettingsModal } from './components/modals/SettingsModal';
 import { BodycompView } from './components/views/BodycompView';
 import { GymView } from './components/views/GymView';
+import { MedicalView } from './components/views/MedicalView';
 import { NutritionView } from './components/views/NutritionView';
 import { OverviewView } from './components/views/OverviewView';
 import { SleepView } from './components/views/SleepView';
@@ -15,26 +16,79 @@ import type {
   AllTelemetryState,
   BodyDeviceFilter,
   GymMuscleFilter,
+  IceProfile,
+  LabResultEntry,
   MealEntry,
+  MedicalVisitEntry,
+  MedicationEntry,
   MonthMeta,
   NutritionScope,
   PeriodMode,
   ToastItem,
   ToastType,
+  VaccineEntry,
   WeekMeta,
   WorkoutFilter,
   WorkspaceView,
 } from './types/health';
-import { DEFAULT_GAS_URL, DEFAULT_SPREADSHEET_ID, SHEET_NAMES, STORAGE_KEYS } from './utils/constants';
+import {
+  DEFAULT_ACTIVE_YEAR,
+  DEFAULT_GAS_URL,
+  DEFAULT_ICE_PROFILE,
+  DEFAULT_SPREADSHEET_ID,
+  SHEET_NAMES,
+  STORAGE_KEYS,
+} from './utils/constants';
 import {
   fetchSheetData,
   parseBodycompData,
   parseGymData,
+  parseIceProfileData,
+  parseLabResultsData,
+  parseMedicalVisitsData,
+  parseMedicationsData,
   parseNutritionData,
   parseSleepData,
+  parseVaccinesData,
   parseWorkoutData,
 } from './utils/parsers';
 import { extractAvailablePeriods, getActivePeriodContext } from './utils/telemetry';
+import { executeYearlyRollover } from './utils/yearlyRollover';
+
+interface StoredMedicalState {
+  medicalVisits: MedicalVisitEntry[];
+  medications: MedicationEntry[];
+  vaccines: VaccineEntry[];
+  labResults: LabResultEntry[];
+  iceProfile: IceProfile;
+}
+
+function loadStoredMedicalState(): StoredMedicalState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.medicalLocalState);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<StoredMedicalState>;
+      return {
+        medicalVisits: Array.isArray(parsed.medicalVisits) ? parsed.medicalVisits : [],
+        medications: Array.isArray(parsed.medications) ? parsed.medications : [],
+        vaccines: Array.isArray(parsed.vaccines) ? parsed.vaccines : [],
+        labResults: Array.isArray(parsed.labResults) ? parsed.labResults : [],
+        iceProfile: parsed.iceProfile || DEFAULT_ICE_PROFILE,
+      };
+    }
+  } catch {
+    // ignore corrupted local storage
+  }
+  return {
+    medicalVisits: [],
+    medications: [],
+    vaccines: [],
+    labResults: [],
+    iceProfile: DEFAULT_ICE_PROFILE,
+  };
+}
+
+const initialMedical = loadStoredMedicalState();
 
 const EMPTY_TELEMETRY: AllTelemetryState = {
   dashboardData: [],
@@ -44,6 +98,12 @@ const EMPTY_TELEMETRY: AllTelemetryState = {
   bodycompData: [],
   sleepData: [],
   gymData: [],
+  medicalVisits: initialMedical.medicalVisits,
+  medications: initialMedical.medications,
+  vaccines: initialMedical.vaccines,
+  labResults: initialMedical.labResults,
+  iceProfile: initialMedical.iceProfile,
+  activeYear: DEFAULT_ACTIVE_YEAR,
 };
 
 export function App() {
@@ -56,6 +116,10 @@ export function App() {
   const [lastSyncLabel, setLastSyncLabel] = useState<string>('กำลังเชื่อมต่อฐานข้อมูล...');
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
+  const [activeYear, setActiveYear] = useState<number>(() => {
+    const saved = Number(localStorage.getItem(STORAGE_KEYS.activeYear));
+    return Number.isFinite(saved) && saved >= 2026 ? saved : DEFAULT_ACTIVE_YEAR;
+  });
   const [activeView, setActiveView] = useState<WorkspaceView>('overview');
   const [periodMode, setPeriodMode] = useState<PeriodMode>('day');
   const [nutritionScope, setNutritionScope] = useState<NutritionScope>('period');
@@ -113,14 +177,38 @@ export function App() {
     async (targetSheetId: string = spreadsheetId) => {
       setIsSyncing(true);
       try {
-        const [dashRes, nutRes, wkRes, bodyRes, sleepRes, gymRes] = await Promise.all([
+        const [
+          dashRes,
+          nutRes,
+          wkRes,
+          bodyRes,
+          sleepRes,
+          gymRes,
+          visitRes,
+          medRes,
+          vaxRes,
+          labRes,
+          iceRes,
+        ] = await Promise.all([
           fetchSheetData(targetSheetId, SHEET_NAMES.dashboard),
           fetchSheetData(targetSheetId, SHEET_NAMES.nutrition),
           fetchSheetData(targetSheetId, SHEET_NAMES.workout),
           fetchSheetData(targetSheetId, SHEET_NAMES.bodycomp),
           fetchSheetData(targetSheetId, SHEET_NAMES.sleep),
           fetchSheetData(targetSheetId, SHEET_NAMES.gym),
+          fetchSheetData(targetSheetId, SHEET_NAMES.medicalVisits),
+          fetchSheetData(targetSheetId, SHEET_NAMES.medications),
+          fetchSheetData(targetSheetId, SHEET_NAMES.vaccines),
+          fetchSheetData(targetSheetId, SHEET_NAMES.labResults),
+          fetchSheetData(targetSheetId, SHEET_NAMES.iceProfile),
         ]);
+
+        const parsedVisits = parseMedicalVisitsData(visitRes.rows);
+        const parsedMeds = parseMedicationsData(medRes.rows);
+        const parsedVax = parseVaccinesData(vaxRes.rows);
+        const parsedLabs = parseLabResultsData(labRes.rows);
+        const parsedIce = parseIceProfileData(iceRes.rows);
+        const storedMed = loadStoredMedicalState();
 
         const nextTelemetry: AllTelemetryState = {
           dashboardData: dashRes.rows,
@@ -130,6 +218,12 @@ export function App() {
           bodycompData: parseBodycompData(bodyRes.rows),
           sleepData: parseSleepData(sleepRes.rows),
           gymData: parseGymData(gymRes.rows),
+          medicalVisits: parsedVisits.length > 0 ? parsedVisits : storedMed.medicalVisits,
+          medications: parsedMeds.length > 0 ? parsedMeds : storedMed.medications,
+          vaccines: parsedVax.length > 0 ? parsedVax : storedMed.vaccines,
+          labResults: parsedLabs.length > 0 ? parsedLabs : storedMed.labResults,
+          iceProfile: parsedIce || storedMed.iceProfile,
+          activeYear,
         };
 
         applyTelemetryState(nextTelemetry);
@@ -152,7 +246,60 @@ export function App() {
         setIsSyncing(false);
       }
     },
-    [spreadsheetId, showToast, applyTelemetryState]
+    [spreadsheetId, activeYear, showToast, applyTelemetryState]
+  );
+
+  const persistMedicalSlice = useCallback((next: AllTelemetryState) => {
+    try {
+      const slice: StoredMedicalState = {
+        medicalVisits: next.medicalVisits || [],
+        medications: next.medications || [],
+        vaccines: next.vaccines || [],
+        labResults: next.labResults || [],
+        iceProfile: next.iceProfile || DEFAULT_ICE_PROFILE,
+      };
+      localStorage.setItem(STORAGE_KEYS.medicalLocalState, JSON.stringify(slice));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
+  const updateMedicalTelemetry = useCallback(
+    (updater: (prev: AllTelemetryState) => AllTelemetryState, toastMsg?: string) => {
+      setTelemetry((prev) => {
+        const next = updater(prev);
+        persistMedicalSlice(next);
+        return next;
+      });
+      if (toastMsg) showToast(toastMsg, 'success');
+    },
+    [persistMedicalSlice, showToast]
+  );
+
+  const handleChangeYear = useCallback(
+    (year: number) => {
+      setActiveYear(year);
+      localStorage.setItem(STORAGE_KEYS.activeYear, String(year));
+      setTelemetry((prev) => ({ ...prev, activeYear: year }));
+      showToast(`เปลี่ยนปีฐานข้อมูลเป็น ${year}_HealthHub`, 'info');
+    },
+    [showToast]
+  );
+
+  const handleYearlyRollover = useCallback(
+    (targetYear: number) => {
+      const { nextState, summary } = executeYearlyRollover({ ...telemetry, activeYear }, targetYear);
+      setActiveYear(targetYear);
+      localStorage.setItem(STORAGE_KEYS.activeYear, String(targetYear));
+      persistMedicalSlice(nextState);
+      applyTelemetryState(nextState);
+      setIsSettingsOpen(false);
+      showToast(
+        `Rollover สู่ ${summary.workbookName} สำเร็จ (ยาต่อเนื่อง ${summary.carriedOverOngoingMedsCount}, วัคซีน ${summary.carriedOverVaccinesCount}, Lab Baselines ${summary.carriedOverLabBaselinesCount})`,
+        'success'
+      );
+    },
+    [telemetry, activeYear, persistMedicalSlice, applyTelemetryState, showToast]
   );
 
   const handleImportBackup = useCallback(
@@ -301,6 +448,8 @@ export function App() {
         spreadsheetId={spreadsheetId}
         lastSyncLabel={lastSyncLabel}
         isSyncing={isSyncing}
+        activeYear={activeYear}
+        onChangeYear={handleChangeYear}
         periodMode={periodMode}
         onChangePeriodMode={setPeriodMode}
         selectedPeriodValue={selectedPeriodValue}
@@ -316,6 +465,11 @@ export function App() {
           bodycomp: telemetry.bodycompData.length,
           sleep: telemetry.sleepData.length,
           gym: telemetry.gymData.length,
+          medical:
+            (telemetry.medicalVisits?.length || 0) +
+            (telemetry.medications?.length || 0) +
+            (telemetry.vaccines?.length || 0) +
+            (telemetry.labResults?.length || 0),
         }}
         onSync={() => void syncData()}
         onOpenAddMeal={() => setIsAddMealOpen(true)}
@@ -365,20 +519,94 @@ export function App() {
             onChangeFilter={setGymMuscleFilter}
           />
         )}
+        {activeView === 'medical' && (
+          <MedicalView
+            telemetry={telemetry}
+            activeYear={activeYear}
+            onAddVisit={(visit) =>
+              updateMedicalTelemetry(
+                (prev) => ({ ...prev, medicalVisits: [visit, ...(prev.medicalVisits || [])] }),
+                `บันทึกพบแพทย์: ${visit.hospital}`
+              )
+            }
+            onDeleteVisit={(visitId) =>
+              updateMedicalTelemetry(
+                (prev) => ({
+                  ...prev,
+                  medicalVisits: (prev.medicalVisits || []).filter((v) => v.visitId !== visitId),
+                }),
+                'ลบประวัติพบแพทย์แล้ว'
+              )
+            }
+            onAddMedication={(med) =>
+              updateMedicalTelemetry(
+                (prev) => ({ ...prev, medications: [med, ...(prev.medications || [])] }),
+                `เพิ่มยา: ${med.name}`
+              )
+            }
+            onDeleteMedication={(medId) =>
+              updateMedicalTelemetry(
+                (prev) => ({
+                  ...prev,
+                  medications: (prev.medications || []).filter((m) => m.medId !== medId),
+                }),
+                'ลบรายการยาแล้ว'
+              )
+            }
+            onAddVaccine={(vaccine) =>
+              updateMedicalTelemetry(
+                (prev) => ({ ...prev, vaccines: [vaccine, ...(prev.vaccines || [])] }),
+                `บันทึกวัคซีน: ${vaccine.name}`
+              )
+            }
+            onDeleteVaccine={(vaccineId) =>
+              updateMedicalTelemetry(
+                (prev) => ({
+                  ...prev,
+                  vaccines: (prev.vaccines || []).filter((vx) => vx.vaccineId !== vaccineId),
+                }),
+                'ลบรายการวัคซีนแล้ว'
+              )
+            }
+            onAddLabResult={(lab) =>
+              updateMedicalTelemetry(
+                (prev) => ({ ...prev, labResults: [lab, ...(prev.labResults || [])] }),
+                `บันทึกผลแล็บ: ${lab.metricName}`
+              )
+            }
+            onDeleteLabResult={(labId) =>
+              updateMedicalTelemetry(
+                (prev) => ({
+                  ...prev,
+                  labResults: (prev.labResults || []).filter((l) => l.labId !== labId),
+                }),
+                'ลบผลแล็บแล้ว'
+              )
+            }
+            onSaveIceProfile={(iceProfile) =>
+              updateMedicalTelemetry(
+                (prev) => ({ ...prev, iceProfile }),
+                'บันทึกบัตรฉุกเฉิน ICE เรียบร้อยแล้ว'
+              )
+            }
+          />
+        )}
       </main>
 
       <footer className="border-t border-white/[0.06] py-5 px-6 text-center text-[11px] text-slate-500">
-        HealthHub Crystal v6.1 Full-Telemetry React + Electron Suite &bull; 55-Col Nutrition &bull; 20-Col Trail Biomechanics &bull; 38-Col Body 3D &bull; 16-Col Sleep HRV &bull; Strength PR Log
+        HealthHub Crystal v7.0 Full-Telemetry + Medical Hub React + Electron Suite &bull; 55-Col Nutrition &bull; Trail Biomechanics &bull; Body 3D &bull; Sleep HRV &bull; Medical &amp; ICE
       </footer>
 
       <SettingsModal
         isOpen={isSettingsOpen}
         spreadsheetId={spreadsheetId}
         gasUrl={gasUrl}
+        activeYear={activeYear}
         telemetry={telemetry}
         onClose={() => setIsSettingsOpen(false)}
         onSave={handleSaveSettings}
         onImportBackup={handleImportBackup}
+        onYearlyRollover={handleYearlyRollover}
         onToast={showToast}
       />
       <AddMealModal

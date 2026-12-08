@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  CalendarPlus,
   Copy,
   Database,
   FileSpreadsheet,
@@ -15,8 +16,8 @@ import {
   DEFAULT_GAS_URL,
   DEFAULT_SPREADSHEET_ID,
   GOOGLE_DRIVE_FOLDER,
-  PRIMARY_WORKBOOK_NAME,
   TEMPLATE_COPY_URL,
+  getWorkbookNameForYear,
 } from '../../utils/constants';
 import {
   buildExcelWorkbookXml,
@@ -32,10 +33,12 @@ interface SettingsModalProps {
   isOpen: boolean;
   spreadsheetId: string;
   gasUrl: string;
+  activeYear: number;
   telemetry: AllTelemetryState;
   onClose: () => void;
   onSave: (sheetId: string, gasUrl: string) => void;
   onImportBackup: (telemetry: AllTelemetryState, label: string) => void;
+  onYearlyRollover: (targetYear: number) => void;
   onToast: (message: string, type?: ToastType) => void;
 }
 
@@ -43,10 +46,12 @@ export function SettingsModal({
   isOpen,
   spreadsheetId,
   gasUrl,
+  activeYear,
   telemetry,
   onClose,
   onSave,
   onImportBackup,
+  onYearlyRollover,
   onToast,
 }: SettingsModalProps) {
   const [sheetInput, setSheetInput] = useState(spreadsheetId);
@@ -62,25 +67,31 @@ export function SettingsModal({
 
   if (!isOpen) return null;
 
+  const activeWorkbookName = getWorkbookNameForYear(activeYear);
+  const nextYear = activeYear + 1;
   const totalRecords =
     telemetry.nutritionData.length +
     telemetry.workoutData.length +
     telemetry.bodycompData.length +
     telemetry.sleepData.length +
-    telemetry.gymData.length;
+    telemetry.gymData.length +
+    (telemetry.medicalVisits?.length || 0) +
+    (telemetry.medications?.length || 0) +
+    (telemetry.vaccines?.length || 0) +
+    (telemetry.labResults?.length || 0);
 
   const handleExportExcel = () => {
     const filenames = getDefaultExportFilenames();
     const xml = buildExcelWorkbookXml(telemetry);
     triggerFileDownload(xml, filenames.excel, 'application/vnd.ms-excel;charset=utf-8');
-    onToast(`ส่งออกไฟล์ Excel ครบ 6 แท็บแล้ว (${filenames.excel})`, 'success');
+    onToast(`ส่งออกไฟล์ Excel ครบ 13 แท็บแล้ว (${filenames.excel})`, 'success');
   };
 
   const handleExportCsv = () => {
     const filenames = getDefaultExportFilenames();
     const csv = buildMultiTabCsv(telemetry);
     triggerFileDownload(csv, filenames.csv, 'text/csv;charset=utf-8');
-    onToast(`ส่งออกไฟล์ CSV ครบ 6 แท็บแล้ว (${filenames.csv})`, 'success');
+    onToast(`ส่งออกไฟล์ CSV ครบ 13 แท็บแล้ว (${filenames.csv})`, 'success');
   };
 
   const handleExportJson = () => {
@@ -123,7 +134,7 @@ export function SettingsModal({
             <div>
               <h3 className="text-base font-bold text-white">ตั้งค่าฐานข้อมูล &amp; Google Drive</h3>
               <p className="text-[11px] text-slate-400">
-                Primary Sheet: <span className="font-mono text-sky-300">{PRIMARY_WORKBOOK_NAME}</span> &bull; Drive{' '}
+                Primary Sheet: <span className="font-mono text-sky-300">{activeWorkbookName}</span> &bull; Drive{' '}
                 <span className="font-mono text-emerald-300">{GOOGLE_DRIVE_FOLDER}</span>
               </p>
             </div>
@@ -141,7 +152,7 @@ export function SettingsModal({
         <div className="crystal-well rounded-2xl p-4 border border-amber-400/25 space-y-2.5">
           <div className="flex items-center gap-2 text-amber-300 text-xs font-bold">
             <Sparkles className="w-4 h-4" />
-            <span>สำหรับผู้ใช้ใหม่: คัดลอก Template ชีตส่วนตัว ({PRIMARY_WORKBOOK_NAME})</span>
+            <span>สำหรับผู้ใช้ใหม่: คัดลอก Template ชีตส่วนตัว ({activeWorkbookName})</span>
           </div>
           <p className="text-[11px] text-slate-400 leading-relaxed">
             เก็บ Google Sheet หลักไว้ในโฟลเดอร์ Google Drive <span className="font-mono text-slate-200">{GOOGLE_DRIVE_FOLDER}</span>{' '}
@@ -239,6 +250,24 @@ export function SettingsModal({
             onChange={(e) => void handleJsonFileSelected(e)}
             className="hidden"
           />
+        </div>
+
+        <div className="crystal-well rounded-2xl p-4 border border-violet-400/25 space-y-2.5">
+          <div className="flex items-center gap-2 text-violet-300 text-xs font-bold">
+            <CalendarPlus className="w-4 h-4" />
+            <span>Yearly Rollover ({activeWorkbookName} &rarr; {getWorkbookNameForYear(nextYear)})</span>
+          </div>
+          <p className="text-[11px] text-slate-400 leading-relaxed">
+            ยกยอด Profile/Goals, WeeklyPlan, ยาต่อเนื่อง (Ongoing), ประวัติวัคซีน, บัตรฉุกเฉิน ICE และผลแล็บล่าสุด (Lab Baselines) ไปยังปี {nextYear} พร้อมเริ่ม Log รายวันใหม่
+          </p>
+          <button
+            type="button"
+            onClick={() => onYearlyRollover(nextYear)}
+            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-violet-400/15 hover:bg-violet-400/25 text-violet-200 border border-violet-400/35 text-xs font-bold cursor-pointer transition"
+          >
+            <CalendarPlus className="w-3.5 h-3.5" />
+            <span>Rollover สู่ {getWorkbookNameForYear(nextYear)}</span>
+          </button>
         </div>
 
         <div className="flex gap-2.5 pt-1">

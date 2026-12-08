@@ -1,12 +1,17 @@
-﻿# ⚡ HealthHub — Desktop Command Center Launcher
+﻿# HealthHub Crystal — Desktop Command Center Launcher
 Write-Host "========================================================" -ForegroundColor Cyan
-Write-Host "  ⚡ HEALTHHUB — DESKTOP COMMAND CENTER" -ForegroundColor Yellow
-Write-Host "  Cross-Platform Database Sync (Mobile + PC)" -ForegroundColor Green
+Write-Host "  HEALTHHUB CRYSTAL — DESKTOP COMMAND CENTER" -ForegroundColor Yellow
+Write-Host "  Cross-Platform Telemetry & Medical Hub (Mobile + PC)" -ForegroundColor Green
 Write-Host "========================================================" -ForegroundColor Cyan
 
-$webDir = Join-Path $PSScriptRoot "web"
-Set-Location $webDir
+$exePath = Join-Path $PSScriptRoot "desktop\release\win-unpacked\HealthHub Crystal.exe"
+if (Test-Path $exePath) {
+    Start-Process -FilePath $exePath -WorkingDirectory (Split-Path $exePath)
+    Write-Host "[OK] Launched HealthHub Crystal.exe" -ForegroundColor Green
+    exit 0
+}
 
-Start-Process "http://localhost:3000"
-Write-Host "[OK] Server starting on http://localhost:3000 (Press Ctrl+C to stop)" -ForegroundColor Green
-python -m http.server 3000
+$desktopDir = Join-Path $PSScriptRoot "desktop"
+Set-Location $desktopDir
+Write-Host "[INFO] Packaged EXE not found; launching Electron dev mode from desktop/..." -ForegroundColor Yellow
+npm run desktop:dev

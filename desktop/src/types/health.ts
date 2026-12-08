@@ -1,10 +1,20 @@
 export type PeriodMode = 'day' | 'week' | 'month';
-export type WorkspaceView = 'overview' | 'nutrition' | 'workout' | 'bodycomp' | 'sleep' | 'gym';
+export type WorkspaceView = 'overview' | 'nutrition' | 'workout' | 'bodycomp' | 'sleep' | 'gym' | 'medical';
+export type MedicalSubTab = 'visits' | 'medications' | 'vaccines' | 'labs' | 'ice';
 export type NutritionScope = 'period' | 'all';
 export type WorkoutFilter = 'all' | 'run' | 'strength' | 'mobility' | 'other';
 export type BodyDeviceFilter = 'all' | 'visbody' | 'huawei' | 'evolt';
 export type GymMuscleFilter = 'all' | 'lower' | 'push' | 'pull' | 'core';
 export type ToastType = 'info' | 'success' | 'error';
+
+export type SourceApp = 'health_hub';
+export type TaxDeductionCategory =
+  | 'health_insurance'
+  | 'life_insurance'
+  | 'parent_health_insurance'
+  | 'other';
+export type InsuranceClaimStatus = 'none' | 'pending' | 'approved' | 'rejected';
+export type LabResultStatus = 'normal' | 'borderline' | 'abnormal';
 
 export interface ToastItem {
   id: number;
@@ -125,6 +135,112 @@ export interface GymEntry {
   cues: string;
 }
 
+export interface MedicalVisitEntry {
+  visitId: string;
+  date: string;
+  hospital: string;
+  doctor: string;
+  symptoms: string;
+  diagnosis: string;
+  totalCost: number;
+  insuranceClaimStatus: InsuranceClaimStatus;
+  claimAmount: number;
+  netOutOfPocket: number;
+  claimReceivedDate: string;
+  externalRefId: string;
+  claimRefId: string;
+  attachmentDriveUrl: string;
+  followUpDate?: string;
+  notes: string;
+}
+
+export interface MedicationEntry {
+  medId: string;
+  name: string;
+  dosage: string;
+  schedule: string;
+  startDate: string;
+  endDate: string;
+  isOngoing: boolean;
+  linkedVisitId: string;
+  cost: number;
+  notes: string;
+}
+
+export interface VaccineEntry {
+  vaccineId: string;
+  name: string;
+  doseNumber: number;
+  dateAdministered: string;
+  hospital: string;
+  nextBoosterDate: string;
+  lotNumber: string;
+  cost: number;
+  externalRefId: string;
+}
+
+export interface LabResultEntry {
+  labId: string;
+  date: string;
+  facility: string;
+  metricName: string;
+  value: number;
+  unit: string;
+  refMin: number;
+  refMax: number;
+  status: LabResultStatus;
+}
+
+export interface IceProfile {
+  bloodType: string;
+  drugAllergies: string;
+  foodAllergies: string;
+  chronicConditions: string;
+  emergencyContactName: string;
+  emergencyContactPhone: string;
+  insurancePolicyNo: string;
+  insuranceHotline: string;
+  socialSecurityHospital: string;
+}
+
+export interface HubLedgerEvent {
+  externalRefId: string;
+  sourceApp: SourceApp;
+  sourceYear: number;
+  type: 'income' | 'expense';
+  subCategory: string;
+  amount: number;
+  date: string;
+  title: string;
+  note: string;
+  suggestedWalletId?: string;
+  taxDeductible: boolean;
+  taxCategory: TaxDeductionCategory;
+  linkedEntityId: string;
+  status: 'pending_review';
+  updatedAt: string;
+}
+
+export interface UpcomingObligation {
+  obligationId: string;
+  sourceApp: SourceApp;
+  title: string;
+  dueDate: string;
+  estimatedAmount: number;
+  confidence: 'exact' | 'historical_avg' | 'baseline';
+  remainingDays: number;
+  categoryHint: string;
+  updatedAt: string;
+}
+
+export interface HealthHubProfileGoals {
+  bmrKcal: number;
+  neatKcal: number;
+  proteinTargetG: number;
+  targetWeightKg: number;
+  targetBodyFatPct: number;
+}
+
 export interface WeekMeta {
   key: string;
   weekNo: number;
@@ -232,4 +348,11 @@ export interface AllTelemetryState {
   bodycompData: BodyCompEntry[];
   sleepData: SleepEntry[];
   gymData: GymEntry[];
+  medicalVisits?: MedicalVisitEntry[];
+  medications?: MedicationEntry[];
+  vaccines?: VaccineEntry[];
+  labResults?: LabResultEntry[];
+  iceProfile?: IceProfile;
+  profileGoals?: HealthHubProfileGoals;
+  activeYear?: number;
 }

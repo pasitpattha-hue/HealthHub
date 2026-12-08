@@ -11,16 +11,19 @@ import {
   ScanLine,
   Share2,
   SlidersHorizontal,
+  Stethoscope,
   Utensils,
   Zap,
 } from 'lucide-react';
 import type { MonthMeta, PeriodMode, WeekMeta, WorkspaceView } from '../types/health';
-import { DEFAULT_SPREADSHEET_ID } from '../utils/constants';
+import { DEFAULT_SPREADSHEET_ID, SUPPORTED_YEARS } from '../utils/constants';
 
 interface HeaderProps {
   spreadsheetId: string;
   lastSyncLabel: string;
   isSyncing: boolean;
+  activeYear: number;
+  onChangeYear: (year: number) => void;
   periodMode: PeriodMode;
   onChangePeriodMode: (mode: PeriodMode) => void;
   selectedPeriodValue: string;
@@ -36,6 +39,7 @@ interface HeaderProps {
     bodycomp: number;
     sleep: number;
     gym: number;
+    medical: number;
   };
   onSync: () => void;
   onOpenAddMeal: () => void;
@@ -54,6 +58,8 @@ export function Header({
   spreadsheetId,
   lastSyncLabel,
   isSyncing,
+  activeYear,
+  onChangeYear,
   periodMode,
   onChangePeriodMode,
   selectedPeriodValue,
@@ -85,6 +91,7 @@ export function Header({
     { id: 'bodycomp', label: 'สรีระ 3D & APT', icon: ScanLine, count: counts.bodycomp },
     { id: 'sleep', label: 'การนอน & HRV', icon: Moon, count: counts.sleep },
     { id: 'gym', label: 'เวทเทรนนิ่ง & PRs', icon: Dumbbell, count: counts.gym },
+    { id: 'medical', label: 'การแพทย์ & ICE', icon: Stethoscope, count: counts.medical },
   ];
 
   return (
@@ -119,6 +126,19 @@ export function Header({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <select
+              value={activeYear}
+              onChange={(e) => onChangeYear(Number(e.target.value))}
+              aria-label="เลือกปีฐานข้อมูล"
+              className="crystal-well rounded-xl px-2.5 py-1.5 text-xs font-mono font-bold text-sky-300 bg-obsidian-card focus:outline-none cursor-pointer"
+            >
+              {SUPPORTED_YEARS.map((yr) => (
+                <option key={yr} value={yr} className="bg-obsidian-card text-white">
+                  {yr}_HealthHub
+                </option>
+              ))}
+            </select>
+
             <div className="crystal-well inline-flex items-center rounded-xl p-0.5 text-[11px]" role="group" aria-label="เลือกช่วงเวลา">
               {PERIOD_MODES.map((m) => (
                 <button

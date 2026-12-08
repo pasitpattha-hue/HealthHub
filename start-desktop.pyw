@@ -5,13 +5,16 @@ import http.server
 import os
 from pathlib import Path
 import socket
+import subprocess
 import sys
 import webbrowser
 
 HOST = "127.0.0.1"
-PORT = 3000
+PORT = 4183
 URL = f"http://localhost:{PORT}"
-WEB_DIR = Path(__file__).resolve().parent / "web"
+ROOT_DIR = Path(__file__).resolve().parent
+EXE_PATH = ROOT_DIR / "desktop" / "release" / "win-unpacked" / "HealthHub Crystal.exe"
+DIST_DIR = ROOT_DIR / "desktop" / "dist"
 
 
 def _silence_missing_stdio() -> None:
@@ -46,14 +49,18 @@ class ReusableThreadingHTTPServer(http.server.ThreadingHTTPServer):
 
 def main() -> None:
     _silence_missing_stdio()
-    open_browser = "--no-browser" not in sys.argv[1:]
+    if EXE_PATH.exists():
+        subprocess.Popen([str(EXE_PATH)], cwd=str(EXE_PATH.parent))
+        return
 
+    open_browser = "--no-browser" not in sys.argv[1:]
     if is_server_running(PORT):
         if open_browser:
             webbrowser.open(URL)
         return
 
-    handler = functools.partial(QuietHandler, directory=str(WEB_DIR))
+    serve_dir = DIST_DIR if DIST_DIR.exists() else ROOT_DIR / "desktop"
+    handler = functools.partial(QuietHandler, directory=str(serve_dir))
     try:
         server = ReusableThreadingHTTPServer((HOST, PORT), handler)
     except OSError:

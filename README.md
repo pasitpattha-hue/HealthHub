@@ -1,44 +1,79 @@
-# ⚡ HealthHub (2026_HealthHub Command Center)
+# ⚡ HealthHub (`2026_HealthHub` Command Center)
 
-Executive Metabolic, Nutritional & Biomechanical Command Center for Android (Jetpack Compose + Material 3 + Room + Health Connect + Gemini 3.8 Flash).
+ระบบติดตามและวิเคราะห์สุขภาพ โภชนาการ การออกกำลังกาย และองค์ประกอบร่างกายแบบครบวงจร รองรับทั้ง **Android Native (Jetpack Compose + Material 3 + Room + Health Connect + Gemini AI)** และ **Desktop Command Center (Electron + React + TypeScript)** เชื่อมต่อข้อมูลผ่าน Google Sheets / Apps Script
 
-## 🛠️ Build Toolchain & Plugin Versions (Latest 2026 Stack)
+---
+
+## 📁 โครงสร้างโปรเจกต์ (Project Structure)
+
+| โฟลเดอร์ / ไฟล์ | หน้าที่ |
+| :--- | :--- |
+| `app/` | แอป **Android Native** (Jetpack Compose, Room DB, Health Connect, Huawei Health, Gemini Camera Meal Analyzer) |
+| `desktop/` | แอป **Desktop (Electron + React 19 + TypeScript + Vite + Recharts)** พร้อม Build เป็น `HealthHub Crystal.exe` |
+| `public/` & `web/` | เวอร์ชัน Web Dashboard แบบ Standalone HTML/JS |
+| `start-desktop.*` | ตัวเปิดใช้งานเว็บ Dashboard บนเครื่อง (`start-desktop.bat` / `.ps1` / `.pyw` / `.vbs`) |
+| `desktop/Create-Desktop-Shortcut.bat` | สคริปต์สร้าง Shortcut ของแอป Desktop |
+
+---
+
+## ✨ ฟีเจอร์หลัก (Key Features)
+
+### Android Native (`app/`)
+1. **Priority Daily Command Center (`CommandScreen`):** สรุปภาพรวมพลังงานประจำวัน (Intake vs TDEE = BMR + NEAT + TEF + Active), โปรตีน, โซเดียม, น้ำดื่ม และคะแนนการนอน
+2. **Gemini Camera Meal Analyzer (`AiSnapScreen`):** ถ่ายภาพหรือเลือกรูปอาหารส่งให้ Gemini API วิเคราะห์แคลอรีและสารอาหารอัตโนมัติ พร้อมคำนวณ Atwater 4-4-9
+3. **Weekly Charts & Monthly Reel (`WeeklyMacronutrientChart`, `MonthlyReelExporter`):** กราฟสรุปรายสัปดาห์และการ์ดสรุปผลรายเดือน
+4. **Bidirectional Health Connect Sync (`GoogleHealthSyncManager`):** อ่านพลังงานเผาผลาญจาก Health Connect และบันทึกมื้ออาหารกลับลงระบบ
+
+### Desktop App (`desktop/`)
+- **6 มุมมองหลัก:** `OverviewView`, `NutritionView`, `WorkoutView`, `BodycompView`, `SleepView`, `GymView`
+- **Google Sheets / GAS Sync:** ตั้งค่า Spreadsheet ID หรือ URL และ Google Apps Script Endpoint ได้ในหน้า **Settings** (`desktop/src/utils/constants.ts` ใช้ค่า Placeholder `YOUR_GOOGLE_SPREADSHEET_ID`)
+
+---
+
+## 🖥️ การใช้งานประจำวันบน PC (Desktop)
+
+1. **เปิดใช้งานแอป Desktop ที่ Build ไว้แล้ว:**
+   - รัน `desktop\release\win-unpacked\HealthHub Crystal.exe` (หาก Build แล้ว) หรือสร้าง Shortcut ผ่าน `desktop\Create-Desktop-Shortcut.bat`
+2. **รันโหมดพัฒนา / ทดสอบจาก Source (`desktop/`):**
+   ```bash
+   cd desktop
+   npm install
+   npm run dev           # รัน Web Dev Server (Vite)
+   npm run desktop:dev   # Build และเปิดผ่าน Electron
+   npm run desktop:build # Build เป็น Windows app ใน desktop/release/
+   ```
+
+---
+
+## 🛠️ Build Toolchain & คำสั่งตรวจสอบ (Android & Desktop)
+
+### Android Toolchain (`app/`)
 | Component | Version |
 | :--- | :--- |
-| **Gradle** | `9.8.0` (`gradle/wrapper/gradle-wrapper.properties`) |
-| **Android Gradle Plugin (AGP)** | `9.1.1` (`com.android.application`) |
-| **Kotlin / Compose Compiler Plugin** | `2.2.10` (`org.jetbrains.kotlin.plugin.compose`) |
-| **Google DevTools KSP** | `2.3.5` (`com.google.devtools.ksp`) |
-| **Google Services Gradle Plugin** | `4.5.0` (`com.google.gms.google-services`) |
-| **Secrets Gradle Plugin** | `2.0.1` (`com.google.android.libraries.mapsplatform.secrets-gradle-plugin`) |
-| **Compile / Target SDK** | `API 36.1` (`minSdk = 26`, `JDK 21` runtime) |
+| **Gradle** | `9.8.0` |
+| **Android Gradle Plugin (AGP)** | `9.1.1` |
+| **Kotlin / Compose Compiler** | `2.2.10` |
+| **KSP / Google Services / Secrets** | `2.3.5` / `4.5.0` / `2.0.1` |
+| **Compile / Target SDK** | `API 36.1` (`minSdk = 26`, `JDK 21`) |
 
-## ✨ Key Features
-1. **Priority Daily Command Center (`CommandScreen`)**:
-   - Step-by-step daily priority guide (**"ต้องดูอะไรก่อน-หลัง"**) derived from the `2026_HealthHub` Google Sheet telemetry.
-   - Real-time **Energy Balance Equation** ($\text{Net} = \text{Intake} - (\text{BMR } 1608 + \text{NEAT } 400 + \text{TEF } 10\% + \text{Active})$).
-2. **Gemini 3.8 Flash Camera Meal Analyzer (`AiSnapScreen`)**:
-   - Capture meal photos via the device camera or photo picker and send them to the **Gemini API (`gemini-3.8-flash`)** with a structured JSON `responseSchema`.
-   - Automatic **Atwater 4-4-9 Macronutrient Calculation** ($\text{Protein } 4\text{ kcal/g} + \text{Carbs } 4\text{ kcal/g} + \text{Fat } 9\text{ kcal/g}$), itemized ingredient macro table, net carbs, TEF, and Macro Quality Grade.
-3. **7-Day Weekly Macronutrient Breakdown Chart (`WeeklyMacronutrientChart`)**:
-   - Interactive Recharts-style **Stacked Bar** and **Composed Area + Line** chart visualizing 7-day Protein, Carbs, and Fat intake alongside the $120\text{g}$ Protein target line.
-4. **Bidirectional Health Connect Sync (`GoogleHealthSyncManager`)**:
-   - Reads daily caloric expenditure (`ActiveCaloriesBurnedRecord`, `TotalCaloriesBurnedRecord`) and pushes logged meal nutrients (`NutritionRecord`) to Android Health Connect.
-5. **Tomorrow Action Planner & Gemini Health Coach**:
-   - Personalized next-day meal, hydration, sodium-flush, and training prescriptions plus interactive Gemini Coach Q&A.
+### คำสั่ง Build & Test
+```bash
+# Desktop (TypeScript + Vitest)
+cd desktop
+npm run typecheck
+npm test
+```
 
-## 🚀 Building After Pulling from GitHub
+```powershell
+# Android (กรณีใช้ Android Studio JBR บน Windows)
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+$env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+gradle :app:compileDebugKotlin --no-daemon
+```
 
-1. **Prepare `.env` & Debug Keystore**:
-   ```bash
-   cp .env.example .env
-   base64 -d debug.keystore.base64 > debug.keystore
-   ```
-2. **Optional — Configure Gemini API Key**:
-   - In AI Studio: add `GEMINI_API_KEY` in the **Secrets** panel.
-   - Locally: uncomment `GEMINI_API_KEY=your_api_key` in `.env` (which is gitignored).
-3. **Compile & Run Unit Tests**:
-   ```bash
-   gradle assembleDebug
-   gradle :app:testDebugUnitTest
-   ```
+---
+
+## 🔒 ความปลอดภัยและข้อมูลส่วนตัว (Privacy Notice)
+
+- ไฟล์ `.env`, `.env.local`, `debug.keystore`, `local.properties`, `app/google-services.json`, และ Build Outputs ถูกกันไว้ใน `.gitignore` แล้ว
+- ชุดข้อมูลเริ่มต้นใน [SeedData.kt](app/src/main/java/com/example/data/local/SeedData.kt) และค่า `YOUR_GOOGLE_SPREADSHEET_ID` ใน Repository เป็น **Dummy Data** ทั้งหมด — กรุณาใส่ Google Sheet URL และ `GEMINI_API_KEY` ของคุณเองใน `.env` หรือหน้า Settings ของแอปเมื่อใช้งานจริง

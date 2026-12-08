@@ -5,6 +5,7 @@ pluginManagement {
         google()
         mavenCentral()
         gradlePluginPortal()
+        maven { url = uri("https://developer.huawei.com/repo/") }
     }
 }
 dependencyResolutionManagement {
@@ -12,16 +13,22 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven { url = uri("https://developer.huawei.com/repo/") }
     }
 }
 
 // Ensure debug.keystore and .env exist before any project build.gradle.kts is evaluated
 val keystoreFile = File(rootDir, "debug.keystore")
 val keystoreBase64File = File(rootDir, "debug.keystore.base64")
-if (!keystoreFile.exists() && keystoreBase64File.exists()) {
+val userAndroidKeystore = File(System.getProperty("user.home"), ".android/debug.keystore")
+if (!keystoreFile.exists()) {
     runCatching {
-        val cleanBase64 = keystoreBase64File.readText().replace("\\s+".toRegex(), "")
-        keystoreFile.writeBytes(Base64.getDecoder().decode(cleanBase64))
+        if (keystoreBase64File.exists()) {
+            val cleanBase64 = keystoreBase64File.readText().replace("\\s+".toRegex(), "")
+            keystoreFile.writeBytes(Base64.getDecoder().decode(cleanBase64))
+        } else if (userAndroidKeystore.exists()) {
+            userAndroidKeystore.copyTo(keystoreFile, overwrite = false)
+        }
     }
 }
 

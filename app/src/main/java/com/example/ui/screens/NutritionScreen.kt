@@ -20,28 +20,30 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,33 +52,51 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.data.health.HuaweiHealthStatus
 import com.example.data.local.MealEntity
 import com.example.data.model.DailySummary
-import com.example.data.model.HealthConstants
+import com.example.ui.components.AddCustomMealDialog
 import com.example.ui.components.CrystalButton
 import com.example.ui.components.CrystalCard
+import com.example.ui.components.CrystalPeriodModeSelector
+import com.example.ui.components.CrystalPeriodOptionRibbon
 import com.example.ui.components.CrystalPill
+import com.example.ui.components.CrystalSectionHeader
+import com.example.ui.components.CrystalSurfaceWell
+import com.example.ui.components.DailyNutrientLineByLineCard
+import com.example.ui.components.PeriodEnergySummaryStrip
+import com.example.ui.components.SwipeableDailyMealsCarousel
+import com.example.ui.components.TelemetryPeriodMode
 import com.example.ui.components.WeeklyMacronutrientChart
+import com.example.ui.components.buildMonthlyPeriods
+import com.example.ui.components.buildWeeklyPeriods
+import com.example.ui.components.computePeriodEnergyNutritionSummary
 import com.example.ui.theme.ChillaxRoundedDisplayFamily
-import com.example.ui.theme.ClayHighlightIce
-import com.example.ui.theme.ClaySurfaceBottom
-import com.example.ui.theme.ClaySurfaceTop
+import com.example.ui.theme.CrystalDivider
+import com.example.ui.theme.CrystalGlassElevated
+import com.example.ui.theme.CrystalGlassWell
 import com.example.ui.theme.CrystalIce
 import com.example.ui.theme.CrystalIceDark
+import com.example.ui.theme.CrystalIceLight
+import com.example.ui.theme.CrystalRimBottom
+import com.example.ui.theme.CrystalRimTop
 import com.example.ui.theme.EmeraldMist
-import com.example.ui.theme.EmeraldMistDark
-import com.example.ui.theme.ObsidianDeep
+import com.example.ui.theme.LanguageTogglePill
 import com.example.ui.theme.OutfitBodyFamily
-import com.example.ui.theme.SoftCoralRose
 import com.example.ui.theme.SpecularBorder
+import com.example.ui.theme.TextOnCrystal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
 import com.example.ui.theme.WarmChampagne
+import com.example.ui.theme.tr
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NutritionScreen(
     currentSummary: DailySummary,
@@ -90,15 +110,102 @@ fun NutritionScreen(
     lastGoogleHealthSyncTime: String? = null,
     autoSyncGoogleHealth: Boolean = true,
     isHealthConnectAvailable: Boolean = false,
+    hasHealthConnectPermission: Boolean = false,
     onSyncToGoogleHealth: () -> Unit = {},
     onReadExpenditureFromHealthConnect: () -> Unit = {},
     onToggleAutoSyncGoogleHealth: () -> Unit = {},
+    onRequestHealthPermissions: () -> Unit = {},
+    onSyncFullHistory: () -> Unit = {},
+    huaweiHealthStatus: HuaweiHealthStatus = HuaweiHealthStatus(),
+    isHuaweiHealthSyncing: Boolean = false,
+    onConnectHuaweiHealth: () -> Unit = {},
+    onSyncHuaweiHistory: () -> Unit = {},
     onCaptureMealPhotoWithGemini: (Bitmap) -> Unit = {},
     onOpenAiMealScanner: () -> Unit = {},
     onAddMeal: (name: String, calories: Int, protein: Double, carbs: Double, fat: Double, sodium: Int, mealType: String) -> Unit,
-    onDeleteMeal: (Long) -> Unit
+    onDeleteMeal: (Long) -> Unit,
+    isSheetSyncing: Boolean = false,
+    sheetSyncStatus: String? = null,
+    lastSheetSyncTime: String? = null,
+    onSyncGoogleSheet: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    var showAddMealDialog by remember { mutableStateOf(false) }
+    var periodMode by remember { mutableStateOf(TelemetryPeriodMode.DAILY) }
+
+    val weeklyPeriods = remember(dailySummaries, allMeals) {
+        buildWeeklyPeriods(dailySummaries, allMeals)
+    }
+    val monthlyPeriods = remember(dailySummaries, allMeals) {
+        buildMonthlyPeriods(dailySummaries, allMeals)
+    }
+    var selectedWeekKey by remember(weeklyPeriods) {
+        mutableStateOf(weeklyPeriods.firstOrNull()?.key ?: "")
+    }
+    var selectedMonthKey by remember(monthlyPeriods) {
+        mutableStateOf(monthlyPeriods.firstOrNull()?.key ?: "")
+    }
+
+    val activeWeek = weeklyPeriods.firstOrNull { it.key == selectedWeekKey } ?: weeklyPeriods.firstOrNull()
+    val activeMonth = monthlyPeriods.firstOrNull { it.key == selectedMonthKey } ?: monthlyPeriods.firstOrNull()
+    val isMultiPeriod = periodMode != TelemetryPeriodMode.DAILY
+
+    val activePeriodSummary = remember(
+        periodMode, currentSummary, todayMeals, dailySummaries, allMeals, activeWeek, activeMonth
+    ) {
+        when (periodMode) {
+            TelemetryPeriodMode.DAILY -> computePeriodEnergyNutritionSummary(
+                mode = TelemetryPeriodMode.DAILY,
+                periodTitleTh = "รายวัน • ${currentSummary.date}",
+                periodTitleEn = "Daily • ${currentSummary.date}",
+                targetDates = listOf(currentSummary.date),
+                summaries = listOf(currentSummary),
+                allMeals = todayMeals
+            )
+            TelemetryPeriodMode.WEEKLY -> computePeriodEnergyNutritionSummary(
+                mode = TelemetryPeriodMode.WEEKLY,
+                periodTitleTh = activeWeek?.labelTh ?: "รายสัปดาห์",
+                periodTitleEn = activeWeek?.labelEn ?: "Weekly",
+                targetDates = activeWeek?.dates ?: listOf(currentSummary.date),
+                summaries = dailySummaries,
+                allMeals = allMeals
+            )
+            TelemetryPeriodMode.MONTHLY -> computePeriodEnergyNutritionSummary(
+                mode = TelemetryPeriodMode.MONTHLY,
+                periodTitleTh = activeMonth?.labelTh ?: "รายเดือน",
+                periodTitleEn = activeMonth?.labelEn ?: "Monthly",
+                targetDates = activeMonth?.dates ?: listOf(currentSummary.date),
+                summaries = dailySummaries,
+                allMeals = allMeals
+            )
+        }
+    }
+
+    val activeMeals = if (isMultiPeriod) activePeriodSummary.mealsInPeriod else todayMeals
+    val chartSummaries = remember(periodMode, dailySummaries, activeWeek, activeMonth) {
+        when (periodMode) {
+            TelemetryPeriodMode.DAILY -> dailySummaries
+            TelemetryPeriodMode.WEEKLY -> {
+                val dateSet = activeWeek?.dates?.toSet().orEmpty()
+                dailySummaries.filter { it.date in dateSet }.ifEmpty { dailySummaries }
+            }
+            TelemetryPeriodMode.MONTHLY -> {
+                val dateSet = activeMonth?.dates?.toSet().orEmpty()
+                dailySummaries.filter { it.date in dateSet }.ifEmpty { dailySummaries }
+            }
+        }
+    }
+
+    if (showAddMealDialog) {
+        AddCustomMealDialog(
+            selectedDate = selectedDate,
+            onDismiss = { showAddMealDialog = false },
+            onSaveMeal = { name, cal, p, c, f, na, type ->
+                onAddMeal(name, cal, p, c, f, na, type)
+            }
+        )
+    }
+
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap: Bitmap? ->
@@ -114,394 +221,352 @@ fun NutritionScreen(
         }
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("nutrition_screen"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 110.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+    PullToRefreshBox(
+        isRefreshing = isSheetSyncing,
+        onRefresh = onSyncGoogleSheet,
+        modifier = Modifier.fillMaxSize()
     ) {
-        // Screen Header
-        item {
-            Text(
-                text = "🥗 บันทึกอาหารรายวัน & Google Health",
-                color = TextPrimary,
-                fontFamily = ChillaxRoundedDisplayFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 22.sp
-            )
-            Text(
-                text = "เลือกดูมื้ออาหารย้อนหลัง 7 วันจากชีต 2026_HealthHub • เป้าโปรตีน ≥120g/วัน",
-                color = TextSecondary,
-                fontFamily = OutfitBodyFamily,
-                fontSize = 12.sp
-            )
-        }
-
-        // 7-Day Date Selector in Nutrition Screen
-        if (dailySummaries.isNotEmpty()) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("nutrition_screen"),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 118.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Crystal Header
             item {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(dailySummaries, key = { it.date }) { day ->
-                        val isSelected = day.date == selectedDate
-                        val parts = day.date.split("-")
-                        val shortLabel = if (parts.size == 3) "${parts[2]}/${parts[1]}" else day.date
-                        Box(
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 72.dp, minHeight = 48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (isSelected) CrystalIce.copy(alpha = 0.22f) else ClaySurfaceBottom)
-                                .border(
-                                    1.dp,
-                                    if (isSelected) CrystalIce else SpecularBorder.copy(alpha = 0.25f),
-                                    RoundedCornerShape(14.dp)
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "NUTRITION TELEMETRY",
+                            color = EmeraldMist,
+                            fontFamily = ChillaxRoundedDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            letterSpacing = 1.2.sp
+                        )
+                        Text(
+                            text = tr("โภชนาการ & สารอาหารรายวัน", "Daily Nutrition & Macros"),
+                            color = TextPrimary,
+                            fontFamily = ChillaxRoundedDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = tr(
+                                "ดึงจอลงเพื่อซิงค์จากชีต 2026_HealthHub",
+                                "Pull down to sync from 2026_HealthHub"
+                            ),
+                            color = TextSecondary,
+                            fontFamily = OutfitBodyFamily,
+                            fontSize = 11.sp
+                        )
+                    }
+                    LanguageTogglePill()
+                }
+            }
+
+            // Crystal Period Mode Filter (Daily / Weekly / Monthly) + Selector Ribbon
+            if (dailySummaries.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CrystalPeriodModeSelector(
+                            selectedMode = periodMode,
+                            onSelectMode = { periodMode = it }
+                        )
+
+                        when (periodMode) {
+                            TelemetryPeriodMode.DAILY -> {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    items(dailySummaries, key = { it.date }) { day ->
+                                        val isSelected = day.date == selectedDate
+                                        val parts = day.date.split("-")
+                                        val shortLabel = if (parts.size == 3) "${parts[2]}/${parts[1]}" else day.date
+                                        val shape = RoundedCornerShape(14.dp)
+                                        Column(
+                                            modifier = Modifier
+                                                .defaultMinSize(minWidth = 70.dp, minHeight = 50.dp)
+                                                .clip(shape)
+                                                .background(
+                                                    if (isSelected) Brush.linearGradient(listOf(CrystalIceLight, CrystalIce))
+                                                    else Brush.verticalGradient(listOf(CrystalGlassElevated, CrystalGlassWell))
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    if (isSelected) Color.White.copy(alpha = 0.65f) else CrystalRimTop.copy(alpha = 0.25f),
+                                                    shape
+                                                )
+                                                .clickable { onSelectDate(day.date) }
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            Text(
+                                                text = shortLabel,
+                                                color = if (isSelected) TextOnCrystal else TextPrimary,
+                                                fontFamily = ChillaxRoundedDisplayFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp
+                                            )
+                                            Text(
+                                                text = "${day.intakeKcal} kcal",
+                                                color = if (isSelected) TextOnCrystal.copy(alpha = 0.8f) else TextTertiary,
+                                                fontFamily = OutfitBodyFamily,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            TelemetryPeriodMode.WEEKLY -> {
+                                CrystalPeriodOptionRibbon(
+                                    options = weeklyPeriods,
+                                    selectedKey = activeWeek?.key ?: "",
+                                    onSelectKey = { selectedWeekKey = it }
                                 )
-                                .clickable { onSelectDate(day.date) }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = shortLabel,
-                                    color = if (isSelected) CrystalIce else TextPrimary,
-                                    fontFamily = ChillaxRoundedDisplayFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
-                                )
-                                Text(
-                                    text = "${day.intakeKcal} kcal",
-                                    color = TextSecondary,
-                                    fontFamily = OutfitBodyFamily,
-                                    fontSize = 10.sp
+                            }
+                            TelemetryPeriodMode.MONTHLY -> {
+                                CrystalPeriodOptionRibbon(
+                                    options = monthlyPeriods,
+                                    selectedKey = activeMonth?.key ?: "",
+                                    onSelectKey = { selectedMonthKey = it }
                                 )
                             }
                         }
                     }
                 }
             }
-        }
 
-        // Intake & TEF Summary Card
-        item {
-            CrystalCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Intake: ${currentSummary.intakeKcal} kcal",
-                            color = TextPrimary,
-                            fontFamily = ChillaxRoundedDisplayFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 20.sp
-                        )
+            // Period Cal In / Cal Out / Cal Deficit Crystal Strip
+            item {
+                PeriodEnergySummaryStrip(periodSummary = activePeriodSummary)
+            }
+
+            // Daily / Weekly / Monthly Nutrient Matrix Card
+            item {
+                DailyNutrientLineByLineCard(
+                    summary = currentSummary,
+                    todayMeals = todayMeals,
+                    periodSummary = activePeriodSummary
+                )
+            }
+
+            // Logged Meals Section
+            item {
+                CrystalSectionHeader(
+                    title = when (periodMode) {
+                        TelemetryPeriodMode.DAILY -> tr("รายการอาหารวันนี้ (${activeMeals.size})", "Logged Meals (${activeMeals.size})")
+                        TelemetryPeriodMode.WEEKLY -> tr("มื้ออาหารในสัปดาห์ (${activeMeals.size})", "Weekly Meals (${activeMeals.size})")
+                        TelemetryPeriodMode.MONTHLY -> tr("มื้ออาหารในเดือน (${activeMeals.size})", "Monthly Meals (${activeMeals.size})")
+                    },
+                    subtitle = tr(activePeriodSummary.periodTitleTh, activePeriodSummary.periodTitleEn),
+                    icon = Icons.Filled.Restaurant,
+                    accentColor = EmeraldMist,
+                    trailing = {
                         CrystalPill(
-                            text = "TEF +${currentSummary.tef} kcal",
-                            accentColor = WarmChampagne
+                            text = "${activeMeals.sumOf { it.calories }} kcal",
+                            accentColor = CrystalIceLight
                         )
                     }
-                    Text(
-                        text = "Protein: ${currentSummary.proteinG}g / ${HealthConstants.TARGET_PROTEIN_G}g • Carbs: ${currentSummary.carbsG}g • Fat: ${currentSummary.fatG}g • Sodium: ${currentSummary.sodiumMg}mg",
-                        color = TextSecondary,
-                        fontFamily = OutfitBodyFamily,
-                        fontSize = 12.sp
+                )
+            }
+
+            if (activeMeals.isEmpty()) {
+                item {
+                    CrystalCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("nutrition_empty_state_card"),
+                        cornerRadius = 22.dp
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = tr(
+                                    "ยังไม่มีรายการอาหารสำหรับช่วง ${activePeriodSummary.periodTitleTh}",
+                                    "No meals logged for ${activePeriodSummary.periodTitleEn}"
+                                ),
+                                color = TextPrimary,
+                                fontFamily = ChillaxRoundedDisplayFamily,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = tr(
+                                    "ดึงจอลงเพื่อซิงค์จาก Google Sheet หรือบันทึกมื้ออาหารด้านล่าง",
+                                    "Pull down to sync from Google Sheet or log a meal below"
+                                ),
+                                color = TextSecondary,
+                                fontFamily = OutfitBodyFamily,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            } else {
+                item {
+                    SwipeableDailyMealsCarousel(
+                        meals = activeMeals.take(30),
+                        onDeleteMeal = onDeleteMeal
                     )
                 }
             }
-        }
 
-        // Recharts Weekly Macronutrient Breakdown Chart (Protein, Carbs, Fats from Camera Meal Tracker)
-        if (dailySummaries.isNotEmpty()) {
+            // Quick Log & Custom Meal Actions
             item {
-                WeeklyMacronutrientChart(
-                    summaries = dailySummaries,
-                    allMeals = allMeals,
-                    selectedDate = selectedDate,
-                    onSelectDate = onSelectDate,
-                    onOpenCameraTracker = onOpenAiMealScanner
-                )
-            }
-        }
-
-        // Dedicated Google Health & Health Connect Bidirectional Sync Card
-        item {
-            GoogleHealthSyncCard(
-                intakeKcal = currentSummary.intakeKcal,
-                activeBurnKcal = currentSummary.activeBurnKcal,
-                totalBurnKcal = currentSummary.tdee,
-                proteinG = currentSummary.proteinG,
-                carbsG = currentSummary.carbsG,
-                fatG = currentSummary.fatG,
-                sodiumMg = currentSummary.sodiumMg,
-                isSyncing = isGoogleHealthSyncing,
-                syncStatus = googleHealthSyncStatus,
-                lastSyncTime = lastGoogleHealthSyncTime,
-                autoSyncEnabled = autoSyncGoogleHealth,
-                isHealthConnectAvailable = isHealthConnectAvailable,
-                onSyncNow = onSyncToGoogleHealth,
-                onReadExpenditure = onReadExpenditureFromHealthConnect,
-                onToggleAutoSync = onToggleAutoSyncGoogleHealth
-            )
-        }
-
-        // Gemini AI Camera Meal Estimator Card
-        item {
-            CrystalCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("nutrition_gemini_camera_card"),
-                cornerRadius = 20.dp
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CrystalButton(
+                        text = tr("เพิ่มมื้ออาหาร (กรอกเอง)", "Log Custom Meal"),
+                        icon = Icons.Default.Add,
+                        isPrimary = true,
+                        onClick = { showAddMealDialog = true },
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.AutoAwesome,
-                                contentDescription = "Gemini AI Camera",
-                                tint = EmeraldMist,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "📸 ถ่ายรูปอาหารประเมินแคลอรีด้วย Gemini AI",
-                                color = TextPrimary,
-                                fontFamily = ChillaxRoundedDisplayFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
-                        }
-                        CrystalPill(
-                            text = "Gemini 3.5 Flash",
-                            accentColor = EmeraldMist
-                        )
-                    }
-                    Text(
-                        text = "ถ่ายรูปจานอาหารเพื่อส่งให้ Gemini API ประเมินพลังงาน (kcal), โปรตีน, คาร์บ, ไขมัน และโซเดียมพร้อมบันทึกอัตโนมัติ",
-                        color = TextSecondary,
-                        fontFamily = OutfitBodyFamily,
-                        fontSize = 11.sp
+                        testTag = "nutrition_open_custom_meal_dialog_button"
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         CrystalButton(
-                            text = "ถ่ายรูปอาหาร (Camera)",
-                            icon = Icons.Default.CameraAlt,
-                            onClick = {
-                                val hasPerm = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.CAMERA
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (hasPerm) {
-                                    cameraLauncher.launch(null)
-                                } else {
-                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                }
-                            },
+                            text = "+ Salmon Bowl",
+                            icon = Icons.Default.Add,
+                            isPrimary = false,
+                            onClick = { onAddMeal("Grilled Salmon Quinoa Bowl", 580, 44.0, 52.0, 18.0, 490, "มื้อกลางวัน") },
                             modifier = Modifier.weight(1f),
-                            testTag = "nutrition_camera_snap_button"
+                            testTag = "nutrition_add_salmon_button"
                         )
                         CrystalButton(
-                            text = "เปิด AI Scanner",
-                            icon = Icons.Default.AutoAwesome,
+                            text = "+ Greek Yogurt",
+                            icon = Icons.Default.Add,
                             isPrimary = false,
-                            onClick = onOpenAiMealScanner,
+                            onClick = { onAddMeal("0% Greek Yogurt & Chia", 190, 22.0, 14.0, 3.0, 85, "อาหารว่าง") },
                             modifier = Modifier.weight(1f),
-                            testTag = "nutrition_open_ai_snap_button"
+                            testTag = "nutrition_add_yogurt_button"
                         )
                     }
                 }
             }
-        }
 
-        // Quick Food Log Buttons Row
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CrystalButton(
-                    text = "+ Salmon Bowl",
-                    icon = Icons.Default.Add,
-                    onClick = { onAddMeal("Grilled Salmon Quinoa Bowl", 580, 44.0, 52.0, 18.0, 490, "Lunch") },
-                    modifier = Modifier.weight(1f),
-                    testTag = "nutrition_add_salmon_button"
-                )
-                CrystalButton(
-                    text = "+ Greek Yogurt",
-                    icon = Icons.Default.Add,
-                    isPrimary = false,
-                    onClick = { onAddMeal("0% Greek Yogurt & Chia", 190, 22.0, 14.0, 3.0, 85, "Snack") },
-                    modifier = Modifier.weight(1f),
-                    testTag = "nutrition_add_yogurt_button"
-                )
-            }
-        }
-
-        // Logged Meals Section Title
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "TODAY'S LOGGED MEALS (${todayMeals.size})",
-                    color = TextTertiary,
-                    fontFamily = ChillaxRoundedDisplayFamily,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
-                Text(
-                    text = "${todayMeals.sumOf { it.calories }} kcal logged",
-                    color = CrystalIce,
-                    fontFamily = OutfitBodyFamily,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
-
-        // Meals List or Empty State
-        if (todayMeals.isEmpty()) {
+            // Gemini AI Camera Meal Estimator Card
             item {
                 CrystalCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("nutrition_empty_state_card"),
-                    cornerRadius = 22.dp
+                        .testTag("nutrition_gemini_camera_card"),
+                    cornerRadius = 22.dp,
+                    accentGlow = EmeraldMist
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(CircleShape)
-                                .background(CrystalIce.copy(alpha = 0.15f))
-                                .border(1.dp, CrystalIce.copy(alpha = 0.35f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(text = "🥗", fontSize = 24.sp)
-                        }
-                        Text(
-                            text = "No Meals Logged Today",
-                            color = TextPrimary,
-                            fontFamily = ChillaxRoundedDisplayFamily,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Use the quick-add buttons above or the AI Logger to log your meals. Caloric intake and macros will sync to Google Health automatically.",
-                            color = TextSecondary,
-                            fontFamily = OutfitBodyFamily,
-                            fontSize = 12.sp,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        )
-                    }
-                }
-            }
-        } else {
-            items(todayMeals, key = { it.id }) { meal ->
-                CrystalCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 22.dp
-                ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            CrystalPill(text = meal.mealType, accentColor = EmeraldMist)
-                            if (autoSyncGoogleHealth) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(CrystalIce.copy(alpha = 0.15f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = "Google Health ✓",
-                                        color = CrystalIce,
-                                        fontFamily = ChillaxRoundedDisplayFamily,
-                                        fontSize = 8.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                        CrystalSectionHeader(
+                            title = tr("ประเมินอาหารด้วยกล้อง AI", "Gemini AI Meal Scanner"),
+                            subtitle = tr("คำนวณมาโคร Atwater 4-4-9 อัตโนมัติ", "Automatic Atwater 4-4-9 macro breakdown"),
+                            icon = Icons.Default.AutoAwesome,
+                            accentColor = EmeraldMist,
+                            trailing = {
+                                CrystalPill(text = "Gemini 3.8", accentColor = EmeraldMist)
                             }
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = meal.name,
-                            color = TextPrimary,
-                            fontFamily = ChillaxRoundedDisplayFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
                         )
-                        Text(
-                            text = "${meal.calories} kcal • P:${meal.proteinG}g C:${meal.carbsG}g F:${meal.fatG}g • Na:${meal.sodiumMg}mg",
-                            color = TextSecondary,
-                            fontFamily = OutfitBodyFamily,
-                            fontSize = 12.sp
-                        )
-                        if (meal.note.isNotBlank()) {
-                            Text(
-                                text = "📌 หมายเหตุ: ${meal.note}",
-                                color = WarmChampagne,
-                                fontFamily = OutfitBodyFamily,
-                                fontSize = 11.sp
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CrystalButton(
+                                text = tr("ถ่ายรูปอาหาร", "Camera Snap"),
+                                icon = Icons.Default.CameraAlt,
+                                onClick = {
+                                    val hasPerm = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasPerm) {
+                                        cameraLauncher.launch(null)
+                                    } else {
+                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                testTag = "nutrition_camera_snap_button"
+                            )
+                            CrystalButton(
+                                text = tr("เปิด AI Scanner", "Open Scanner"),
+                                icon = Icons.Default.AutoAwesome,
+                                isPrimary = false,
+                                onClick = onOpenAiMealScanner,
+                                modifier = Modifier.weight(1f),
+                                testTag = "nutrition_open_ai_snap_button"
                             )
                         }
                     }
-                    IconButton(
-                        onClick = { onDeleteMeal(meal.id) },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Delete Meal",
-                            tint = SoftCoralRose
-                        )
-                    }
                 }
+            }
+
+            // Period Macronutrient Breakdown Chart
+            if (chartSummaries.isNotEmpty()) {
+                item {
+                    WeeklyMacronutrientChart(
+                        summaries = chartSummaries,
+                        allMeals = allMeals,
+                        selectedDate = selectedDate,
+                        onSelectDate = onSelectDate,
+                        onOpenCameraTracker = onOpenAiMealScanner
+                    )
+                }
+            }
+
+            // Google Health & Health Connect Bidirectional Sync Card
+            item {
+                GoogleHealthSyncCard(
+                    intakeKcal = currentSummary.intakeKcal,
+                    activeBurnKcal = currentSummary.activeBurnKcal,
+                    totalBurnKcal = currentSummary.tdee,
+                    proteinG = currentSummary.proteinG,
+                    carbsG = currentSummary.carbsG,
+                    fatG = currentSummary.fatG,
+                    sodiumMg = currentSummary.sodiumMg,
+                    isSyncing = isGoogleHealthSyncing,
+                    syncStatus = googleHealthSyncStatus,
+                    lastSyncTime = lastGoogleHealthSyncTime,
+                    autoSyncEnabled = autoSyncGoogleHealth,
+                    isHealthConnectAvailable = isHealthConnectAvailable,
+                    hasHealthConnectPermission = hasHealthConnectPermission,
+                    onSyncNow = onSyncToGoogleHealth,
+                    onReadExpenditure = onReadExpenditureFromHealthConnect,
+                    onToggleAutoSync = onToggleAutoSyncGoogleHealth,
+                    onRequestPermissions = onRequestHealthPermissions,
+                    onSyncFullHistory = onSyncFullHistory,
+                    huaweiHealthStatus = huaweiHealthStatus,
+                    isHuaweiHealthSyncing = isHuaweiHealthSyncing,
+                    onConnectHuaweiHealth = onConnectHuaweiHealth,
+                    onSyncHuaweiHistory = onSyncHuaweiHistory
+                )
             }
         }
     }
 }
-}
 
 /**
- * Dedicated Dark Claymorphism Card for syncing Calorie Intake to Google Health & Health Connect.
+ * Dark Obsidian Crystal Card for bidirectional Google Health Connect sync.
  */
 @Composable
 private fun GoogleHealthSyncCard(
@@ -517,179 +582,146 @@ private fun GoogleHealthSyncCard(
     lastSyncTime: String?,
     autoSyncEnabled: Boolean,
     isHealthConnectAvailable: Boolean,
+    hasHealthConnectPermission: Boolean = false,
     onSyncNow: () -> Unit,
     onReadExpenditure: () -> Unit = {},
-    onToggleAutoSync: () -> Unit
+    onToggleAutoSync: () -> Unit,
+    onRequestPermissions: () -> Unit = {},
+    onSyncFullHistory: () -> Unit = {},
+    huaweiHealthStatus: HuaweiHealthStatus = HuaweiHealthStatus(),
+    isHuaweiHealthSyncing: Boolean = false,
+    onConnectHuaweiHealth: () -> Unit = {},
+    onSyncHuaweiHistory: () -> Unit = {}
 ) {
     CrystalCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("google_health_sync_card"),
-        cornerRadius = 24.dp
+        cornerRadius = 24.dp,
+        accentGlow = EmeraldMist
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header: Icon + Titles + Sync Status Pill
+            val connectionLabel = when {
+                !isHealthConnectAvailable -> tr("ไม่พบ HC", "HC Missing")
+                hasHealthConnectPermission -> tr("เชื่อมต่อแล้ว", "Connected")
+                else -> tr("รอขอสิทธิ์", "Needs Auth")
+            }
+            val connectionColor = when {
+                !isHealthConnectAvailable -> WarmChampagne
+                hasHealthConnectPermission -> EmeraldMist
+                else -> CrystalIceLight
+            }
+
+            CrystalSectionHeader(
+                title = tr("ซิงค์ Health Connect สองทาง", "Health Connect Sync"),
+                subtitle = if (autoSyncEnabled) "Google Health SDK • Auto 15m" else "Google Health SDK",
+                icon = Icons.Default.Favorite,
+                accentColor = EmeraldMist,
+                trailing = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CrystalPill(
+                            text = connectionLabel,
+                            accentColor = connectionColor
+                        )
+                        CrystalPill(
+                            text = if (autoSyncEnabled) tr("อัตโนมัติ: เปิด", "Auto: ON") else tr("กำหนดเอง", "Manual"),
+                            accentColor = if (autoSyncEnabled) EmeraldMist else TextSecondary
+                        )
+                    }
+                }
+            )
+
+            // Side-by-side Crystal Surface Wells: Push vs Read
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                CrystalSurfaceWell(
+                    modifier = Modifier.weight(1f),
+                    cornerRadius = 15.dp,
+                    accentColor = CrystalIce
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.radialGradient(
-                                    listOf(
-                                        EmeraldMist.copy(alpha = 0.3f),
-                                        Color.Transparent
-                                    )
-                                )
-                            )
-                            .border(1.dp, EmeraldMist.copy(alpha = 0.6f), CircleShape),
-                        contentAlignment = Alignment.Center
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Favorite,
-                            contentDescription = "Google Health",
-                            tint = EmeraldMist,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    Column {
                         Text(
-                            text = "GOOGLE HEALTH & HEALTH CONNECT SDK",
-                            color = CrystalIce,
-                            fontFamily = ChillaxRoundedDisplayFamily,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp
+                            text = tr("ส่งสารอาหารออก", "Nutrient Push"),
+                            color = CrystalIceLight,
+                            fontFamily = OutfitBodyFamily,
+                            fontSize = 10.sp
                         )
                         Text(
-                            text = "Bidirectional Nutrient & Burn Sync",
+                            text = "$intakeKcal kcal",
                             color = TextPrimary,
                             fontFamily = ChillaxRoundedDisplayFamily,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.testTag("google_health_calorie_readout")
+                        )
+                        Text(
+                            text = "P:${proteinG} C:${carbsG} F:${fatG}",
+                            color = TextSecondary,
+                            fontFamily = OutfitBodyFamily,
+                            fontSize = 10.sp,
+                            maxLines = 1
                         )
                     }
                 }
 
-                // Auto-sync status pill
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            if (autoSyncEnabled) EmeraldMistDark.copy(alpha = 0.35f)
-                            else Color(0xFF1E293B)
-                        )
-                        .border(
-                            1.dp,
-                            if (autoSyncEnabled) EmeraldMist.copy(alpha = 0.5f) else SpecularBorder,
-                            RoundedCornerShape(10.dp)
-                        )
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                CrystalSurfaceWell(
+                    modifier = Modifier.weight(1f),
+                    cornerRadius = 15.dp,
+                    accentColor = WarmChampagne
                 ) {
-                    Text(
-                        text = if (autoSyncEnabled) "⚡ Auto-Sync ON" else "Manual Only",
-                        color = if (autoSyncEnabled) EmeraldMist else TextSecondary,
-                        fontFamily = ChillaxRoundedDisplayFamily,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            // Metric Summary Box (Nutrient Push + Caloric Expenditure Read)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(ClaySurfaceBottom.copy(alpha = 0.8f))
-                    .border(1.dp, SpecularBorder.copy(alpha = 0.2f), RoundedCornerShape(16.dp))
-                    .padding(14.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Column {
-                            Text(
-                                text = "📤 Nutrient Push (NutritionRecord)",
-                                color = CrystalIce,
-                                fontFamily = OutfitBodyFamily,
-                                fontSize = 11.sp
-                            )
-                            Text(
-                                text = "$intakeKcal kcal",
-                                color = TextPrimary,
-                                fontFamily = ChillaxRoundedDisplayFamily,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.testTag("google_health_calorie_readout")
-                            )
-                            Text(
-                                text = "P:${proteinG}g • C:${carbsG}g • F:${fatG}g • Na:${sodiumMg}mg",
-                                color = TextSecondary,
-                                fontFamily = OutfitBodyFamily,
-                                fontSize = 10.sp
-                            )
-                        }
-
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "📥 Expenditure Read (Health Connect)",
-                                color = WarmChampagne,
-                                fontFamily = OutfitBodyFamily,
-                                fontSize = 11.sp
-                            )
-                            Text(
-                                text = "$totalBurnKcal kcal TDEE",
-                                color = EmeraldMist,
-                                fontFamily = ChillaxRoundedDisplayFamily,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.testTag("google_health_expenditure_readout")
-                            )
-                            Text(
-                                text = "Active Burn: $activeBurnKcal kcal • Sync: ${lastSyncTime ?: "Pending"}",
-                                color = TextSecondary,
-                                fontFamily = OutfitBodyFamily,
-                                fontSize = 10.sp
-                            )
-                        }
+                        Text(
+                            text = tr("อ่านการเผาผลาญ", "Expenditure Read"),
+                            color = WarmChampagne,
+                            fontFamily = OutfitBodyFamily,
+                            fontSize = 10.sp
+                        )
+                        Text(
+                            text = "$totalBurnKcal kcal",
+                            color = EmeraldMist,
+                            fontFamily = ChillaxRoundedDisplayFamily,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.testTag("google_health_expenditure_readout")
+                        )
+                        Text(
+                            text = "Active ${activeBurnKcal} • ${lastSyncTime ?: tr("รอซิงค์", "Pending")}",
+                            color = TextSecondary,
+                            fontFamily = OutfitBodyFamily,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
 
-            // Sync Status Banner
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF0F172A))
-                    .border(1.dp, SpecularBorder.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            // Status Strip
+            CrystalSurfaceWell(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 12.dp
             ) {
                 Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.CloudDone,
-                        contentDescription = "Sync State",
+                        contentDescription = null,
                         tint = EmeraldMist,
                         modifier = Modifier.size(16.dp)
                     )
@@ -697,114 +729,149 @@ private fun GoogleHealthSyncCard(
                         text = syncStatus,
                         color = TextSecondary,
                         fontFamily = OutfitBodyFamily,
-                        fontSize = 11.sp
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            // Action Buttons Row: Bidirectional Sync + Read Burn + Auto Sync Toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Primary Sync Button
+            // Primary Sync + Secondary Controls
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isHealthConnectAvailable && !hasHealthConnectPermission) {
+                    CrystalButton(
+                        text = tr("ขอสิทธิ์ส่งอาหารเข้า Health Connect", "Grant Health Connect Access"),
+                        icon = Icons.Default.LockOpen,
+                        onClick = onRequestPermissions,
+                        isPrimary = false,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "request_health_connect_permission_button"
+                    )
+                }
+
                 Box(
                     modifier = Modifier
-                        .weight(1.3f)
-                        .defaultMinSize(minHeight = 48.dp)
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 46.dp)
                         .testTag("sync_google_health_button")
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    CrystalIceDark,
-                                    CrystalIce
-                                )
-                            )
-                        )
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Brush.linearGradient(listOf(CrystalIceLight, CrystalIce, CrystalIceDark)))
+                        .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
                         .clickable(enabled = !isSyncing, onClick = onSyncNow)
-                        .padding(vertical = 12.dp, horizontal = 10.dp),
+                        .padding(vertical = 11.dp, horizontal = 14.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         if (isSyncing) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
-                                color = ObsidianDeep,
+                                color = TextOnCrystal,
                                 strokeWidth = 2.dp
                             )
                             Text(
-                                text = "Syncing...",
-                                color = ObsidianDeep,
+                                text = tr("กำลังซิงค์...", "Syncing..."),
+                                color = TextOnCrystal,
                                 fontFamily = ChillaxRoundedDisplayFamily,
-                                fontSize = 11.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         } else {
                             Icon(
                                 imageVector = Icons.Default.Sync,
-                                contentDescription = "Sync to Google Health",
-                                tint = ObsidianDeep,
-                                modifier = Modifier.size(16.dp)
+                                contentDescription = null,
+                                tint = TextOnCrystal,
+                                modifier = Modifier.size(17.dp)
                             )
                             Text(
-                                text = "Sync Intake & Burn",
-                                color = ObsidianDeep,
+                                text = tr("ซิงค์รับเข้า & เผาผลาญ", "Sync Intake & Burn"),
+                                color = TextOnCrystal,
                                 fontFamily = ChillaxRoundedDisplayFamily,
-                                fontSize = 11.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                     }
                 }
 
-                // Read Daily Caloric Expenditure Button
-                Box(
-                    modifier = Modifier
-                        .weight(0.9f)
-                        .defaultMinSize(minHeight = 48.dp)
-                        .testTag("read_health_connect_expenditure_button")
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(ClaySurfaceTop)
-                        .border(1.dp, WarmChampagne.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-                        .clickable(enabled = !isSyncing, onClick = onReadExpenditure)
-                        .padding(vertical = 12.dp, horizontal = 8.dp),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "Read Burn",
-                        color = WarmChampagne,
-                        fontFamily = ChillaxRoundedDisplayFamily,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 42.dp)
+                            .testTag("read_health_connect_expenditure_button")
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CrystalGlassElevated)
+                            .border(1.dp, WarmChampagne.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                            .clickable(enabled = !isSyncing, onClick = onReadExpenditure)
+                            .padding(vertical = 10.dp, horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = tr("อ่านค่าเผาผลาญ", "Read Burn"),
+                            color = WarmChampagne,
+                            fontFamily = ChillaxRoundedDisplayFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 42.dp)
+                            .testTag("toggle_google_health_autosync")
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CrystalGlassElevated)
+                            .border(
+                                1.dp,
+                                if (autoSyncEnabled) EmeraldMist.copy(alpha = 0.45f) else SpecularBorder,
+                                RoundedCornerShape(12.dp)
+                            )
+                            .clickable(onClick = onToggleAutoSync)
+                            .padding(vertical = 10.dp, horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (autoSyncEnabled) tr("ซิงค์อัตโนมัติ: เปิด", "Auto-Sync: ON") else tr("ซิงค์อัตโนมัติ: ปิด", "Auto-Sync: OFF"),
+                            color = if (autoSyncEnabled) EmeraldMist else TextSecondary,
+                            fontFamily = ChillaxRoundedDisplayFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
 
-                // Toggle Auto-Sync Button
-                Box(
-                    modifier = Modifier
-                        .weight(0.95f)
-                        .defaultMinSize(minHeight = 48.dp)
-                        .testTag("toggle_google_health_autosync")
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(ClaySurfaceTop)
-                        .border(1.dp, SpecularBorder, RoundedCornerShape(16.dp))
-                        .clickable(onClick = onToggleAutoSync)
-                        .padding(vertical = 12.dp, horizontal = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (autoSyncEnabled) "Auto-Sync: ON" else "Auto-Sync: OFF",
-                        color = if (autoSyncEnabled) EmeraldMist else TextSecondary,
-                        fontFamily = ChillaxRoundedDisplayFamily,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                CrystalButton(
+                    text = tr("ซิงค์ย้อนหลังทั้งหมด (ทุกวัน)", "Sync Full History"),
+                    icon = Icons.Default.CloudSync,
+                    onClick = onSyncFullHistory,
+                    enabled = !isSyncing,
+                    isPrimary = false,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "sync_full_history_button"
+                )
+
+                val huaweiReady = huaweiHealthStatus.isAuthorized
+                val huaweiActionText = when {
+                    isHuaweiHealthSyncing -> tr("Huawei HMS: กำลังซิงค์...", "Huawei HMS: Syncing...")
+                    huaweiReady -> tr("ซิงค์อาหารเข้า Huawei Health", "Sync Meals to Huawei Health")
+                    else -> tr("เชื่อมต่อ Huawei Health (HMS)", "Connect Huawei Health (HMS)")
                 }
+                CrystalButton(
+                    text = huaweiActionText,
+                    icon = Icons.Default.Favorite,
+                    onClick = if (huaweiReady) onSyncHuaweiHistory else onConnectHuaweiHealth,
+                    enabled = !isHuaweiHealthSyncing,
+                    isPrimary = false,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "nutrition_huawei_health_button"
+                )
             }
         }
     }

@@ -374,19 +374,22 @@ fun WeeklyMacronutrientChart(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    MacroLegendDot(color = CrystalIce, label = "Protein (4 kcal/g)")
-                    MacroLegendDot(color = EmeraldMist, label = "Carbs (4 kcal/g)")
-                    MacroLegendDot(color = WarmChampagne, label = "Fats (9 kcal/g)")
+                    MacroLegendDot(color = CrystalIce, label = "Protein (4)")
+                    MacroLegendDot(color = EmeraldMist, label = "Carbs (4)")
+                    MacroLegendDot(color = WarmChampagne, label = "Fats (9)")
                 }
                 Text(
                     text = if (chartMode == WeeklyMacroChartMode.CALORIE_SHARE) "Goal: 30% P" else "Goal: 120g P",
                     color = CrystalIce,
                     fontFamily = ChillaxRoundedDisplayFamily,
                     fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 
@@ -672,11 +675,16 @@ private fun MacroDayColumnItem(
     Column(
         modifier = modifier
             .fillMaxHeight()
-            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .defaultMinSize(minHeight = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(
-                if (isSelected) CrystalIce.copy(alpha = 0.12f)
+                if (isSelected) CrystalIce.copy(alpha = 0.14f)
                 else Color.Transparent
+            )
+            .border(
+                width = if (isSelected) 0.75.dp else 0.dp,
+                color = if (isSelected) CrystalIce.copy(alpha = 0.35f) else Color.Transparent,
+                shape = RoundedCornerShape(10.dp)
             )
             .clickable(
                 interactionSource = interactionSource,

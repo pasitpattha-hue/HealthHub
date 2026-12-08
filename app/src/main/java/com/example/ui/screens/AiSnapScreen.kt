@@ -37,9 +37,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
@@ -84,9 +87,11 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.MealEntity
 import com.example.data.model.CategoryType
 import com.example.data.model.DailySummary
+import com.example.ui.components.AddCustomMealDialog
 import com.example.ui.components.CrystalButton
 import com.example.ui.components.CrystalCard
 import com.example.ui.components.CrystalPill
+import com.example.ui.components.SwipeableDailyMealsCarousel
 import com.example.ui.components.WeeklyMacronutrientChart
 import com.example.ui.theme.ChillaxRoundedDisplayFamily
 import com.example.ui.theme.ClayHighlightLight
@@ -95,21 +100,26 @@ import com.example.ui.theme.ClaySurfaceBottom
 import com.example.ui.theme.ClaySurfaceTop
 import com.example.ui.theme.CrystalIce
 import com.example.ui.theme.EmeraldMist
+import com.example.ui.theme.LanguageTogglePill
 import com.example.ui.theme.SoftCoralRose
 import com.example.ui.theme.SpecularBorder
 import com.example.ui.theme.SpecularHighlight
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarmChampagne
+import com.example.ui.theme.tr
 import com.example.ui.viewmodel.AiSnapFormState
 
 @Composable
 fun AiSnapScreen(
     formState: AiSnapFormState,
     dailySummaries: List<DailySummary> = emptyList(),
+    todayMeals: List<MealEntity> = emptyList(),
     allMeals: List<MealEntity> = emptyList(),
     selectedDate: String? = null,
     onSelectDate: (String) -> Unit = {},
+    onAddMeal: (name: String, calories: Int, protein: Double, carbs: Double, fat: Double, sodium: Int, mealType: String) -> Unit = { _, _, _, _, _, _, _ -> },
+    onDeleteMeal: (Long) -> Unit = {},
     onImageSelected: (Bitmap) -> Unit,
     onClearImage: () -> Unit = {},
     onLoadPreset: (CategoryType, Bitmap) -> Unit = { _, _ -> },
@@ -142,6 +152,18 @@ fun AiSnapScreen(
 ) {
     val context = LocalContext.current
     var permissionDeniedNotice by remember { mutableStateOf<String?>(null) }
+    var showAddMealDialog by remember { mutableStateOf(false) }
+    val activeDate = selectedDate ?: dailySummaries.firstOrNull()?.date ?: "2026-10-23"
+
+    if (showAddMealDialog) {
+        AddCustomMealDialog(
+            selectedDate = activeDate,
+            onDismiss = { showAddMealDialog = false },
+            onSaveMeal = { name, cal, p, c, f, na, type ->
+                onAddMeal(name, cal, p, c, f, na, type)
+            }
+        )
+    }
 
     // Direct camera capture launcher
     val cameraPreviewLauncher = rememberLauncherForActivityResult(
@@ -202,33 +224,170 @@ fun AiSnapScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header
+        // Crystal Header
         item {
-            Column(modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "📸 AI Camera Meal & Telemetry",
+                        text = "GEMINI 3.8 VISION LOGGER",
+                        color = CrystalIce,
+                        fontFamily = ChillaxRoundedDisplayFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.2.sp
+                    )
+                    Text(
+                        text = tr("เพิ่มอาหาร & กล้อง AI", "Add Meal & AI Scanner"),
                         color = TextPrimary,
                         fontFamily = ChillaxRoundedDisplayFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 21.sp
+                        fontSize = 20.sp
                     )
-                    CrystalPill(
-                        text = "Gemini 3.5 Flash",
-                        accentColor = CrystalIce
+                    Text(
+                        text = tr(
+                            "กรอกเอง • เพิ่มเมนูด่วน • หรือถ่ายภาพวิเคราะห์มาโครอัตโนมัติ",
+                            "Manual log, 1-tap quick meals, or Gemini AI camera analysis"
+                        ),
+                        color = TextSecondary,
+                        fontSize = 11.sp
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "ถ่ายรูปจานอาหารด้วยกล้องเพื่อส่งให้ Gemini 3.5 Flash ประเมินแคลอรี่ โปรตีน คาร์บ ไขมัน โซเดียม และวัตถุดิบอัตโนมัติ (รองรับสมาร์ทวอทช์ & Visbody 3D)",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp
-                )
+                LanguageTogglePill()
+            }
+        }
+
+        // 1. ALL-IN-ONE QUICK MEAL & MANUAL ENTRY CARD
+        item {
+            CrystalCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("add_meal_hub_card"),
+                cornerRadius = 22.dp
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = tr("🍽️ เพิ่มมื้ออาหารเข้าวันที่ $activeDate", "🍽️ Log Meal for $activeDate"),
+                            color = EmeraldMist,
+                            fontFamily = ChillaxRoundedDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        CrystalPill(
+                            text = tr("วันนี้ ${todayMeals.size} มื้อ", "${todayMeals.size} Meals"),
+                            accentColor = CrystalIce
+                        )
+                    }
+
+                    CrystalButton(
+                        text = tr("✍️ กรอกเพิ่มมื้ออาหารเอง (ชื่อเมนู + P/C/F)", "✍️ Add Custom Meal (Manual Entry)"),
+                        icon = Icons.Default.Add,
+                        isPrimary = true,
+                        onClick = { showAddMealDialog = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "ai_hub_open_custom_meal_dialog_button"
+                    )
+
+                    Text(
+                        text = tr("⚡ กดเพิ่มเมนูยอดฮิตใน 1 แตะ:", "⚡ 1-Tap Quick Add Favorites:"),
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CrystalButton(
+                            text = tr("+ อกไก่ลีน (320)", "+ Lean Chicken (320)"),
+                            icon = Icons.Default.Add,
+                            isPrimary = false,
+                            onClick = {
+                                onAddMeal("อกไก่ย่างลีน + ไข่ต้ม 2 ฟอง", 320, 42.0, 4.0, 9.0, 380, "มื้อเสริมโปรตีน")
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        CrystalButton(
+                            text = tr("+ ข้าวมันไก่ต้ม (530)", "+ Chicken Rice (530)"),
+                            icon = Icons.Default.Add,
+                            isPrimary = false,
+                            onClick = {
+                                onAddMeal("ข้าวมันไก่ต้มลีน (ไม่หนัง)", 530, 34.0, 62.0, 15.0, 780, "มื้อกลางวัน")
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CrystalButton(
+                            text = "+ Salmon Bowl (580)",
+                            icon = Icons.Default.Add,
+                            isPrimary = false,
+                            onClick = {
+                                onAddMeal("Grilled Salmon Quinoa Bowl", 580, 44.0, 52.0, 18.0, 490, "มื้อเย็น")
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        CrystalButton(
+                            text = tr("+ เวย์โปรตีน (130)", "+ Whey Shake (130)"),
+                            icon = Icons.Default.Add,
+                            isPrimary = false,
+                            onClick = {
+                                onAddMeal("Whey Protein Isolate 1.5 Scoop", 130, 27.0, 2.0, 1.0, 95, "อาหารว่าง")
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. TODAY'S LOGGED MEALS CAROUSEL right inside the '+' Add Screen
+        if (todayMeals.isNotEmpty()) {
+            item {
+                CrystalCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 22.dp
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = tr(
+                                "📋 รายการอาหารที่บันทึกแล้ว (${todayMeals.size} มื้อ • รวม ${todayMeals.sumOf { it.calories }} kcal)",
+                                "📋 Logged Meals (${todayMeals.size} items • ${todayMeals.sumOf { it.calories }} kcal)"
+                            ),
+                            color = CrystalIce,
+                            fontFamily = ChillaxRoundedDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                        SwipeableDailyMealsCarousel(
+                            meals = todayMeals,
+                            onDeleteMeal = onDeleteMeal
+                        )
+                    }
+                }
             }
         }
 
@@ -405,13 +564,16 @@ fun AiSnapScreen(
                                 IconButton(
                                     onClick = onClearImage,
                                     modifier = Modifier
-                                        .size(24.dp)
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(com.example.ui.theme.CrystalGlassElevated)
+                                        .border(1.dp, SpecularBorder, CircleShape)
                                         .testTag("clear_image_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
                                         contentDescription = "Clear Target Image",
-                                        tint = TextSecondary,
+                                        tint = TextPrimary,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -419,16 +581,27 @@ fun AiSnapScreen(
                         }
                     }
 
-                    // Viewfinder Screen Box
-                    Box(
+                    // Viewfinder Screen Box (Optical Crystal Scanner)
+                    androidx.compose.foundation.layout.BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(16f / 9.5f)
                             .clip(RoundedCornerShape(20.dp))
-                            .background(Color(0xFF070B14))
-                            .border(1.5.dp, if (bmp != null) SpecularBorder else Color(0x3038BDF8), RoundedCornerShape(20.dp)),
+                            .background(Color(0xFF060A13))
+                            .border(
+                                width = 1.dp,
+                                brush = Brush.linearGradient(
+                                    listOf(
+                                        if (bmp != null) CrystalIce.copy(alpha = 0.65f) else CrystalIce.copy(alpha = 0.4f),
+                                        SpecularBorder,
+                                        Color(0x14FFFFFF)
+                                    )
+                                ),
+                                shape = RoundedCornerShape(20.dp)
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
+                        val scanMaxDp = (maxHeight - 6.dp).coerceAtLeast(1.dp)
                         if (bmp != null) {
                             Image(
                                 bitmap = bmp.asImageBitmap(),
@@ -437,26 +610,26 @@ fun AiSnapScreen(
                                 contentScale = ContentScale.Crop
                             )
 
-                            // Animated Laser Scanner Line when analyzing
+                            // Animated Laser Scanner Line spanning true viewfinder height
                             if (formState.isAnalyzing) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(Color(0x400284C7))
+                                        .background(Color(0x380284C7))
                                 )
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(3.dp)
                                         .align(Alignment.TopCenter)
-                                        .padding(top = (laserOffset * 180).dp)
+                                        .padding(top = scanMaxDp * laserOffset)
                                         .background(
                                             Brush.horizontalGradient(
                                                 listOf(
                                                     Color.Transparent,
-                                                    Color(0xFF38BDF8),
+                                                    CrystalIce,
                                                     Color.White,
-                                                    Color(0xFF38BDF8),
+                                                    CrystalIce,
                                                     Color.Transparent
                                                 )
                                             )
@@ -469,22 +642,31 @@ fun AiSnapScreen(
                                 verticalArrangement = Arrangement.Center,
                                 modifier = Modifier.padding(16.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.CameraAlt,
-                                    contentDescription = null,
-                                    tint = CrystalIce.copy(alpha = 0.6f),
-                                    modifier = Modifier.size(36.dp)
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(CrystalIce.copy(alpha = 0.14f))
+                                        .border(1.dp, CrystalIce.copy(alpha = 0.35f), RoundedCornerShape(16.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CameraAlt,
+                                        contentDescription = null,
+                                        tint = CrystalIce,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "Ready to Capture or Load Telemetry",
+                                    text = tr("พร้อมถ่ายภาพหรือโหลดตัวอย่างวิเคราะห์", "Ready to Capture or Load Telemetry"),
                                     color = TextPrimary,
                                     fontFamily = ChillaxRoundedDisplayFamily,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 13.sp
                                 )
                                 Text(
-                                    text = "Use Camera Snap or tap any preset above",
+                                    text = tr("ใช้กล้อง AI ด้านบน หรือเลือกตัวอย่างเมนูเพื่อทดสอบ", "Use Camera Snap or tap any preset above"),
                                     color = TextSecondary,
                                     fontSize = 11.sp
                                 )
@@ -494,7 +676,11 @@ fun AiSnapScreen(
 
                     // Analyze Action CTA
                     CrystalButton(
-                        text = if (formState.isAnalyzing) "✨ Gemini 3.5 Flash กำลังประเมินแคลอรี่ & แมโคร..." else "✨ ประเมินแคลอรี่ & แมโครด้วย Gemini 3.5 Flash",
+                        text = if (formState.isAnalyzing) {
+                            tr("Gemini 3.8 Flash กำลังประเมินแคลอรี่ & แมโคร...", "Gemini 3.8 Flash analyzing macros...")
+                        } else {
+                            tr("ประเมินแคลอรี่ & แมโครด้วย Gemini 3.8 Flash", "Analyze Calories & Macros (Gemini 3.8)")
+                        },
                         icon = if (formState.isAnalyzing) null else Icons.Default.AutoAwesome,
                         enabled = !formState.isAnalyzing,
                         onClick = {
@@ -1327,13 +1513,14 @@ private fun TelemetryField(
             .fillMaxWidth()
             .testTag(testTag),
         singleLine = true,
+        shape = RoundedCornerShape(14.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = TextPrimary,
             unfocusedTextColor = TextPrimary,
             focusedBorderColor = CrystalIce,
-            unfocusedBorderColor = TextSecondary.copy(alpha = 0.5f),
-            focusedContainerColor = Color(0x200B0F17),
-            unfocusedContainerColor = Color(0x150B0F17)
+            unfocusedBorderColor = SpecularBorder,
+            focusedContainerColor = com.example.ui.theme.CrystalGlassWell,
+            unfocusedContainerColor = com.example.ui.theme.CrystalGlassWell
         )
     )
 }

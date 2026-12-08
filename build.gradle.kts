@@ -12,10 +12,15 @@ plugins {
 fun ensureDebugKeystoreAndEnv(rootDirFile: java.io.File) {
     val debugKeystoreFile = java.io.File(rootDirFile, "debug.keystore")
     val debugKeystoreBase64File = java.io.File(rootDirFile, "debug.keystore.base64")
-    if (!debugKeystoreFile.exists() && debugKeystoreBase64File.exists()) {
+    val userAndroidKeystore = java.io.File(System.getProperty("user.home"), ".android/debug.keystore")
+    if (!debugKeystoreFile.exists()) {
         runCatching {
-            val base64Content = debugKeystoreBase64File.readText().replace("\\s+".toRegex(), "")
-            debugKeystoreFile.writeBytes(Base64.getDecoder().decode(base64Content))
+            if (debugKeystoreBase64File.exists()) {
+                val base64Content = debugKeystoreBase64File.readText().replace("\\s+".toRegex(), "")
+                debugKeystoreFile.writeBytes(Base64.getDecoder().decode(base64Content))
+            } else if (userAndroidKeystore.exists()) {
+                userAndroidKeystore.copyTo(debugKeystoreFile, overwrite = false)
+            }
         }
     }
 

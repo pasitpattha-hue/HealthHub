@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -70,6 +71,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
 import com.example.ui.theme.WarmChampagne
+import com.example.ui.theme.tr
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -175,27 +177,30 @@ fun WeeklyEnergyBalanceChart(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(text = "📊", fontSize = 16.sp)
+                        Text(text = "📊", fontSize = 15.sp)
                         Text(
-                            text = "WEEKLY ENERGY BALANCE",
+                            text = "INTAKE VS EXPENDITURE",
                             color = CrystalIce,
                             fontFamily = ChillaxRoundedDisplayFamily,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.2.sp
+                            letterSpacing = 1.sp
                         )
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Intake vs Expenditure",
+                        text = tr(
+                            "กราฟแคลอรี่รับเข้า เทียบ เผาผลาญ (TDEE)",
+                            "Intake vs Expenditure (TDEE)"
+                        ),
                         color = TextPrimary,
                         fontFamily = ChillaxRoundedDisplayFamily,
-                        fontSize = 20.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -272,19 +277,19 @@ fun WeeklyEnergyBalanceChart(
                 // Legend Row (D3/Recharts style)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     LegendIndicator(
-                        label = "Intake (Food)",
+                        label = tr("รับเข้า (Intake)", "Intake"),
                         color = CrystalIce
                     )
                     LegendIndicator(
-                        label = "TDEE (BMR+Burn+TEF)",
+                        label = tr("เผาผลาญ (TDEE)", "TDEE Burn"),
                         color = EmeraldMist
                     )
                     LegendIndicator(
-                        label = "Net Deficit / Surplus",
+                        label = tr("ส่วนต่างสุทธิ", "Net Delta"),
                         color = SoftCoralRose
                     )
                 }
@@ -465,6 +470,7 @@ private fun ClusteredEnergyBarsCanvas(
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,

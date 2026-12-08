@@ -366,7 +366,7 @@ class GeminiService {
 
         try {
             val promptText = """
-                You are the AI engine for 'PASIT HEALTH & PERFORMANCE COMMAND CENTER (2026_HealthHub)'.
+                You are the AI engine for 'HEALTHHUB PERFORMANCE COMMAND CENTER (2026_HealthHub)'.
                 Analyze this visual telemetry image, which could be:
                 1. A food / nutrition plate or food label (Thai or international meal, salmon, chicken rice, vegetables, etc.).
                 2. A workout screen (Huawei Watch or GPS watch showing running, distance km, duration min, active burn kcal, avg HR, cadence, elevation).
@@ -786,15 +786,14 @@ class GeminiService {
 
         try {
             val systemPrompt = """
-                คุณคือ 'Pasit AI Health & Performance Coach' ประจำระบบ 2026_HealthHub
-                ตอบเป็นภาษาไทยที่กระชับ ชัดเจน มีลำดับขั้นตอน และอ้างอิงตัวเลขจริงจากฐานข้อมูล Google Sheet ของผู้ใช้ด้านล่างนี้เสมอ:
+                คุณคือ 'HealthHub AI Performance Coach' ประจำระบบ 2026_HealthHub
+                ตอบเป็นภาษาไทยที่กระชับ ชัดเจน มีลำดับขั้นตอน และอ้างอิงตัวเลขจากฐานข้อมูล Google Sheet ของผู้ใช้ด้านล่างนี้เสมอ:
                 $sheetContextMarkdown
                 
                 หลักการแนะนำ:
-                - เป้าหมายโปรตีน: >= 120g/วัน (วันที่ 23/10 ได้รับ 89g ขาดอีก 31g)
-                - เป้าหมายโซเดียม: <= 2,300mg/วัน (วันที่ 23/10 ได้รับ 3,190mg จากก๋วยเตี๋ยวต้มยำ 1,400mg และข้าวมันไก่ 900mg)
-                - BMR อ้างอิง: 1,608 kcal | น้ำหนักล่าสุด: 74.5 kg (Evolt 360) | SMM: 32.2 kg | Fat: 22.1% | APT: 11.7 cm
-                - ให้คำแนะนำที่นำไปปฏิบัติในวันพรุ่งนี้ (24/10/2026) ได้ทันที
+                - เป้าหมายโปรตีน: >= 120g/วัน และควบคุมโซเดียมไม่เกิน 2,300mg/วัน
+                - ประเมินสมดุลพลังงาน (Calorie Deficit/Surplus) เทียบ BMR และกิจกรรมประจำวัน
+                - ให้คำแนะนำที่นำไปปฏิบัติในวันถัดไปได้ทันที
             """.trimIndent()
 
             val requestJson = JSONObject().apply {

@@ -9,6 +9,7 @@ import com.example.data.local.NutritionEntryEntity
 import com.example.data.model.DailySummary
 import com.example.data.model.DeviceSource
 import com.example.data.model.EnergyStatus
+import com.example.data.remote.GoogleAppsScriptService
 import com.example.di.DatabaseModule
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -294,6 +295,91 @@ class ExampleRobolectricTest {
         assertEquals(89.0, bidirectional.nutrientPush.totalProteinG, 0.01)
         assertEquals(3190, bidirectional.nutrientPush.totalSodiumMg)
         assertEquals(-181, bidirectional.netEnergyBalanceKcal)
+        assertEquals(true, bidirectional.statusMessage.startsWith("⚠️"))
+
+        // 8. Verify stable content-based clientRecordId, expanded Thai meal types, sugar/fiber, and resolveMealTimeRange
+        val mealId42 = oct23Meals.first().copy(id = 42L)
+        val mealId999 = oct23Meals.first().copy(id = 999L)
+        val stableId42 = com.example.data.health.GoogleHealthSyncManager.buildMealClientRecordId(mealId42)
+        val stableId999 = com.example.data.health.GoogleHealthSyncManager.buildMealClientRecordId(mealId999)
+        assertEquals(true, stableId42.startsWith("hh_meal_2026-10-23_"))
+        assertEquals(stableId42, stableId999)
+
+        val assignedDupes = com.example.data.health.GoogleHealthSyncManager.assignStableMealClientRecordIds(
+            listOf(mealId42, mealId999)
+        )
+        assertEquals(2, assignedDupes.size)
+        assertEquals(true, assignedDupes[0].second != assignedDupes[1].second)
+
+        assertEquals(
+            androidx.health.connect.client.records.MealType.MEAL_TYPE_SNACK,
+            com.example.data.health.GoogleHealthSyncManager.mapMealType("อาหารว่าง")
+        )
+        assertEquals(
+            androidx.health.connect.client.records.MealType.MEAL_TYPE_DINNER,
+            com.example.data.health.GoogleHealthSyncManager.mapMealType("มื้อดึก")
+        )
+        assertEquals(
+            androidx.health.connect.client.records.MealType.MEAL_TYPE_SNACK,
+            com.example.data.health.GoogleHealthSyncManager.mapMealType("เครื่องดื่ม")
+        )
+        assertEquals(
+            androidx.health.connect.client.records.MealType.MEAL_TYPE_BREAKFAST,
+            com.example.data.health.GoogleHealthSyncManager.mapMealType("มื้อสาย")
+        )
+        assertEquals(
+            androidx.health.connect.client.records.MealType.MEAL_TYPE_BREAKFAST,
+            com.example.data.health.GoogleHealthSyncManager.mapMealType("มื้อช๋า")
+        )
+        assertEquals(
+            androidx.health.connect.client.records.MealType.MEAL_TYPE_LUNCH,
+            com.example.data.health.GoogleHealthSyncManager.mapMealType("มื้อกลางภัน")
+        )
+        assertEquals(
+            androidx.health.connect.client.records.MealType.MEAL_TYPE_LUNCH,
+            com.example.data.health.GoogleHealthSyncManager.mapMealType("อาหารหลัก")
+        )
+
+        val enrichedMeal = oct23Meals.first().copy(id = 42L, sugarG = 12.5, fiberG = 6.0)
+        val enrichedRecord = syncManager.buildNutritionRecord(
+            meal = enrichedMeal,
+            startTime = startInstant,
+            endTime = startInstant.plusSeconds(1200),
+            zoneOffset = java.time.ZoneOffset.UTC
+        )
+        assertEquals(12.5, enrichedRecord.sugar?.inGrams ?: 0.0, 0.01)
+        assertEquals(6.0, enrichedRecord.dietaryFiber?.inGrams ?: 0.0, 0.01)
+        assertEquals(stableId42, enrichedRecord.metadata.clientRecordId)
+        assertEquals(
+            androidx.health.connect.client.records.metadata.Metadata.RECORDING_METHOD_MANUAL_ENTRY,
+            enrichedRecord.metadata.recordingMethod
+        )
+
+        val zoneId = java.time.ZoneId.of("UTC")
+        val (dayStart, dayEnd) = syncManager.resolveDayTimeWindow("2026-10-23", zoneId)
+        val mealSlots = listOf("มื้อเช้า", "มื้อกลางวัน", "มื้อว่าง", "มื้อเย็น")
+        var previousHourBreakfast = -1
+        for (idx in 0 until 12) {
+            val slotMeal = oct23Meals.first().copy(
+                id = idx.toLong() + 1L,
+                date = "2026-10-23",
+                mealType = mealSlots[idx % mealSlots.size],
+                timestamp = 0L
+            )
+            val (mStart, mEnd) = syncManager.resolveMealTimeRange(slotMeal, indexInDay = idx, zoneId = zoneId)
+            assertEquals(true, !mStart.isBefore(dayStart) && !mEnd.isAfter(dayEnd))
+            assertEquals(true, mEnd.isAfter(mStart))
+            if (idx == 0) {
+                previousHourBreakfast = mStart.atZone(zoneId).hour
+                assertEquals(8, previousHourBreakfast)
+            } else if (idx == 1) {
+                assertEquals(12, mStart.atZone(zoneId).hour)
+            } else if (idx == 2) {
+                assertEquals(16, mStart.atZone(zoneId).hour)
+            } else if (idx == 3) {
+                assertEquals(19, mStart.atZone(zoneId).hour)
+            }
+        }
 
         // Clean up test meal and drain queued main looper runnables
         val meals = vm.todayMeals.value
@@ -522,5 +608,276 @@ class ExampleRobolectricTest {
         assertEquals(100, oct23After.proteinCaloriePct + oct23After.carbsCaloriePct + oct23After.fatCaloriePct)
 
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun testGoogleSheetUrlExtractionAndCsvParsing() {
+        val fullUrl = "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SPREADSHEET_ID_12345/edit?usp=drive_web"
+        val extracted = GoogleAppsScriptService.extractSpreadsheetId(fullUrl)
+        assertEquals("YOUR_GOOGLE_SPREADSHEET_ID_12345", extracted)
+
+        val rawId = "YOUR_GOOGLE_SPREADSHEET_ID_12345"
+        assertEquals("YOUR_GOOGLE_SPREADSHEET_ID_12345", GoogleAppsScriptService.extractSpreadsheetId(rawId))
+
+        // Date normalizer
+        assertEquals("2026-11-01", GoogleAppsScriptService.normalizeToIsoDate("01/11/2026"))
+        assertEquals("2026-11-04", GoogleAppsScriptService.normalizeToIsoDate("04/11/2026"))
+        assertEquals("2026-07-01", GoogleAppsScriptService.normalizeToIsoDate("2026-07-01 19:29"))
+        assertEquals("2026-10-23", GoogleAppsScriptService.normalizeToIsoDate("2026-10-23"))
+        assertEquals("", GoogleAppsScriptService.normalizeToIsoDate("อาหารว่าง"))
+        assertEquals("", GoogleAppsScriptService.normalizeToIsoDate("มื้อเช้า"))
+        assertEquals("", GoogleAppsScriptService.normalizeToIsoDate("🍽️ รายละเอียดมื้ออาหารประจำวันล่าสุด (04/11/2026)"))
+        assertEquals("01/11/2026", GoogleAppsScriptService.normalizeToDisplayDate("2026-11-01"))
+
+        // CSV parsing test
+        val testCsv = "\"Date\",\"Item\",\"Kcal\"\n\"01/11/2026\",\"Suki Soup, with veggies\",\"320\"\n\"02/11/2026\",\"Grilled Salmon\",\"540\""
+        val parsedRows = GoogleAppsScriptService.parseCsv(testCsv)
+        assertEquals(3, parsedRows.size)
+        assertEquals("Suki Soup, with veggies", parsedRows[1][1])
+        assertEquals("320", parsedRows[1][2])
+    }
+
+    @Test
+    fun testDailyWeeklyMonthlyPeriodFilterAggregation() {
+        val sampleSummaries = listOf(
+            DailySummary(
+                date = "2026-11-02", intakeKcal = 1800, carbsG = 180, fatG = 55, proteinG = 130,
+                sodiumMg = 2000, activeBurnKcal = 400, workoutTitle = "Leg Day",
+                weightKg = 74.0, smmKg = 27.0, bodyFatPct = 34.5, aptCm = 11.2, sleepHrvMs = 80
+            ),
+            DailySummary(
+                date = "2026-11-01", intakeKcal = 2000, carbsG = 200, fatG = 60, proteinG = 120,
+                sodiumMg = 2200, activeBurnKcal = 200, workoutTitle = "Walk",
+                weightKg = 74.2, smmKg = 27.0, bodyFatPct = 34.6, aptCm = 11.2, sleepHrvMs = 78
+            ),
+            DailySummary(
+                date = "2026-10-25", intakeKcal = 2200, carbsG = 230, fatG = 70, proteinG = 100,
+                sodiumMg = 2600, activeBurnKcal = 0, workoutTitle = "Rest",
+                weightKg = 74.6, smmKg = 26.8, bodyFatPct = 35.0, aptCm = 11.5, sleepHrvMs = 75
+            )
+        )
+
+        val weeks = com.example.ui.components.buildWeeklyPeriods(sampleSummaries)
+        // 2026-11-02 is Monday (new ISO week), 2026-11-01 is Sunday (previous ISO week), 2026-10-25 is Sunday (week before)
+        assertEquals(3, weeks.size)
+        assertEquals("2026-11-02", weeks[0].key)
+
+        val months = com.example.ui.components.buildMonthlyPeriods(sampleSummaries)
+        assertEquals(2, months.size)
+        assertEquals("2026-11", months[0].key)
+        assertEquals(2, months[0].dates.size)
+        assertEquals("2026-10", months[1].key)
+
+        val novAgg = com.example.ui.components.computePeriodEnergyNutritionSummary(
+            mode = com.example.ui.components.TelemetryPeriodMode.MONTHLY,
+            periodTitleTh = months[0].labelTh,
+            periodTitleEn = months[0].labelEn,
+            targetDates = months[0].dates,
+            summaries = sampleSummaries,
+            allMeals = emptyList()
+        )
+        // Day 1 (11-02): In=1800, TEF=180, Out=1608+400+400+180=2588, Deficit=-788
+        // Day 2 (11-01): In=2000, TEF=200, Out=1608+400+200+200=2408, Deficit=-408
+        assertEquals(2, novAgg.daysCount)
+        assertEquals(3800, novAgg.calIn)
+        assertEquals(4996, novAgg.calOut)
+        assertEquals(-1196, novAgg.calDeficit)
+        assertEquals(1900, novAgg.avgCalIn)
+        assertEquals(2498, novAgg.avgCalOut)
+        assertEquals(-598, novAgg.avgCalDeficit)
+        assertEquals(2, novAgg.proteinGoalDays)
+        assertEquals(EnergyStatus.DEFICIT, novAgg.status)
+    }
+
+    @Test
+    fun testHuaweiHealthKitNutritionSampleSetMapping() = kotlinx.coroutines.runBlocking {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val huaweiManager = com.example.data.health.HuaweiHealthSyncManager()
+
+        val scopes = com.example.data.health.HuaweiHealthSyncManager.REQUIRED_SCOPES.toSet()
+        assertEquals(true, scopes.contains(com.huawei.hms.hihealth.data.Scopes.HEALTHKIT_NUTRITION_READ))
+        assertEquals(true, scopes.contains(com.huawei.hms.hihealth.data.Scopes.HEALTHKIT_NUTRITION_WRITE))
+        assertEquals(true, scopes.contains(com.huawei.hms.hihealth.data.Scopes.HEALTHKIT_HEIGHTWEIGHT_WRITE))
+        assertEquals(true, scopes.contains(com.huawei.hms.hihealth.data.Scopes.HEALTHKIT_CALORIES_READ))
+
+        assertEquals(
+            com.huawei.hms.hihealth.data.Field.MEAL_BREAKFAST,
+            com.example.data.health.HuaweiHealthSyncManager.mapMealType("มื้อเช้า")
+        )
+        assertEquals(
+            com.huawei.hms.hihealth.data.Field.MEAL_LUNCH,
+            com.example.data.health.HuaweiHealthSyncManager.mapMealType("มื้อกลางวัน")
+        )
+        assertEquals(
+            com.huawei.hms.hihealth.data.Field.MEAL_DINNER,
+            com.example.data.health.HuaweiHealthSyncManager.mapMealType("มื้อเย็น")
+        )
+        assertEquals(
+            com.huawei.hms.hihealth.data.Field.MEAL_SNACK,
+            com.example.data.health.HuaweiHealthSyncManager.mapMealType("อาหารว่าง")
+        )
+        assertEquals(
+            com.huawei.hms.hihealth.data.Field.MEAL_DINNER,
+            com.example.data.health.HuaweiHealthSyncManager.mapMealType("มื้อดึก")
+        )
+        assertEquals(
+            com.huawei.hms.hihealth.data.Field.MEAL_SNACK,
+            com.example.data.health.HuaweiHealthSyncManager.mapMealType("เครื่องดื่ม")
+        )
+
+        val sampleMeal = NutritionEntryEntity(
+            id = 77L,
+            date = "2026-10-23",
+            mealType = "มื้อเย็น",
+            name = "ข้าวราดพริกแกงเนื้อ + ไข่ต้ม 3 ฟอง",
+            calories = 740,
+            proteinG = 48.0,
+            carbsG = 68.0,
+            fatG = 29.0,
+            sodiumMg = 1180,
+            sugarG = 4.5,
+            fiberG = 5.0
+        )
+        val sampleSet = huaweiManager.buildNutritionSampleSet(app, listOf(sampleMeal))
+        assertEquals(1, sampleSet.samplePoints.size)
+        val point = sampleSet.samplePoints.first()
+        assertEquals(
+            com.huawei.hms.hihealth.data.Field.MEAL_DINNER,
+            point.getFieldValue(com.huawei.hms.hihealth.data.Field.FIELD_MEAL).asIntValue()
+        )
+        assertEquals(
+            "ข้าวราดพริกแกงเนื้อ + ไข่ต้ม 3 ฟอง",
+            point.getFieldValue(com.huawei.hms.hihealth.data.Field.FIELD_FOOD).asStringValue()
+        )
+        val nutrients = point.getFieldValue(com.huawei.hms.hihealth.data.Field.FIELD_NUTRIENTS_FACTS)
+        assertEquals(
+            740f,
+            nutrients.getMapValue(com.huawei.hms.hihealth.data.Field.NUTRIENTS_FACTS_CALORIES).asFloatValue(),
+            0.01f
+        )
+        assertEquals(
+            48f,
+            nutrients.getMapValue(com.huawei.hms.hihealth.data.Field.NUTRIENTS_FACTS_PROTEIN).asFloatValue(),
+            0.01f
+        )
+        assertEquals(
+            68f,
+            nutrients.getMapValue(com.huawei.hms.hihealth.data.Field.NUTRIENTS_FACTS_TOTAL_CARBS).asFloatValue(),
+            0.01f
+        )
+        assertEquals(
+            29f,
+            nutrients.getMapValue(com.huawei.hms.hihealth.data.Field.NUTRIENTS_FACTS_TOTAL_FAT).asFloatValue(),
+            0.01f
+        )
+        assertEquals(
+            1180f,
+            nutrients.getMapValue(com.huawei.hms.hihealth.data.Field.NUTRIENTS_FACTS_SODIUM).asFloatValue(),
+            0.01f
+        )
+        assertEquals(
+            4.5f,
+            nutrients.getMapValue(com.huawei.hms.hihealth.data.Field.NUTRIENTS_FACTS_SUGAR).asFloatValue(),
+            0.01f
+        )
+        assertEquals(
+            5.0f,
+            nutrients.getMapValue(com.huawei.hms.hihealth.data.Field.NUTRIENTS_FACTS_DIETARY_FIBER).asFloatValue(),
+            0.01f
+        )
+
+        val status = huaweiManager.checkStatus(app)
+        assertEquals(false, status.isAgConnectConfigured)
+    }
+
+    @Test
+    fun testHealthConnectSyncDiffPreventsDuplicateInserts() {
+        val meal1 = NutritionEntryEntity(
+            id = 1L,
+            date = "2026-12-03",
+            mealType = "มื้อเช้า",
+            name = "โปรตีนเชค",
+            calories = 180,
+            proteinG = 21.0,
+            carbsG = 14.0,
+            fatG = 3.5,
+            sodiumMg = 240
+        )
+        val meal2 = NutritionEntryEntity(
+            id = 2L,
+            date = "2026-12-03",
+            mealType = "มื้อกลางวัน",
+            name = "ข้าวผัดผักรวม",
+            calories = 560,
+            proteinG = 26.0,
+            carbsG = 72.0,
+            fatG = 18.0,
+            sodiumMg = 980
+        )
+        val meal3 = NutritionEntryEntity(
+            id = 3L,
+            date = "2026-12-02",
+            mealType = "มื้อเย็น",
+            name = "อกไก่นึ่งสมุนไพร",
+            calories = 260,
+            proteinG = 46.0,
+            carbsG = 8.0,
+            fatG = 4.5,
+            sodiumMg = 680
+        )
+        val initialMeals = listOf(meal1, meal2, meal3)
+        val targetDates = setOf("2026-12-03", "2026-12-02")
+
+        // 1. Initial sync -> all 3 meals inserted, 0 deleted, 0 unchanged
+        val initialDiff = com.example.data.health.GoogleHealthSyncManager.computeNutritionSyncDiff(
+            meals = initialMeals,
+            existingLedger = emptyMap(),
+            targetDates = targetDates
+        )
+        assertEquals(3, initialDiff.toInsert.size)
+        assertEquals(0, initialDiff.toDeleteClientIds.size)
+        assertEquals(0, initialDiff.unchangedCount)
+
+        // Build simulated ledger from initial sync
+        val ledger = initialDiff.toInsert.associate { (meal, clientId) ->
+            clientId to com.example.data.health.GoogleHealthSyncManager.buildMealContentFingerprint(meal)
+        }
+
+        // 2. Re-sync same meals with rotated Room IDs -> 0 inserted, 0 deleted, 3 unchanged
+        val rotatedMeals = listOf(
+            meal1.copy(id = 101L),
+            meal2.copy(id = 102L),
+            meal3.copy(id = 103L)
+        )
+        val repeatDiff = com.example.data.health.GoogleHealthSyncManager.computeNutritionSyncDiff(
+            meals = rotatedMeals,
+            existingLedger = ledger,
+            targetDates = targetDates
+        )
+        assertEquals(0, repeatDiff.toInsert.size)
+        assertEquals(0, repeatDiff.toDeleteClientIds.size)
+        assertEquals(3, repeatDiff.unchangedCount)
+
+        // 3. Edit meal2 (carbs changed), remove meal3, add meal4 -> 2 inserted, 2 deleted, 1 unchanged
+        val editedMeal2 = meal2.copy(id = 202L, carbsG = 85.0)
+        val addedMeal4 = NutritionEntryEntity(
+            id = 204L,
+            date = "2026-12-02",
+            mealType = "อาหารว่าง",
+            name = "มัทฉะลาเต้",
+            calories = 130,
+            proteinG = 7.0,
+            carbsG = 10.0,
+            fatG = 7.0,
+            sodiumMg = 110
+        )
+        val updatedDiff = com.example.data.health.GoogleHealthSyncManager.computeNutritionSyncDiff(
+            meals = listOf(meal1.copy(id = 201L), editedMeal2, addedMeal4),
+            existingLedger = ledger,
+            targetDates = targetDates
+        )
+        assertEquals(2, updatedDiff.toInsert.size)
+        assertEquals(2, updatedDiff.toDeleteClientIds.size)
+        assertEquals(1, updatedDiff.unchangedCount)
     }
 }

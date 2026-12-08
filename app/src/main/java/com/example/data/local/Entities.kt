@@ -31,6 +31,7 @@ data class DailyLogEntity(
     val sleepHrvMs: Int = 84,
     val sleepScore: Int = 85,
     val sugarG: Double = 0.0,
+    val fiberG: Double = 0.0,
     val isSynced: Boolean = true,
     val updatedAt: Long = System.currentTimeMillis()
 ) {
@@ -64,6 +65,9 @@ data class NutritionEntryEntity(
     val carbsG: Double = 0.0,
     val fatG: Double = 0.0,
     val sodiumMg: Int = 0,
+    val sugarG: Double = 0.0,
+    val fiberG: Double = 0.0,
+    val micronutrientsJson: String = "",
     val note: String = "",
     val timestamp: Long = System.currentTimeMillis(),
     val isSynced: Boolean = true

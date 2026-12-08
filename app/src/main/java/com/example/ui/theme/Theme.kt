@@ -4,19 +4,27 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 
-private val DarkClayColorScheme = darkColorScheme(
+private val DarkObsidianCrystalColorScheme = darkColorScheme(
     primary = CrystalIce,
-    onPrimary = ObsidianDeep,
+    onPrimary = TextOnCrystal,
+    primaryContainer = CrystalGlassElevated,
+    onPrimaryContainer = CrystalIceLight,
     secondary = EmeraldMist,
-    onSecondary = ObsidianDeep,
+    onSecondary = TextOnCrystal,
+    secondaryContainer = CrystalGlassWell,
+    onSecondaryContainer = EmeraldMist,
     tertiary = WarmChampagne,
+    onTertiary = TextOnCrystal,
     background = ObsidianDeep,
     onBackground = TextPrimary,
     surface = ObsidianCard,
     onSurface = TextPrimary,
-    surfaceVariant = ClaySurfaceTop,
+    surfaceVariant = CrystalGlassElevated,
     onSurfaceVariant = TextSecondary,
-    error = SoftCoralRose
+    outline = SpecularBorder,
+    outlineVariant = CrystalDivider,
+    error = SoftCoralRose,
+    onError = TextOnCrystal
 )
 
 @Composable
@@ -24,7 +32,7 @@ fun MyApplicationTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = DarkClayColorScheme,
+        colorScheme = DarkObsidianCrystalColorScheme,
         typography = Typography,
         content = content
     )

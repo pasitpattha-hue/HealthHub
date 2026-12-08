@@ -92,6 +92,10 @@ dependencies {
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.health.connect)
+  implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.huawei.hms.health)
+  implementation(libs.huawei.hms.hwid)
+  implementation(libs.huawei.agconnect.core)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
@@ -124,3 +128,15 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
+
+val syncAgConnectConfig = tasks.register("syncAgConnectConfig") {
+  doLast {
+    val rootJson = file("agconnect-services.json")
+    val assetsJson = file("src/main/assets/agconnect-services.json")
+    if (rootJson.exists()) {
+      assetsJson.parentFile.mkdirs()
+      rootJson.copyTo(assetsJson, overwrite = true)
+    }
+  }
+}
+tasks.named("preBuild") { dependsOn(syncAgConnectConfig) }

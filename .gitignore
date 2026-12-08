@@ -26,3 +26,16 @@ captures/
 *.dex
 *.class
 my-upload-key.jks
+
+# Desktop React + Electron App build artifacts
+desktop/node_modules/
+desktop/dist/
+desktop/release/
+desktop/*.tsbuildinfo
+
+# Local secrets & IDE metadata
+debug.keystore
+.antigravity/
+app/google-services.json
+.env.local
+*.jks

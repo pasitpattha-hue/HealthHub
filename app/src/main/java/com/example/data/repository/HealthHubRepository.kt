@@ -15,11 +15,18 @@ import com.example.data.local.WorkoutDao
 import com.example.data.local.WorkoutEntity
 import com.example.data.model.DailySummary
 import com.example.data.model.DeviceSource
+import com.example.data.model.HealthConstants
 import com.example.data.remote.GoogleAppsScriptService
+import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class HealthHubRepository(
     private val database: AppDatabase,
@@ -30,10 +37,13 @@ class HealthHubRepository(
     private val gasService: GoogleAppsScriptService = GoogleAppsScriptService()
 ) {
 
+    companion object {
+        private val sheetSyncMutex = Mutex()
+    }
+
     suspend fun ensureSeeded() {
         val summaries = dailyLogDao.getRecentDailyLogs().first()
-        val hasLatestSheetDate = summaries.any { it.date == "2026-10-23" }
-        if (summaries.isEmpty() || !hasLatestSheetDate) {
+        if (summaries.isEmpty()) {
             dailyLogDao.upsertDailyLogs(SeedData.initialDailySummaries)
             nutritionDao.insertNutritionEntries(SeedData.initialMeals)
             workoutDao.insertMicrocycleWorkouts(SeedData.initialGymExercises)
@@ -67,7 +77,8 @@ class HealthHubRepository(
                     aptCm = entity.aptCm,
                     sleepHrvMs = entity.sleepHrvMs,
                     sleepScore = entity.sleepScore,
-                    sugarG = entity.sugarG
+                    sugarG = entity.sugarG,
+                    fiberG = entity.fiberG
                 )
             }
         }
@@ -91,9 +102,19 @@ class HealthHubRepository(
     fun getGymExercisesForDay(dayCode: String): Flow<List<GymExerciseEntity>> =
         workoutDao.getMicrocycleWorkoutsForDay(dayCode)
 
-    suspend fun addMealAndRecalculate(meal: MealEntity) {
-        nutritionDao.insertNutritionEntry(meal)
+    suspend fun addMealAndRecalculate(meal: MealEntity): Long {
+        val insertedId = nutritionDao.insertNutritionEntry(meal)
         recalculateDailySummary(meal.date)
+        return insertedId
+    }
+
+    suspend fun syncMealToGoogleSheet(webhookUrl: String, meal: MealEntity): Boolean {
+        if (webhookUrl.isBlank()) return false
+        val ok = gasService.syncMealToSheet(webhookUrl, meal)
+        if (ok && meal.id > 0) {
+            nutritionDao.markNutritionEntrySynced(meal.id)
+        }
+        return ok
     }
 
     suspend fun deleteMealAndRecalculate(id: Long, date: String) {
@@ -154,6 +175,19 @@ class HealthHubRepository(
         )
     }
 
+    suspend fun getSpreadsheetId(): String {
+        return healthDao.getSetting("google_spreadsheet_id") ?: HealthConstants.DEFAULT_SPREADSHEET_ID
+    }
+
+    suspend fun saveSpreadsheetId(id: String) {
+        val resolved = GoogleAppsScriptService.extractSpreadsheetId(id)
+        healthDao.setSetting(SettingEntity("google_spreadsheet_id", resolved))
+    }
+
+    suspend fun getLastSheetSyncTime(): String? {
+        return healthDao.getSetting("last_sheet_sync_time")
+    }
+
     suspend fun getGasWebhookUrl(defaultUrl: String): String {
         return healthDao.getSetting("gas_webhook_url") ?: defaultUrl
     }
@@ -169,6 +203,87 @@ class HealthHubRepository(
     suspend fun saveSetting(key: String, value: String) {
         healthDao.setSetting(SettingEntity(key, value))
     }
+
+    suspend fun getLatestSyncedDate(): String? {
+        return dailyLogDao.getRecentDailyLogs().first().firstOrNull()?.date
+    }
+
+    /**
+     * Pulls live data from Google Sheets across all tabs and synchronizes Room database
+     * while preserving and pushing any unsynced local entries (preventing local data loss).
+     */
+    suspend fun syncFromGoogleSheet(spreadsheetId: String, webhookUrl: String? = null): Result<Int> =
+        sheetSyncMutex.withLock {
+            val resolvedId = GoogleAppsScriptService.extractSpreadsheetId(spreadsheetId)
+
+            // 1. Push any pending unsynced local meals to GAS Webhook before pulling
+            if (!webhookUrl.isNullOrBlank()) {
+                val pendingMeals = nutritionDao.getUnsyncedNutritionEntries()
+                for (pending in pendingMeals) {
+                    val pushed = gasService.syncMealToSheet(webhookUrl, pending)
+                    if (pushed && pending.id > 0) {
+                        nutritionDao.markNutritionEntrySynced(pending.id)
+                    }
+                }
+            }
+
+            val pullResult = gasService.pullAllFromGoogleSheet(resolvedId)
+
+            if (pullResult.isSuccess) {
+                val data = pullResult.getOrThrow()
+                var count = 0
+
+                database.withTransaction {
+                    if (data.nutritionEntries.isNotEmpty()) {
+                        // Only delete already-synced entries so offline/unsynced local meals are never lost!
+                        nutritionDao.deleteSyncedNutritionEntries()
+                        nutritionDao.insertNutritionEntries(data.nutritionEntries)
+                        count += data.nutritionEntries.size
+                    }
+                    if (data.workouts.isNotEmpty()) {
+                        workoutDao.deleteAllWorkouts()
+                        workoutDao.insertWorkouts(data.workouts)
+                        count += data.workouts.size
+                    }
+                    if (data.bodyComps.isNotEmpty()) {
+                        healthDao.deleteAllBodyComp()
+                        healthDao.insertBodyComps(data.bodyComps)
+                        count += data.bodyComps.size
+                    }
+                    if (data.sleeps.isNotEmpty()) {
+                        healthDao.deleteAllSleep()
+                        healthDao.insertSleeps(data.sleeps)
+                        count += data.sleeps.size
+                    }
+                    if (data.gymExercises.isNotEmpty()) {
+                        workoutDao.deleteAllMicrocycleWorkouts()
+                        val syncedDayCodes = data.gymExercises.map { it.dayCode }.toSet()
+                        val fallbackDays = SeedData.initialGymExercises.filter { it.dayCode !in syncedDayCodes }
+                        workoutDao.insertMicrocycleWorkouts(data.gymExercises + fallbackDays)
+                        count += data.gymExercises.size
+                    }
+                    if (data.dailyLogs.isNotEmpty()) {
+                        dailyLogDao.deleteAllDailyLogs()
+                        dailyLogDao.upsertDailyLogs(data.dailyLogs)
+                        count += data.dailyLogs.size
+                    }
+
+                    // Re-merge any remaining unsynced local meals into daily_logs
+                    val remainingUnsyncedDates = nutritionDao.getUnsyncedNutritionEntries().map { it.date }.distinct()
+                    for (d in remainingUnsyncedDates) {
+                        recalculateDailySummary(d)
+                    }
+
+                    val timestamp = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
+                    healthDao.setSetting(SettingEntity("last_sheet_sync_time", timestamp))
+                    healthDao.setSetting(SettingEntity("google_spreadsheet_id", resolvedId))
+                }
+
+                Result.success(count)
+            } else {
+                Result.failure(pullResult.exceptionOrNull() ?: Exception("Unknown error pulling Google Sheets data"))
+            }
+        }
 
     suspend fun syncToGoogleSheets(webhookUrl: String, category: String, title: String, details: Map<String, Any>): Boolean {
         val json = JSONObject().apply {
@@ -213,6 +328,8 @@ class HealthHubRepository(
         val totalP = meals.sumOf { it.proteinG }.toInt()
         val totalC = meals.sumOf { it.carbsG }.toInt()
         val totalF = meals.sumOf { it.fatG }.toInt()
+        val totalSug = meals.sumOf { it.sugarG }
+        val totalFib = meals.sumOf { it.fiberG }
         val totalNa = meals.sumOf { it.sodiumMg }
 
         val totalBurn = if (workouts.isNotEmpty()) workouts.sumOf { it.activeBurnKcal } else existing.activeBurnKcal
@@ -224,6 +341,8 @@ class HealthHubRepository(
                 proteinG = totalP,
                 carbsG = totalC,
                 fatG = totalF,
+                sugarG = totalSug,
+                fiberG = totalFib,
                 sodiumMg = totalNa,
                 activeBurnKcal = totalBurn,
                 workoutTitle = workoutLabel,

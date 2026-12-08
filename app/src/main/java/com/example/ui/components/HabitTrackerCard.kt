@@ -146,7 +146,7 @@ fun HabitTrackerCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -169,7 +169,7 @@ fun HabitTrackerCard(
                         text = "Daily Health Goals",
                         color = TextPrimary,
                         fontFamily = ChillaxRoundedDisplayFamily,
-                        fontSize = 22.sp,
+                        fontSize = 20.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }

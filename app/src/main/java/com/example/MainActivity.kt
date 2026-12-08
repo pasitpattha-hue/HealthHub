@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
@@ -16,10 +17,16 @@ import com.example.ui.viewmodel.HealthHubViewModel
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        val action = intent?.action
+        val openEcosystemOnStart = action == "androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" ||
+            action == "android.intent.action.VIEW_PERMISSION_USAGE"
         setContent {
             MyApplicationTheme {
-                HealthHubApp()
+                HealthHubApp(openEcosystemOnStart = openEcosystemOnStart)
             }
         }
     }
@@ -27,11 +34,15 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun HealthHubApp(
+    openEcosystemOnStart: Boolean = false,
     viewModel: HealthHubViewModel = viewModel(
         factory = DatabaseModule.provideViewModelFactory(
             LocalContext.current.applicationContext as Application
         )
     )
 ) {
-    MainScreen(viewModel = viewModel)
+    MainScreen(
+        viewModel = viewModel,
+        openEcosystemOnStart = openEcosystemOnStart
+    )
 }

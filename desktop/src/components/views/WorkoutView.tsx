@@ -1,0 +1,243 @@
+import {
+  Bar,
+  CartesianGrid,
+  ComposedChart,
+  Legend,
+  Line,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import type { WorkoutEntry, WorkoutFilter } from '../../types/health';
+import { classifyWorkoutGroup } from '../../utils/telemetry';
+import { CRYSTAL_AXIS_TICK, CRYSTAL_GRID_STROKE, CRYSTAL_TOOLTIP_STYLE } from '../chartTheme';
+
+interface WorkoutViewProps {
+  workoutData: WorkoutEntry[];
+  filter: WorkoutFilter;
+  onChangeFilter: (f: WorkoutFilter) => void;
+}
+
+const WORKOUT_FILTERS: Array<{ id: WorkoutFilter; label: string }> = [
+  { id: 'all', label: 'ทั้งหมด' },
+  { id: 'run', label: 'วิ่ง / เทรล' },
+  { id: 'strength', label: 'Strength' },
+  { id: 'mobility', label: 'Pilates / Yoga' },
+  { id: 'other', label: 'อื่นๆ' },
+];
+
+export function WorkoutView({ workoutData, filter, onChangeFilter }: WorkoutViewProps) {
+  const filtered =
+    filter === 'all' ? workoutData : workoutData.filter((w) => classifyWorkoutGroup(w.type) === filter);
+
+  const totalDist = filtered.reduce((s, w) => s + w.distance, 0);
+  const totalElev = filtered.reduce((s, w) => s + w.elevation, 0);
+  const totalBurn = filtered.reduce((s, w) => s + w.calories, 0);
+  const withCad = filtered.filter((w) => w.cadence > 0);
+  const withGct = filtered.filter((w) => w.gctMs > 0);
+  const avgCad = withCad.length
+    ? Math.round(withCad.reduce((s, w) => s + w.cadence, 0) / withCad.length)
+    : 0;
+  const avgGct = withGct.length
+    ? Math.round(withGct.reduce((s, w) => s + w.gctMs, 0) / withGct.length)
+    : 0;
+  const maxRun = [...filtered].sort((a, b) => b.distance - a.distance)[0];
+
+  const runSeries = filtered
+    .filter((w) => w.distance > 0)
+    .slice(0, 15)
+    .reverse()
+    .map((w) => ({
+      label: w.date.slice(0, 5),
+      distance: w.distance,
+      elevation: w.elevation,
+    }));
+
+  return (
+    <section className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold text-white">วิ่งเทรล &amp; ชีวกลศาสตร์การออกกำลังกาย</h2>
+          <p className="text-xs text-slate-400">
+            ข้อมูลครบทั้ง 20 คอลัมน์: ระยะทาง ความชัน เพซ หัวใจ Training Effect การฟื้นตัว GCT และ Running Power
+          </p>
+        </div>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {WORKOUT_FILTERS.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => onChangeFilter(f.id)}
+              className={`px-3 py-1.5 rounded-xl text-xs cursor-pointer transition ${
+                filter === f.id
+                  ? 'font-bold bg-sky-400/20 text-sky-300 border border-sky-400/40'
+                  : 'font-semibold crystal-btn-ghost'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5 tabular-nums">
+        <div className="crystal-card rounded-2xl p-4">
+          <span className="text-[11px] text-slate-400">ระยะวิ่งสะสม</span>
+          <div className="text-2xl font-extrabold text-sky-300 mt-1">{totalDist.toFixed(1)} km</div>
+          <span className="text-[10px] text-slate-500">{filtered.length} เซสชัน</span>
+        </div>
+        <div className="crystal-card rounded-2xl p-4">
+          <span className="text-[11px] text-slate-400">ความชันสะสม (D+)</span>
+          <div className="text-2xl font-extrabold text-emerald-300 mt-1">+{totalElev.toLocaleString()} m</div>
+          <span className="text-[10px] text-slate-500">Elevation Gain</span>
+        </div>
+        <div className="crystal-card rounded-2xl p-4">
+          <span className="text-[11px] text-slate-400">เผาผลาญรวม</span>
+          <div className="text-2xl font-extrabold text-amber-300 mt-1">{totalBurn.toLocaleString()}</div>
+          <span className="text-[10px] text-slate-500">Active kcal</span>
+        </div>
+        <div className="crystal-card rounded-2xl p-4">
+          <span className="text-[11px] text-slate-400">รอบขา / GCT เฉลี่ย</span>
+          <div className="text-xl font-extrabold text-violet-300 mt-1">
+            {avgCad || '—'} / {avgGct || '—'}
+          </div>
+          <span className="text-[10px] text-slate-500">spm / ms</span>
+        </div>
+        <div className="crystal-card rounded-2xl p-4 col-span-2 lg:col-span-1">
+          <span className="text-[11px] text-slate-400">เรซ/เทรลสูงสุด</span>
+          <div className="text-xl font-extrabold text-rose-300 mt-1">
+            {maxRun && maxRun.distance > 0 ? `${maxRun.distance.toFixed(1)} km` : '—'}
+          </div>
+          <span className="text-[10px] text-slate-500 truncate block">
+            {maxRun && maxRun.distance > 0 ? `+${maxRun.elevation.toLocaleString()}m • ${maxRun.date}` : '—'}
+          </span>
+        </div>
+      </div>
+
+      <div className="crystal-card rounded-3xl p-5">
+        <div className="mb-3">
+          <h3 className="text-sm font-bold text-white">กราฟระยะทาง &amp; ความชัน (15 เซสชันวิ่งล่าสุด)</h3>
+          <p className="text-[11px] text-slate-400">เทียบระยะทาง (km) กับความชันสะสม Elevation Gain (m)</p>
+        </div>
+        <div className="crystal-well rounded-2xl p-3 h-64">
+          <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart data={runSeries} margin={{ top: 8, right: 6, left: -10, bottom: 0 }}>
+              <CartesianGrid stroke={CRYSTAL_GRID_STROKE} vertical={false} />
+              <XAxis dataKey="label" tick={CRYSTAL_AXIS_TICK} axisLine={false} tickLine={false} />
+              <YAxis
+                yAxisId="left"
+                tick={{ fill: '#38BDF8', fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+                tickFormatter={(v) => `${v}km`}
+              />
+              <YAxis
+                yAxisId="right"
+                orientation="right"
+                tick={{ fill: '#34D399', fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+                tickFormatter={(v) => `+${v}m`}
+              />
+              <Tooltip contentStyle={CRYSTAL_TOOLTIP_STYLE} />
+              <Legend wrapperStyle={{ fontSize: 11, color: '#94A3B8' }} />
+              <Bar yAxisId="left" dataKey="distance" name="ระยะทาง (km)" fill="rgba(56, 189, 248, 0.72)" radius={[6, 6, 0, 0]} />
+              <Line
+                yAxisId="right"
+                type="monotone"
+                dataKey="elevation"
+                name="Elevation D+ (m)"
+                stroke="#34D399"
+                strokeWidth={2}
+                dot={{ r: 4, fill: '#34D399' }}
+              />
+            </ComposedChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+
+      <div className="crystal-card rounded-3xl overflow-hidden">
+        <div className="overflow-x-auto max-h-[520px]">
+          <table className="w-full text-left border-collapse crystal-table text-xs tabular-nums">
+            <thead className="text-[11px] uppercase tracking-wider text-slate-400">
+              <tr>
+                <th className="p-3.5">วัน / เวลา</th>
+                <th className="p-3.5">ประเภท</th>
+                <th className="p-3.5">ระยะทาง</th>
+                <th className="p-3.5">เวลา</th>
+                <th className="p-3.5">เพซ</th>
+                <th className="p-3.5">เผาผลาญ</th>
+                <th className="p-3.5">ความชัน (+ / -)</th>
+                <th className="p-3.5">HR (เฉลี่ย/สูงสุด)</th>
+                <th className="p-3.5">Running Dynamics</th>
+                <th className="p-3.5">Training Effect / ฟื้นตัว</th>
+                <th className="p-3.5">หมายเหตุ</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={11} className="p-8 text-center text-slate-500">
+                    ไม่มีข้อมูลในหมวดนี้
+                  </td>
+                </tr>
+              ) : (
+                filtered.slice(0, 50).map((w, idx) => {
+                  const dynParts: string[] = [];
+                  if (w.cadence > 0) dynParts.push(`${w.cadence} spm`);
+                  if (w.gctMs > 0) dynParts.push(`GCT ${w.gctMs}ms`);
+                  if (w.vertOscCm > 0) dynParts.push(`VO ${w.vertOscCm}cm`);
+                  if (w.strideCm > 0) dynParts.push(`Str ${w.strideCm}cm`);
+                  if (w.powerW > 0) dynParts.push(`${w.powerW}W`);
+
+                  const teStr = [
+                    w.trainingEffect && w.trainingEffect !== '-' ? w.trainingEffect : '',
+                    w.recoveryHrs > 0 ? `Rec ${w.recoveryHrs}h` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' • ');
+                  const elevStr =
+                    w.elevation > 0
+                      ? `+${w.elevation.toLocaleString()}m${w.elevationLoss > 0 ? ` / -${w.elevationLoss.toLocaleString()}m` : ''}`
+                      : '—';
+                  const hrStr = w.avgHr > 0 ? `${w.avgHr}${w.maxHr > 0 ? ` / ${w.maxHr}` : ''} bpm` : '—';
+
+                  return (
+                    <tr key={`${w.fullDateTime}-${w.type}-${idx}`}>
+                      <td className="p-3.5 text-slate-400 font-mono whitespace-nowrap">{w.fullDateTime || w.date}</td>
+                      <td className="p-3.5 whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded-full bg-sky-400/12 text-sky-300 border border-sky-400/25 text-[10px] font-bold">
+                          {w.type}
+                        </span>
+                      </td>
+                      <td className="p-3.5 text-sky-300 font-bold font-mono whitespace-nowrap">
+                        {w.distance > 0 ? `${w.distance.toFixed(2)} km` : '—'}
+                      </td>
+                      <td className="p-3.5 text-slate-200 font-mono whitespace-nowrap">{w.duration || '—'}</td>
+                      <td className="p-3.5 text-amber-300 font-mono whitespace-nowrap">
+                        {w.pace && w.pace !== '-' ? w.pace : '—'}
+                      </td>
+                      <td className="p-3.5 text-emerald-300 font-bold font-mono whitespace-nowrap">
+                        {w.calories.toLocaleString()} kcal
+                      </td>
+                      <td className="p-3.5 text-slate-300 font-mono whitespace-nowrap">{elevStr}</td>
+                      <td className="p-3.5 text-rose-300 font-mono whitespace-nowrap">{hrStr}</td>
+                      <td className="p-3.5 text-violet-300 font-mono text-[11px] whitespace-nowrap">
+                        {dynParts.join(' • ') || '—'}
+                      </td>
+                      <td className="p-3.5 text-slate-300 text-[11px] whitespace-nowrap">{teStr || '—'}</td>
+                      <td className="p-3.5 text-slate-400 max-w-xs truncate" title={w.notes}>
+                        {w.notes && w.notes !== '-' ? w.notes : '—'}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  );
+}

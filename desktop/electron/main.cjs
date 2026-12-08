@@ -44,6 +44,44 @@ function getIconPath(ext = 'ico') {
   return getAssetPath('build', `icon.${ext}`);
 }
 
+function loadLocalRuntimeConfig() {
+  const candidates = [];
+  try {
+    candidates.push(path.join(app.getPath('userData'), 'healthhub-local.json'));
+  } catch {
+    // ignore before ready
+  }
+  candidates.push(
+    path.join(path.dirname(process.execPath), 'healthhub-local.json'),
+    path.join(__dirname, '..', 'healthhub-local.json')
+  );
+
+  for (const filePath of candidates) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        if (raw && typeof raw === 'object') {
+          return {
+            spreadsheetId: typeof raw.spreadsheetId === 'string' ? raw.spreadsheetId.trim() : '',
+            gasUrl: typeof raw.gasUrl === 'string' ? raw.gasUrl.trim() : '',
+          };
+        }
+      }
+    } catch {
+      // ignore malformed local config
+    }
+  }
+  return { spreadsheetId: '', gasUrl: '' };
+}
+
+function getMasterSheetUrl() {
+  const cfg = loadLocalRuntimeConfig();
+  if (cfg.spreadsheetId && cfg.spreadsheetId !== 'YOUR_GOOGLE_SPREADSHEET_ID') {
+    return `https://docs.google.com/spreadsheets/d/${cfg.spreadsheetId}/edit`;
+  }
+  return MASTER_SHEET_URL;
+}
+
 function startStaticServer(distDir) {
   return new Promise((resolve, reject) => {
     const resolvedDistDir = path.resolve(distDir);
@@ -72,6 +110,16 @@ function startStaticServer(distDir) {
       if (!candidatePath.startsWith(resolvedDistDir + path.sep) && candidatePath !== resolvedDistDir) {
         res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Forbidden');
+        return;
+      }
+
+      if (pathname === '/healthhub-local-config.json') {
+        const cfg = loadLocalRuntimeConfig();
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(req.method === 'HEAD' ? undefined : JSON.stringify(cfg));
         return;
       }
 
@@ -232,7 +280,7 @@ function createTray() {
     {
       label: 'เปิด Google Sheets',
       click: () => {
-        shell.openExternal(MASTER_SHEET_URL).catch(() => undefined);
+        shell.openExternal(getMasterSheetUrl()).catch(() => undefined);
       },
     },
     { type: 'separator' },

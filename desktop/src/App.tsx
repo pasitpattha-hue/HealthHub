@@ -168,7 +168,40 @@ export function App() {
   );
 
   useEffect(() => {
-    void syncData(spreadsheetId);
+    let cancelled = false;
+    const bootstrapSync = async () => {
+      let targetId = spreadsheetId;
+      if (!targetId || targetId === 'YOUR_GOOGLE_SPREADSHEET_ID') {
+        try {
+          const res = await fetch('/healthhub-local-config.json', { cache: 'no-store' });
+          if (res.ok) {
+            const cfg = (await res.json()) as { spreadsheetId?: string; gasUrl?: string };
+            const localId = typeof cfg.spreadsheetId === 'string' ? cfg.spreadsheetId.trim() : '';
+            const localGas = typeof cfg.gasUrl === 'string' ? cfg.gasUrl.trim() : '';
+            if (localId && localId !== 'YOUR_GOOGLE_SPREADSHEET_ID') {
+              targetId = localId;
+              if (!cancelled) {
+                setSpreadsheetId(localId);
+                localStorage.setItem(STORAGE_KEYS.sheetId, localId);
+                if (localGas) {
+                  setGasUrl(localGas);
+                  localStorage.setItem(STORAGE_KEYS.gasUrl, localGas);
+                }
+              }
+            }
+          }
+        } catch {
+          // ignore when not served with local runtime config
+        }
+      }
+      if (!cancelled) {
+        void syncData(targetId);
+      }
+    };
+    void bootstrapSync();
+    return () => {
+      cancelled = true;
+    };
     // Initial sync on mount only; explicit sheet changes call syncData directly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

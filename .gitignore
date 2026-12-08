@@ -39,4 +39,7 @@ debug.keystore
 .antigravity/
 app/google-services.json
 .env.local
+desktop/.env
+desktop/.env.local
+desktop/healthhub-local.json
 *.jks

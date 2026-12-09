@@ -64,7 +64,7 @@ import com.example.ui.theme.tr
 internal fun CommandTopBar(
     onOpenMedical: () -> Unit,
     onOpenReelShowcase: () -> Unit,
-    onOpenInsights: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onOpenInsights: () -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
     Row(
@@ -102,19 +102,19 @@ internal fun CommandTopBar(
             }
             Column {
                 Text(
-                    text = "HEALTHHUB CRYSTAL",
+                    text = "HEALTHHUB",
                     color = CrystalIce,
                     fontFamily = ChillaxRoundedDisplayFamily,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.1.sp,
+                    letterSpacing = 1.0.sp,
                     maxLines = 1
                 )
                 Text(
-                    text = tr("ศูนย์ควบคุมสุขภาพ", "Command Center"),
+                    text = tr("ศูนย์สุขภาพ", "Command"),
                     color = TextPrimary,
                     fontFamily = ChillaxRoundedDisplayFamily,
-                    fontSize = 18.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -123,7 +123,7 @@ internal fun CommandTopBar(
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             LanguageTogglePill()
@@ -133,7 +133,7 @@ internal fun CommandTopBar(
                 onClick = onOpenMedical,
                 tint = SoftCoralRose,
                 accentBorder = SoftCoralRose.copy(alpha = 0.45f),
-                sizeDp = 38.dp,
+                sizeDp = 34.dp,
                 testTag = "open_medical_button"
             )
             CrystalIconButton(
@@ -142,23 +142,15 @@ internal fun CommandTopBar(
                 onClick = onOpenReelShowcase,
                 tint = WarmChampagne,
                 accentBorder = WarmChampagne.copy(alpha = 0.45f),
-                sizeDp = 38.dp,
+                sizeDp = 34.dp,
                 testTag = "open_reel_showcase_button"
-            )
-            CrystalIconButton(
-                icon = Icons.Filled.AutoGraph,
-                contentDescription = tr("อินไซต์", "Insights"),
-                onClick = onOpenInsights,
-                tint = CrystalIceLight,
-                sizeDp = 38.dp,
-                testTag = "open_insights_button"
             )
             CrystalIconButton(
                 icon = Icons.Filled.Tune,
                 contentDescription = tr("ตั้งค่า", "Settings"),
                 onClick = onOpenSettings,
                 tint = TextSecondary,
-                sizeDp = 38.dp,
+                sizeDp = 34.dp,
                 testTag = "open_settings_button"
             )
         }

@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.IceProfileEntity
@@ -115,6 +116,7 @@ fun MedicalScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -126,20 +128,24 @@ fun MedicalScreen(
                         sizeDp = 38.dp,
                         testTag = "medical_back_button"
                     )
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "MEDICAL & RECORDS • ${activeYear}_HealthHub",
                             color = SoftCoralRose,
                             fontFamily = ChillaxRoundedDisplayFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = tr("ประวัติแพทย์ ยา วัคซีน แล็บ & ICE", "Medical, Meds, Vaccines & ICE"),
                             color = TextPrimary,
                             fontFamily = ChillaxRoundedDisplayFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp
+                            fontSize = 16.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -158,7 +164,9 @@ fun MedicalScreen(
                                 color = if (active) TextOnCrystal else TextSecondary,
                                 fontFamily = ChillaxRoundedDisplayFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }

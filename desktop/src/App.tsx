@@ -1,5 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Header } from './components/Header';
+import {
+  BedDouble,
+  Clapperboard,
+  Cloud,
+  Dumbbell,
+  Footprints,
+  HeartPulse,
+  LayoutDashboard,
+  Moon,
+  Plus,
+  RefreshCw,
+  ScanLine,
+  Share2,
+  SlidersHorizontal,
+  Stethoscope,
+  Sun,
+  Utensils,
+} from 'lucide-react';
 import { ToastContainer } from './components/ToastContainer';
 import { AddMealModal } from './components/modals/AddMealModal';
 import { EcosystemModal } from './components/modals/EcosystemModal';
@@ -38,6 +55,7 @@ import {
   DEFAULT_SPREADSHEET_ID,
   SHEET_NAMES,
   STORAGE_KEYS,
+  SUPPORTED_YEARS,
 } from './utils/constants';
 import {
   fetchSheetData,
@@ -115,6 +133,16 @@ export function App() {
   );
   const [lastSyncLabel, setLastSyncLabel] = useState<string>('กำลังเชื่อมต่อฐานข้อมูล...');
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    return localStorage.getItem('money-expense-theme') === 'dark' ? 'dark' : 'light';
+  });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') root.classList.add('dark');
+    else root.classList.remove('dark');
+    localStorage.setItem('money-expense-theme', theme);
+  }, [theme]);
 
   const [activeYear, setActiveYear] = useState<number>(() => {
     const saved = Number(localStorage.getItem(STORAGE_KEYS.activeYear));
@@ -438,47 +466,306 @@ export function App() {
     }
   };
 
+  const activeMeals = useMemo(
+    () =>
+      selectedDate
+        ? telemetry.nutritionData.filter((m) => m.date === selectedDate)
+        : telemetry.nutritionData,
+    [telemetry.nutritionData, selectedDate]
+  );
+  const heroKcal = useMemo(
+    () => Math.round(activeMeals.reduce((s, m) => s + (m.calories || 0), 0)),
+    [activeMeals]
+  );
+  const heroProtein = useMemo(
+    () => Math.round(activeMeals.reduce((s, m) => s + (m.protein || 0), 0)),
+    [activeMeals]
+  );
+
+  const medicalCount =
+    (telemetry.medicalVisits?.length || 0) +
+    (telemetry.medications?.length || 0) +
+    (telemetry.vaccines?.length || 0) +
+    (telemetry.labResults?.length || 0);
+
+  const navItems: Array<{
+    id: WorkspaceView;
+    label: string;
+    shortLabel: string;
+    icon: typeof LayoutDashboard;
+    badge?: number;
+  }> = [
+    { id: 'overview', label: 'ภาพรวมสุขภาพ', shortLabel: 'ภาพรวม', icon: LayoutDashboard },
+    {
+      id: 'nutrition',
+      label: 'โภชนาการ & โปรตีน',
+      shortLabel: 'โภชนาการ',
+      icon: Utensils,
+      badge: telemetry.nutritionData.length,
+    },
+    {
+      id: 'workout',
+      label: 'วิ่ง & คาร์ดิโอ',
+      shortLabel: 'วิ่ง/เทรล',
+      icon: Footprints,
+      badge: telemetry.workoutData.length,
+    },
+    {
+      id: 'gym',
+      label: 'เวทเทรนนิ่ง & PRs',
+      shortLabel: 'เวท',
+      icon: Dumbbell,
+      badge: telemetry.gymData.length,
+    },
+    {
+      id: 'bodycomp',
+      label: 'สรีระ & มวลกล้ามเนื้อ',
+      shortLabel: 'สรีระ',
+      icon: ScanLine,
+      badge: telemetry.bodycompData.length,
+    },
+    {
+      id: 'sleep',
+      label: 'การนอน & HRV',
+      shortLabel: 'การนอน',
+      icon: BedDouble,
+      badge: telemetry.sleepData.length,
+    },
+    {
+      id: 'medical',
+      label: 'การแพทย์ & บัตร ICE',
+      shortLabel: 'การแพทย์',
+      icon: Stethoscope,
+      badge: medicalCount || undefined,
+    },
+  ];
+  const mobileNavItems = [navItems[0], navItems[1], navItems[2], navItems[3], navItems[6]];
+
   return (
-    <div className="min-h-screen flex flex-col">
-      <div className="obsidian-canvas" />
-      <div className="obsidian-grid" />
+    <div className="min-h-screen overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col md:flex-row transition-colors">
       <ToastContainer toasts={toasts} />
 
-      <Header
-        spreadsheetId={spreadsheetId}
-        lastSyncLabel={lastSyncLabel}
-        isSyncing={isSyncing}
-        activeYear={activeYear}
-        onChangeYear={handleChangeYear}
-        periodMode={periodMode}
-        onChangePeriodMode={setPeriodMode}
-        selectedPeriodValue={selectedPeriodValue}
-        onChangePeriodValue={handlePeriodValueChange}
-        dates={dates}
-        weeks={weeks}
-        months={months}
-        activeView={activeView}
-        onSwitchWorkspace={setActiveView}
-        counts={{
-          nutrition: telemetry.nutritionData.length,
-          workout: telemetry.workoutData.length,
-          bodycomp: telemetry.bodycompData.length,
-          sleep: telemetry.sleepData.length,
-          gym: telemetry.gymData.length,
-          medical:
-            (telemetry.medicalVisits?.length || 0) +
-            (telemetry.medications?.length || 0) +
-            (telemetry.vaccines?.length || 0) +
-            (telemetry.labResults?.length || 0),
-        }}
-        onSync={() => void syncData()}
-        onOpenAddMeal={() => setIsAddMealOpen(true)}
-        onOpenReel={() => setIsReelOpen(true)}
-        onOpenEcosystem={() => setIsEcosystemOpen(true)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-      />
+      {/* Money Expense Unified PC Left Sidebar */}
+      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 z-30">
+        <div className="p-5 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold shadow-sm">
+              <HeartPulse className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="font-bold text-slate-900 dark:text-slate-100 leading-tight">HealthHub</h1>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">แคลอรี่ &bull; โปรตีน &bull; สุขภาพ</p>
+            </div>
+          </div>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
+          <div className="mt-4 p-3 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-sm">
+            <p className="text-[11px] text-emerald-100">
+              พลังงาน{selectedDate ? ` (${selectedDate})` : ''}
+            </p>
+            <p className="text-lg font-bold mt-0.5 tabular-nums">
+              {heroKcal.toLocaleString()} kcal
+            </p>
+            <div className="flex justify-between text-[11px] text-emerald-100 mt-1.5 pt-1.5 border-t border-white/15">
+              <span>โปรตีน {heroProtein} g</span>
+              <span>ปี {activeYear}</span>
+            </div>
+          </div>
+        </div>
+
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveView(item.id)}
+                className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+                  isActive
+                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                <span className="flex items-center gap-3 truncate">
+                  <Icon
+                    className={`w-5 h-5 shrink-0 ${
+                      isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'
+                    }`}
+                  />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.badge !== undefined && item.badge > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+          <button
+            type="button"
+            onClick={() => setIsAddMealOpen(true)}
+            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>บันทึกมื้ออาหาร</span>
+          </button>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setIsEcosystemOpen(true)}
+              className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>Ecosystem</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsReelOpen(true)}
+              className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium cursor-pointer"
+            >
+              <Clapperboard className="w-3.5 h-3.5" />
+              <span>สรุป Reel</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 md:pl-64 flex flex-col min-h-screen">
+        <header className="sticky top-0 z-20 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 py-3 flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 min-w-0 md:hidden">
+            <div className="w-8 h-8 shrink-0 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
+              <HeartPulse className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="font-bold text-[13px] text-slate-900 dark:text-slate-100 leading-tight truncate">
+                HealthHub
+              </h1>
+              <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium truncate">
+                ปี {activeYear}
+              </p>
+            </div>
+          </div>
+
+          <div className="hidden md:flex items-center gap-3">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              {navItems.find((i) => i.id === activeView)?.label}
+            </h2>
+            <span className="text-xs text-slate-400">{lastSyncLabel}</span>
+          </div>
+
+          <div className="shrink-0 flex items-center gap-1.5 sm:gap-2 flex-wrap">
+            <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-0.5 border border-slate-200 dark:border-slate-700">
+              {(
+                [
+                  ['day', 'วัน'],
+                  ['week', 'สัปดาห์'],
+                  ['month', 'เดือน'],
+                ] as Array<[PeriodMode, string]>
+              ).map(([mode, lbl]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setPeriodMode(mode)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    periodMode === mode
+                      ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+
+            <select
+              aria-label="เลือกช่วงเวลา"
+              value={selectedPeriodValue}
+              onChange={(e) => handlePeriodValueChange(e.target.value)}
+              className="h-9 px-2.5 rounded-xl text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 max-w-40"
+            >
+              {periodMode === 'day' &&
+                dates.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              {periodMode === 'week' &&
+                weeks.map((w) => (
+                  <option key={w.key} value={w.key}>
+                    {w.label}
+                  </option>
+                ))}
+              {periodMode === 'month' &&
+                months.map((m) => (
+                  <option key={m.key} value={m.key}>
+                    {m.label}
+                  </option>
+                ))}
+            </select>
+
+            <select
+              aria-label="เลือกปีฐานข้อมูล"
+              value={activeYear}
+              onChange={(e) => handleChangeYear(Number(e.target.value))}
+              className="h-9 px-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700"
+            >
+              {SUPPORTED_YEARS.map((yr) => (
+                <option key={yr} value={yr}>
+                  {yr}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+              title={theme === 'dark' ? 'เปลี่ยนเป็นโหมดสว่าง' : 'เปลี่ยนเป็นโหมดมืด'}
+              className="inline-flex items-center justify-center h-9 w-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 border border-transparent dark:border-slate-700 transition-colors cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-amber-400" />
+              ) : (
+                <Moon className="w-4 h-4 text-slate-600" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void syncData()}
+              disabled={isSyncing}
+              className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl text-xs font-medium bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 transition-colors cursor-pointer"
+            >
+              {isSyncing ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  <span className="hidden sm:inline">กำลังซิงค์...</span>
+                </>
+              ) : (
+                <>
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">ซิงค์ Sheets</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsSettingsOpen(true)}
+              className="inline-flex items-center justify-center h-9 w-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 border border-transparent dark:border-slate-700 transition-colors cursor-pointer"
+              title="ตั้งค่า Google Sheets & Money Hub Outbox"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 md:p-6 pb-24 md:pb-8 max-w-6xl w-full mx-auto space-y-5">
         {activeView === 'overview' && (
           <OverviewView
             ctx={periodContext}
@@ -591,11 +878,47 @@ export function App() {
             }
           />
         )}
-      </main>
+        </main>
+      </div>
 
-      <footer className="border-t border-white/[0.06] py-5 px-6 text-center text-[11px] text-slate-500">
-        HealthHub Crystal v7.0 Full-Telemetry + Medical Hub React + Electron Suite &bull; 55-Col Nutrition &bull; Trail Biomechanics &bull; Body 3D &bull; Sleep HRV &bull; Medical &amp; ICE
-      </footer>
+      {/* Mobile Floating Quick Add Meal Button */}
+      <button
+        type="button"
+        onClick={() => setIsAddMealOpen(true)}
+        aria-label="บันทึกมื้ออาหาร"
+        className="md:hidden fixed right-4 bottom-20 z-30 w-13 h-13 rounded-full bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white shadow-lg flex items-center justify-center transition-all cursor-pointer"
+      >
+        <Plus className="w-6 h-6" />
+      </button>
+
+      {/* Mobile Bottom Navigation */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800">
+        <div className="grid grid-cols-5 h-16">
+          {mobileNavItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveView(item.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                  isActive
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <Icon
+                  className={`w-5 h-5 ${
+                    isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'
+                  }`}
+                />
+                <span className="truncate max-w-full px-0.5">{item.shortLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       <SettingsModal
         isOpen={isSettingsOpen}

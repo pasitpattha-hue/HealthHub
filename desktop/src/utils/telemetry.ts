@@ -488,3 +488,7 @@ export function groupMicronutrients(totals: Record<string, number>): {
       .map(({ name, color, border, items }) => ({ name, color, border, items })),
   };
 }
+
+// Workout Curve Engine (hh.curve.v1) - see docs/ARCHITECTURE_CURVE_ENGINE.md
+export { buildCurveSummary, downsampleForChart, serializeCurveSummary, CURVE_CONSTANTS } from './curveEngine';
+

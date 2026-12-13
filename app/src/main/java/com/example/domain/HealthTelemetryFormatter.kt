@@ -437,4 +437,33 @@ object HealthTelemetryFormatter {
             statusMessage = "🔄 คำนวณพลังงานจากแมโครอัตโนมัติ (4P + 4C + 9F) = ${calc.totalKcalFromMacros} kcal"
         )
     }
+
+    // ---- Workout Curve Intelligence (hh.curve.v1): thin delegators to the pure domain/curve modules ----
+
+    fun parseActivityFile(
+        bytes: ByteArray?,
+        fileName: String,
+        source: com.example.data.health.ActivitySource? = null,
+        driveFileId: String? = null,
+        driveModifiedTime: String? = null
+    ): com.example.data.health.ActivityParseResult =
+        com.example.domain.curve.ActivityFileParser.parse(bytes, fileName, source, driveFileId, driveModifiedTime)
+
+    fun buildCurveSummary(session: com.example.data.health.NormalizedSession): com.example.data.health.CurveSummary =
+        com.example.domain.curve.CurveFeatureEngine.build(session)
+
+    fun downsampleCurveForChart(
+        session: com.example.data.health.NormalizedSession,
+        maxPoints: Int = com.example.domain.curve.CURVE_CONSTANTS.CHART_MAX_POINTS_ANDROID
+    ): List<com.example.data.health.ChartPoint> =
+        com.example.domain.curve.CurveFeatureEngine.downsampleForChart(session, maxPoints)
+
+    fun serializeCurveSummary(summary: com.example.data.health.CurveSummary): String =
+        com.example.domain.curve.CurveSummaryJson.toJson(summary)
+
+    fun buildOfflineCurveCritique(
+        summary: com.example.data.health.CurveSummary,
+        language: AppLanguage = AppLanguage.TH
+    ): com.example.data.health.CurveCritique =
+        com.example.domain.curve.CurveHeuristicCoach.critique(summary, language)
 }

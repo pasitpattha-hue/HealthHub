@@ -47,6 +47,31 @@
 
 ---
 
+## 📈 Workout Curve Intelligence (.fit / .tcx)
+
+วิเคราะห์ "พฤติกรรมของกราฟ" ของแต่ละเซสชัน (ไม่ใช่แค่ค่า Max/Min/Avg) จากไฟล์ที่ Health Sync ส่งออกไป Google Drive
+
+**Workflow:** Huawei Watch GT6 → Huawei Health → Health Sync → Google Drive (`Health Sync Activities/*.fit|*.tcx`) → HealthHub (Desktop แท็บ Workout / Android Insights) → สรุป `hh.curve.v1` (splits, cardiac drift, terrain, cadence decay, 60s HR recovery) → Gemini AI Coach (หรือโค้ชออฟไลน์เมื่อไม่มีคีย์/เน็ต)
+
+- **ตั้งค่าต้นทาง (Huawei Watch GT6 → Health Sync → Google Drive):** ซิงค์กิจกรรมจากนาฬิกาเข้าแอป **Huawei Health** แล้วตั้งค่าแอป **Health Sync** บนมือถือให้เชื่อมต้นทาง Huawei Health และเปิดส่งออกไฟล์กิจกรรม (`.fit` หรือ `.tcx` รวมถึง `.gz`) อัตโนมัติไปยัง **Google Drive** (ไฟล์จะถูกเก็บในโฟลเดอร์ `Health Sync Activities` ของบัญชี Google นั้น)
+- **ตัวอ่านไฟล์:** FIT decoder และ TCX parser เขียนเองแบบ zero-dependency (TypeScript + Kotlin) ผลลัพธ์ JSON เหมือนกันทุก byte (ดู `desktop/src/utils/__fixtures__/curve/expected/` และ `CurveParityTest`)
+- **Desktop (`WorkoutView`):** เข้าสู่ระบบด้วยบัญชี **Gmail (Google OAuth)** เดียวกับที่เชื่อม Health Sync แล้วเปิดแท็บ **วิ่ง & คาร์ดิโอ (`Workout`)** กด `Sync .fit/.tcx จาก Drive` เพื่อเลือกโหลดไฟล์จากรายการล่าสุด หรือใช้ปุ่ม `เลือกไฟล์ในเครื่อง` / ลากไฟล์ `.fit` / `.tcx` / `.gz` ลงกล่อง Dropzone ได้ทันที (ไฟล์สูงสุด 50 MB และใช้งาน Dropzone ได้แม้ยังไม่ล็อกอิน Drive)
+- **Android (`Insights` → `Workout` & แบนเนอร์หน้า `Command`):** เข้าสู่ระบบด้วย **Gmail (Google OAuth)** เดียวกัน เปิดหน้า **Insights → แท็บ Workout** แล้วกด `ซิงค์ .fit/.tcx จาก Drive` แอปจะดึงรายการไฟล์ โหลดเซสชันล่าสุดให้อัตโนมัติ และสลับดูไฟล์อื่นได้จากแถบ `ไฟล์ล่าสุด` (`Recent files`) พร้อมแบนเนอร์ลัด (`ดูกราฟ` / `Inspect`) บนหน้า `Command` เมื่อมีกราฟล่าสุดในแคช
+- **โฟลเดอร์ Google Drive:** ค้นหาโฟลเดอร์ `Health Sync Activities` เป็นค่าเริ่มต้น หากไม่พบจะค้นหาไฟล์ `.fit` / `.tcx` ทั้งไดรฟ์อัตโนมัติ (บน Desktop เปลี่ยนชื่อโฟลเดอร์ได้ใน `Settings → AI Coach (Gemini) & Health Sync Drive`)
+- **Gemini AI Coach & โหมดออฟไลน์ (ไม่บังคับใส่คีย์):**
+  - **Desktop:** ตั้งค่าคีย์ใน `Settings → AI Coach (Gemini) & Health Sync Drive` (รองรับเลือกโมเดลและปุ่มทดสอบการเชื่อมต่อ) เก็บเฉพาะใน `localStorage` ของเครื่องนี้ ส่งผ่าน header `x-goog-api-key` เท่านั้น ไม่ลง URL / `healthhub-local.json` / JSON Backup และไม่ต้องตั้ง environment variable
+  - **Android:** ตั้งค่าคีย์ในหน้า `Settings` ของแอป (หรือ `GEMINI_API_KEY` ตอน Build)
+  - **Offline Fallback:** หากไม่ได้ใส่คีย์ คีย์ขัดข้อง หรือออฟไลน์ ทั้ง Desktop และ Android จะสลับไปใช้โค้ชวิเคราะห์เชิงกฎ (Deterministic Offline Heuristic Coach) อัตโนมัติพร้อมป้ายกำกับโหมดออฟไลน์
+- **ความเป็นส่วนตัว:** ใช้สิทธิ์อ่านไฟล์แบบ `drive.readonly` ส่งให้ Gemini เฉพาะ JSON สรุป `hh.curve.v1` (ไม่มีพิกัด GPS ไม่มีชื่อไฟล์) และไม่เขียนข้อมูลกราฟกลับไป Google Sheets / Room (Room ยังเป็น v7)
+- **ข้อควรระวัง:** ค่า Cardiac Drift / Cadence Decay / HR Recovery เป็นตัวชี้วัดเชิงพฤติกรรมการฝึก ไม่ใช่เกณฑ์วินิจฉัยทางการแพทย์
+
+สร้างไฟล์ทดสอบ/ค่าคาดหวังใหม่หลังแก้อัลกอริทึม (ต้อง bump schema เป็น `hh.curve.v2` หากเปลี่ยนความหมาย):
+
+```powershell
+cd desktop
+$env:CURVE_WRITE_FIXTURES='1'; npx vitest run src/utils/curveParity.test.ts; Remove-Item Env:\CURVE_WRITE_FIXTURES
+```
+
 ## 🛠️ Build Toolchain & คำสั่งตรวจสอบ (Android & Desktop)
 
 ### Android Toolchain (`app/`)

@@ -1,5 +1,8 @@
 package com.example.data.remote
 
+import com.example.data.health.ActivityFileFormat
+import com.example.data.health.DriveActivityFile
+import com.example.data.health.DriveActivityPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -562,4 +565,197 @@ object HealthHubGoogleDriveClient {
             res.isSuccessful
         }
     }
-}
+
+    // ------------------------------------------------------------------------------------------
+    // Workout Curve Intelligence: inbound Health Sync `.fit` / `.tcx` discovery + download.
+    // Read-only (drive.readonly). Never writes/moves/deletes Drive files. Never logs URLs/tokens.
+    // ------------------------------------------------------------------------------------------
+
+    const val HEALTH_SYNC_FOLDER_NAME = "Health Sync Activities"
+    const val MAX_ACTIVITY_FILE_BYTES: Long = 50L * 1024 * 1024
+    private const val DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files"
+    private const val ACTIVITY_LIST_FIELDS = "nextPageToken,files(id,name,mimeType,size,modifiedTime)"
+
+    /** Error with a stable code: `TOO_LARGE`, `NOT_FOUND`, `FORBIDDEN`, `NETWORK`, `HTTP_ERROR`. */
+    class DriveActivityException(val code: String, message: String) : Exception(message)
+
+    internal fun escapeDriveQueryLiteral(value: String): String =
+        value.replace("\\", "\\\\").replace("'", "\\'")
+
+    internal fun buildHealthSyncFolderQuery(folderName: String = HEALTH_SYNC_FOLDER_NAME): String =
+        "name = '${escapeDriveQueryLiteral(folderName)}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+
+    /** [folderId] == null builds the whole-Drive fallback query (same extension clause, no parent). */
+    internal fun buildActivityFilesQuery(folderId: String?): String {
+        val ext = "(name contains '.fit' or name contains '.tcx')"
+        return if (folderId.isNullOrBlank()) {
+            "trashed = false and $ext"
+        } else {
+            "'${escapeDriveQueryLiteral(folderId)}' in parents and trashed = false and $ext"
+        }
+    }
+
+    internal fun buildActivityListUrl(query: String, pageSize: Int, pageToken: String?): String {
+        val size = pageSize.coerceIn(1, 100)
+        val sb = StringBuilder(DRIVE_FILES_URL)
+        sb.append("?spaces=drive&q=").append(URLEncoder.encode(query, "UTF-8"))
+        sb.append("&orderBy=").append(URLEncoder.encode("modifiedTime desc", "UTF-8"))
+        sb.append("&pageSize=").append(size)
+        sb.append("&fields=").append(URLEncoder.encode(ACTIVITY_LIST_FIELDS, "UTF-8"))
+        if (!pageToken.isNullOrBlank()) sb.append("&pageToken=").append(URLEncoder.encode(pageToken, "UTF-8"))
+        return sb.toString()
+    }
+
+    internal fun buildActivityDownloadUrl(fileId: String): String =
+        "$DRIVE_FILES_URL/${URLEncoder.encode(fileId, "UTF-8")}?alt=media"
+
+    /** Returns (format, gzipped) for `.fit`, `.tcx`, `.fit.gz`, `.tcx.gz` (case-insensitive) or null. */
+    internal fun classifyActivityFileName(name: String): Pair<ActivityFileFormat, Boolean>? {
+        val lower = name.trim().lowercase()
+        return when {
+            lower.endsWith(".fit.gz") -> ActivityFileFormat.FIT to true
+            lower.endsWith(".tcx.gz") -> ActivityFileFormat.TCX to true
+            lower.endsWith(".fit") -> ActivityFileFormat.FIT to false
+            lower.endsWith(".tcx") -> ActivityFileFormat.TCX to false
+            else -> null
+        }
+    }
+
+    internal fun parseHealthSyncFolderResponse(rawJson: String): String? {
+        val files = runCatching { JSONObject(rawJson).optJSONArray("files") }.getOrNull() ?: return null
+        var bestId: String? = null
+        var bestTime = ""
+        for (i in 0 until files.length()) {
+            val f = files.optJSONObject(i) ?: continue
+            val id = f.optString("id", "")
+            if (id.isBlank()) continue
+            val modified = f.optString("modifiedTime", "")
+            if (bestId == null || modified > bestTime) {
+                bestId = id
+                bestTime = modified
+            }
+        }
+        return bestId
+    }
+
+    /** Client-side filter is mandatory because Drive `name contains` is a substring match. */
+    internal fun parseActivityFilesResponse(rawJson: String, searchedWholeDrive: Boolean): DriveActivityPage {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull()
+            ?: return DriveActivityPage(emptyList(), null, searchedWholeDrive)
+        val arr = root.optJSONArray("files") ?: JSONArray()
+        val out = ArrayList<DriveActivityFile>(arr.length())
+        for (i in 0 until arr.length()) {
+            val f = arr.optJSONObject(i) ?: continue
+            val id = f.optString("id", "")
+            val name = f.optString("name", "")
+            if (id.isBlank()) continue
+            val kind = classifyActivityFileName(name) ?: continue
+            out.add(
+                DriveActivityFile(
+                    id = id,
+                    name = name,
+                    mimeType = f.optString("mimeType", ""),
+                    sizeBytes = f.optString("size", "").toLongOrNull(),
+                    modifiedTime = f.optString("modifiedTime", ""),
+                    format = kind.first,
+                    gzipped = kind.second
+                )
+            )
+        }
+        val next = root.optString("nextPageToken", "").ifBlank { null }
+        return DriveActivityPage(out, next, searchedWholeDrive)
+    }
+
+    private fun throwForActivityStatus(code: Int, rawBody: String, label: String) {
+        checkAuthOrThrow(code, label)
+        when {
+            code == 403 && rawBody.contains("insufficient", ignoreCase = true) ->
+                throw DriveActivityException("FORBIDDEN", "สิทธิ์ Google Drive ไม่เพียงพอ กรุณาเข้าสู่ระบบ Gmail ใหม่อีกครั้ง")
+            code == 403 -> throw DriveActivityException("FORBIDDEN", "ไม่มีสิทธิ์เข้าถึงไฟล์ใน Google Drive")
+            code == 404 -> throw DriveActivityException("NOT_FOUND", "ไม่พบไฟล์นี้ใน Google Drive (อาจถูกลบแล้ว)")
+            else -> throw DriveActivityException("HTTP_ERROR", "Google Drive ตอบกลับผิดพลาด (HTTP $code)")
+        }
+    }
+
+    private class Boxed<T>(val value: T)
+
+    /** One retry after 1.5 s on 429/5xx, then surface the status. Network errors -> NETWORK. */
+    private fun <T> executeWithRetry(request: Request, label: String, handler: (okhttp3.Response) -> T): T {
+        for (attempt in 0..1) {
+            val boxed: Boxed<T>? = try {
+                httpClient.newCall(request).execute().use { res ->
+                    val retryable = res.code == 429 || res.code >= 500
+                    if (retryable && attempt == 0) null else Boxed(handler(res))
+                }
+            } catch (e: java.io.IOException) {
+                throw DriveActivityException("NETWORK", "เชื่อมต่อ Google Drive ไม่ได้ ($label) ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่")
+            }
+            if (boxed != null) return boxed.value
+            Thread.sleep(1500)
+        }
+        throw DriveActivityException("HTTP_ERROR", "Google Drive ตอบกลับผิดพลาด ($label)")
+    }
+    suspend fun resolveHealthSyncFolderId(
+        accessToken: String,
+        folderName: String = HEALTH_SYNC_FOLDER_NAME
+    ): String? = withContext(Dispatchers.IO) {
+        val q = URLEncoder.encode(buildHealthSyncFolderQuery(folderName), "UTF-8")
+        val fields = URLEncoder.encode("files(id,name,modifiedTime)", "UTF-8")
+        val url = "$DRIVE_FILES_URL?spaces=drive&q=$q&orderBy=modifiedTime%20desc&pageSize=5&fields=$fields"
+        val req = Request.Builder().url(url).header("Authorization", "Bearer $accessToken").get().build()
+        executeWithRetry(req, "folder lookup") { res ->
+            val body = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throwForActivityStatus(res.code, body, "folder lookup")
+            parseHealthSyncFolderResponse(body)
+        }
+    }
+
+    suspend fun listHealthSyncActivityFiles(
+        accessToken: String,
+        folderId: String?,
+        pageToken: String? = null,
+        pageSize: Int = 50
+    ): DriveActivityPage = withContext(Dispatchers.IO) {
+        val searchedWholeDrive = folderId.isNullOrBlank()
+        val url = buildActivityListUrl(buildActivityFilesQuery(folderId), pageSize, pageToken)
+        val req = Request.Builder().url(url).header("Authorization", "Bearer $accessToken").get().build()
+        executeWithRetry(req, "activity list") { res ->
+            val body = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throwForActivityStatus(res.code, body, "activity list")
+            parseActivityFilesResponse(body, searchedWholeDrive)
+        }
+    }
+
+    /** Bounded binary read (never as text). Rejects before download when the declared size is over the cap. */
+    suspend fun downloadActivityFile(
+        accessToken: String,
+        file: DriveActivityFile,
+        maxBytes: Long = MAX_ACTIVITY_FILE_BYTES
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val declared = file.sizeBytes
+        if (declared != null && declared > maxBytes) {
+            throw DriveActivityException("TOO_LARGE", "ไฟล์ใหญ่เกิน 50 MB")
+        }
+        val req = Request.Builder()
+            .url(buildActivityDownloadUrl(file.id))
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        executeWithRetry(req, "activity download") { res ->
+            if (!res.isSuccessful) throwForActivityStatus(res.code, res.body?.string().orEmpty(), "activity download")
+            val body = res.body ?: throw DriveActivityException("HTTP_ERROR", "ไม่พบข้อมูลไฟล์")
+            val out = java.io.ByteArrayOutputStream(((declared ?: 262_144L).coerceAtMost(maxBytes)).toInt())
+            val buf = ByteArray(16 * 1024)
+            var total = 0L
+            body.byteStream().use { input ->
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > maxBytes) throw DriveActivityException("TOO_LARGE", "ไฟล์ใหญ่เกิน 50 MB")
+                    out.write(buf, 0, n)
+                }
+            }
+            out.toByteArray()
+        }
+    }}

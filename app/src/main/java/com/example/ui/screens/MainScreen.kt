@@ -234,6 +234,7 @@ fun MainScreen(
     val googleAccountEmail by viewModel.googleAccountEmail.collectAsState()
     val googleAccountName by viewModel.googleAccountName.collectAsState()
     val isGoogleAuthBusy by viewModel.isGoogleAuthBusy.collectAsState()
+    val workoutCurveState by viewModel.workoutCurveState.collectAsState()
     val geminiApiKey by viewModel.geminiApiKey.collectAsState()
     val geminiModel by viewModel.geminiModel.collectAsState()
     val isTestingAi by viewModel.isTestingAi.collectAsState()
@@ -479,7 +480,9 @@ fun MainScreen(
                             isSheetSyncing = isSheetSyncing,
                             sheetSyncStatus = sheetSyncStatus,
                             lastSheetSyncTime = lastSheetSyncTime,
-                            onSyncGoogleSheet = { viewModel.syncWithGoogleSheet() }
+                            onSyncGoogleSheet = { viewModel.syncWithGoogleSheet() },
+                            latestCurveSummary = workoutCurveState.summary,
+                            onOpenWorkoutCurve = { showInsightsModal = true }
                         )
 
                         MainScreenTab.AI_LOGGER -> AiLoggerScreen(
@@ -675,7 +678,11 @@ fun MainScreen(
                                     )
                                     clipboard.setPrimaryClip(clip)
                                     viewModel.showSnackbar("14-Day Performance Context copied to clipboard for Gemini")
-                                }
+                                },
+                                curveState = workoutCurveState,
+                                onSyncCurve = { viewModel.syncWorkoutCurvesFromDrive() },
+                                onSelectCurveFile = { viewModel.selectWorkoutCurveFile(it) },
+                                onReanalyzeCurve = { viewModel.reanalyzeWorkoutCurve() }
                             )
                         }
                     }
@@ -783,7 +790,9 @@ fun DashboardScreen(
     isSheetSyncing: Boolean = false,
     sheetSyncStatus: String? = null,
     lastSheetSyncTime: String? = null,
-    onSyncGoogleSheet: () -> Unit = {}
+    onSyncGoogleSheet: () -> Unit = {},
+    latestCurveSummary: com.example.data.health.CurveSummary? = null,
+    onOpenWorkoutCurve: () -> Unit = {}
 ) {
     CommandScreen(
         dailySummaries = dailySummaries,
@@ -818,7 +827,9 @@ fun DashboardScreen(
         isSheetSyncing = isSheetSyncing,
         sheetSyncStatus = sheetSyncStatus,
         lastSheetSyncTime = lastSheetSyncTime,
-        onSyncGoogleSheet = onSyncGoogleSheet
+        onSyncGoogleSheet = onSyncGoogleSheet,
+        latestCurveSummary = latestCurveSummary,
+        onOpenWorkoutCurve = onOpenWorkoutCurve
     )
 }
 

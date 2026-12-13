@@ -356,3 +356,190 @@ export interface AllTelemetryState {
   profileGoals?: HealthHubProfileGoals;
   activeYear?: number;
 }
+
+// ---------- Activity file ingestion (Workout Curve Engine, hh.curve.v1) ----------
+export type ActivityFileFormat = 'fit' | 'tcx';
+export type ActivitySource = 'drive' | 'local';
+export type ActivitySport = 'running' | 'trail_running' | 'walking' | 'hiking' | 'cycling' | 'treadmill' | 'other';
+
+/** One normalized ~1 Hz sample. A null field means missing or invalid. Values are never fabricated. */
+export interface TelemetrySample {
+  timestamp: number;
+  elapsedSec: number;
+  movingSec: number;
+  segment: number;
+  hr: number | null;
+  speedMps: number | null;
+  paceMinKm: number | null;
+  cadenceSpm: number | null;
+  altitudeM: number | null;
+  distanceM: number | null;
+  lat?: number | null;
+  lon?: number | null;
+}
+
+export interface ActivitySessionMeta {
+  id: string;
+  source: ActivitySource;
+  format: ActivityFileFormat;
+  fileName: string;
+  driveFileId?: string;
+  driveModifiedTime?: string;
+  sport: ActivitySport;
+  startTimeIso: string;
+  totalElapsedSec: number;
+  totalMovingSec: number;
+  totalDistanceM: number | null;
+  deviceHint?: string;
+  isIndoor: boolean;
+}
+
+export interface ChannelCoverage {
+  hrPct: number;
+  speedPct: number;
+  cadencePct: number;
+  altitudePct: number;
+  distancePct: number;
+}
+
+export type ParseWarningCode =
+  | 'CRC_MISMATCH'
+  | 'TRUNCATED'
+  | 'CHAINED_FIT_IGNORED'
+  | 'TIMESTAMP_REORDERED'
+  | 'DUPLICATE_TIMESTAMPS'
+  | 'CADENCE_DOUBLED'
+  | 'SPEED_DERIVED_FROM_DISTANCE'
+  | 'DISTANCE_DERIVED_FROM_SPEED'
+  | 'OUT_OF_RANGE_VALUES_DROPPED';
+
+export type ParseErrorCode =
+  | 'EMPTY_FILE'
+  | 'TOO_LARGE'
+  | 'UNSUPPORTED_FORMAT'
+  | 'CORRUPT_HEADER'
+  | 'XML_INVALID'
+  | 'NO_RECORDS'
+  | 'GZIP_FAILED';
+
+export interface NormalizedSession {
+  meta: ActivitySessionMeta;
+  samples: TelemetrySample[];
+  coverage: ChannelCoverage;
+  warnings: ParseWarningCode[];
+}
+
+export type ActivityParseResult =
+  | { ok: true; session: NormalizedSession }
+  | { ok: false; error: ParseErrorCode; messageTh: string };
+
+export type MetricStatus =
+  | 'ok'
+  | 'too_short'
+  | 'insufficient_hr'
+  | 'insufficient_speed'
+  | 'insufficient_cadence'
+  | 'no_altitude'
+  | 'no_distance'
+  | 'insufficient_post_peak'
+  | 'zero_baseline';
+
+export interface CurveSplit {
+  i: number;
+  kind: 'km' | 'quarter';
+  partial: boolean;
+  distM: number | null;
+  durSec: number;
+  pace: number | null;
+  hr: number | null;
+  cad: number | null;
+  gainM: number;
+  lossM: number;
+  gradePct: number | null;
+}
+
+export interface TerrainBucket {
+  sec: number;
+  pctTime: number;
+  distM: number | null;
+  pace: number | null;
+  hr: number | null;
+  cad: number | null;
+  gradePct: number | null;
+}
+
+export interface CurveSummary {
+  schema: 'hh.curve.v1';
+  session: {
+    sport: ActivitySport;
+    indoor: boolean;
+    startIso: string;
+    movingSec: number;
+    elapsedSec: number;
+    distM: number | null;
+    avgPace: number | null;
+    avgHr: number | null;
+    maxHr: number | null;
+    avgCad: number | null;
+    gainM: number | null;
+    lossM: number | null;
+    coverage: ChannelCoverage;
+  };
+  splits: CurveSplit[];
+  cardiacDrift: { pct: number | null; status: MetricStatus; ef1: number | null; ef2: number | null; terrainConfounded: boolean };
+  terrain: { status: MetricStatus; up: TerrainBucket | null; flat: TerrainBucket | null; down: TerrainBucket | null };
+  cadenceDecay: {
+    pct: number | null;
+    status: MetricStatus;
+    first20: number | null;
+    last20: number | null;
+    overstride: {
+      status: MetricStatus;
+      flag: boolean;
+      downCad: number | null;
+      flatCad: number | null;
+      downStrideM: number | null;
+      flatStrideM: number | null;
+    };
+  };
+  hrRecovery60s: {
+    dropBpm: number | null;
+    status: MetricStatus;
+    peakHr: number | null;
+    peakAtSec: number | null;
+    hrAt60: number | null;
+    postPeakSec: number;
+  };
+  flags: string[];
+}
+
+export interface ChartPoint {
+  t: number;
+  dKm: number | null;
+  hr: number | null;
+  pace: number | null;
+  cad: number | null;
+  alt: number | null;
+  grade: number | null;
+}
+
+export interface CurveCritique {
+  source: 'gemini' | 'offline';
+  model?: string;
+  headlineTh: string;
+  pacingTh: string;
+  terrainTh: string;
+  fatigueTh: string;
+  recommendationsTh: string[];
+  createdAtIso: string;
+}
+
+export interface DriveActivityFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number | null;
+  modifiedTime: string;
+  format: ActivityFileFormat;
+  gzipped: boolean;
+}

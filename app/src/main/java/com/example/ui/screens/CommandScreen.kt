@@ -68,7 +68,9 @@ fun CommandScreen(
     isSheetSyncing: Boolean = false,
     sheetSyncStatus: String? = null,
     lastSheetSyncTime: String? = null,
-    onSyncGoogleSheet: () -> Unit = {}
+    onSyncGoogleSheet: () -> Unit = {},
+    latestCurveSummary: com.example.data.health.CurveSummary? = null,
+    onOpenWorkoutCurve: () -> Unit = {}
 ) {
     val currentSummary = dailySummaries.firstOrNull { it.date == selectedDate }
         ?: dailySummaries.firstOrNull()
@@ -243,6 +245,15 @@ fun CommandScreen(
 
             item {
                 MedicalQuickAccessBanner(onOpenMedical = onOpenMedical)
+            }
+
+            if (latestCurveSummary != null) {
+                item {
+                    WorkoutCurveQuickBanner(
+                        latestSummary = latestCurveSummary,
+                        onOpenWorkoutCurve = onOpenWorkoutCurve
+                    )
+                }
             }
 
             item {

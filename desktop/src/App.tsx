@@ -1039,6 +1039,9 @@ export function App() {
             workoutData={telemetry.workoutData}
             filter={workoutFilter}
             onChangeFilter={setWorkoutFilter}
+            onGoogleSignIn={() => handleGoogleSignIn()}
+            onOpenSettings={() => setIsSettingsOpen(true)}
+            onToast={showToast}
           />
         )}
         {activeView === 'bodycomp' && (

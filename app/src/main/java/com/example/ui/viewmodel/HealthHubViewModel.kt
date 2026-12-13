@@ -200,6 +200,20 @@ class HealthHubViewModel @JvmOverloads constructor(
         showSnackbar = ::showSnackbar
     )
 
+    private val workoutCurveDelegate = WorkoutCurveDelegate(
+        app = application,
+        scope = viewModelScope,
+        geminiService = geminiService,
+        language = { _appLanguage.value },
+        isSignedIn = { _googleSignedIn.value }
+    )
+
+    val workoutCurveState: StateFlow<WorkoutCurveUiState> = workoutCurveDelegate.state
+
+    fun syncWorkoutCurvesFromDrive() = workoutCurveDelegate.syncFromDrive()
+    fun selectWorkoutCurveFile(file: com.example.data.health.DriveActivityFile) = workoutCurveDelegate.selectFile(file)
+    fun reanalyzeWorkoutCurve() = workoutCurveDelegate.reanalyze()
+
     val activeYear: StateFlow<Int> = medicalDelegate.activeYear
     val medicalVisits: StateFlow<List<MedicalVisitEntity>> = medicalDelegate.medicalVisits
     val medications: StateFlow<List<MedicationEntity>> = medicalDelegate.medications
@@ -279,6 +293,7 @@ class HealthHubViewModel @JvmOverloads constructor(
             val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
             healthSyncDelegate.initializeState(isRobolectric)
             medicalDelegate.initialize(isRobolectric)
+            workoutCurveDelegate.initialize(isRobolectric)
             if (!isRobolectric) {
                 val authState = HealthHubGoogleAuthManager.readAuthState(getApplication())
                 _googleSignedIn.value = authState.isSignedIn

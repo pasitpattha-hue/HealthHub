@@ -1,0 +1,3 @@
+*.fit binary
+*.bin binary
+**/curve/expected/*.json text eol=lf

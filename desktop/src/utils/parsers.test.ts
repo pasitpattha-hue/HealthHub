@@ -1,5 +1,8 @@
+import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
+import { buildFixtures, buildTcx, series } from './__fixtures__/curveFixtures';
 import {
+  parseActivityFile,
   parseGvizJson,
   parseGymData,
   parseIceProfileData,
@@ -136,5 +139,84 @@ describe('HealthHub v6.4 expanded sheet schema parsers', () => {
     expect(gymMerged).toHaveLength(1);
     expect(gymMerged[0].dayOfWeek).toBe('วันอาทิตย์');
     expect(gymMerged[0].exercise).toContain('Full Rest Day');
+  });
+});
+describe('Workout Curve activity file parser via public parsers.ts export', () => {
+  const fixtures = new Map(buildFixtures().map((f) => [f.name, f]));
+
+  it('parses .fit binaries (flat & steep trail) into ordered TelemetrySample[] with doubled 1-foot cadence', async () => {
+    const flat = fixtures.get('flat_steady_10k')!;
+    const flatRes = await parseActivityFile(flat.bytes, flat.fileName, { source: 'local', idKey: 'qa-flat' });
+    expect(flatRes.ok).toBe(true);
+    if (flatRes.ok) {
+      expect(flatRes.session.meta.format).toBe('fit');
+      expect(flatRes.session.meta.sport).toBe('running');
+      expect(flatRes.session.samples.length).toBe(3334);
+      expect(flatRes.session.samples[0].elapsedSec).toBe(0);
+      expect(flatRes.session.samples[10].paceMinKm).toBeCloseTo(5.56, 2);
+      expect(flatRes.session.samples[10].cadenceSpm).toBe(170);
+      expect(flatRes.session.coverage.hrPct).toBe(100);
+      expect(flatRes.session.coverage.distancePct).toBe(100);
+    }
+
+    const hill = fixtures.get('hill_repeats')!;
+    const hillRes = await parseActivityFile(hill.bytes, hill.fileName);
+    expect(hillRes.ok).toBe(true);
+    if (hillRes.ok) {
+      expect(hillRes.session.meta.sport).toBe('trail_running');
+      expect(hillRes.session.meta.isIndoor).toBe(false);
+    }
+  });
+
+  it('parses .tcx XML (ns3:TPX extensions) and .tcx.gz identically via content sniffing', async () => {
+    const tcxFix = fixtures.get('tcx_runcadence_ns3')!;
+    const resTcx = await parseActivityFile(tcxFix.bytes, 'renamed.bin');
+    expect(resTcx.ok).toBe(true);
+    if (resTcx.ok) {
+      expect(resTcx.session.meta.format).toBe('tcx');
+      expect(resTcx.session.samples[60].speedMps).toBeCloseTo(3.0, 2);
+      expect(resTcx.session.samples[60].cadenceSpm).toBe(170);
+    }
+
+    const rawTcxBytes = new TextEncoder().encode(buildTcx(series({ durationSec: 600 }), { ns3: true }));
+    const plainRes = await parseActivityFile(rawTcxBytes, 'run.tcx', { source: 'local', idKey: 'same' });
+    const gzRes = await parseActivityFile(new Uint8Array(gzipSync(rawTcxBytes)), 'run.tcx.gz', { source: 'local', idKey: 'same' });
+    expect(plainRes.ok && gzRes.ok).toBe(true);
+    if (plainRes.ok && gzRes.ok) {
+      expect(gzRes.session.samples).toEqual(plainRes.session.samples);
+      expect(gzRes.session.coverage).toEqual(plainRes.session.coverage);
+    }
+  });
+
+  it('preserves pause segments and recovers valid data with warnings on CRC mismatch or truncation', async () => {
+    const paused = await parseActivityFile(fixtures.get('paused_run')!.bytes, 'paused_run.fit');
+    expect(paused.ok).toBe(true);
+    if (paused.ok) {
+      expect(new Set(paused.session.samples.map((s) => s.segment)).size).toBe(3);
+      expect(paused.session.meta.totalMovingSec).toBeLessThan(paused.session.meta.totalElapsedSec - 130);
+    }
+
+    const badCrc = await parseActivityFile(fixtures.get('crc_bad')!.bytes, 'crc_bad.fit');
+    expect(badCrc.ok && badCrc.session.warnings.includes('CRC_MISMATCH')).toBe(true);
+
+    const truncated = await parseActivityFile(fixtures.get('truncated')!.bytes, 'truncated.fit');
+    expect(truncated.ok && truncated.session.warnings.includes('TRUNCATED')).toBe(true);
+  });
+
+  it('rejects empty, unsupported, malformed XML, and XXE doctype inputs without throwing', async () => {
+    const cases: Array<[string, string, string]> = [
+      ['empty', 'empty.fit', 'EMPTY_FILE'],
+      ['garbage', 'garbage.bin', 'UNSUPPORTED_FORMAT'],
+      ['not_xml', 'not_xml.tcx', 'XML_INVALID'],
+      ['doctype_xxe', 'doctype_xxe.tcx', 'XML_INVALID'],
+    ];
+    for (const [key, fileName, expectedCode] of cases) {
+      const r = await parseActivityFile(fixtures.get(key)!.bytes, fileName);
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.error).toBe(expectedCode);
+        expect(r.messageTh.length).toBeGreaterThan(3);
+      }
+    }
   });
 });

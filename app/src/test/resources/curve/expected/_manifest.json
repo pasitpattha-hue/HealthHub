@@ -1,0 +1,162 @@
+{
+  "flat_steady_10k": {
+    "file": "flat_steady_10k.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED"
+    ]
+  },
+  "drift_10pct": {
+    "file": "drift_10pct.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED"
+    ]
+  },
+  "hill_repeats": {
+    "file": "hill_repeats.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED"
+    ]
+  },
+  "overstride_downhill": {
+    "file": "overstride_downhill.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED"
+    ]
+  },
+  "hr_dropout": {
+    "file": "hr_dropout.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED"
+    ]
+  },
+  "gps_dropout_indoor": {
+    "file": "gps_dropout_indoor.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED",
+      "DISTANCE_DERIVED_FROM_SPEED"
+    ]
+  },
+  "treadmill_no_speed": {
+    "file": "treadmill_no_speed.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED"
+    ]
+  },
+  "paused_run": {
+    "file": "paused_run.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED"
+    ]
+  },
+  "short_8min": {
+    "file": "short_8min.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED"
+    ]
+  },
+  "peak_at_end": {
+    "file": "peak_at_end.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED"
+    ]
+  },
+  "cadence_one_foot": {
+    "file": "cadence_one_foot.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED"
+    ]
+  },
+  "base_twin": {
+    "file": "base_twin.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED"
+    ]
+  },
+  "compressed_ts": {
+    "file": "compressed_ts.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED"
+    ]
+  },
+  "big_endian": {
+    "file": "big_endian.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED"
+    ]
+  },
+  "dev_fields": {
+    "file": "dev_fields.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED"
+    ]
+  },
+  "crc_bad": {
+    "file": "crc_bad.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED",
+      "CRC_MISMATCH"
+    ]
+  },
+  "truncated": {
+    "file": "truncated.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED",
+      "TRUNCATED"
+    ]
+  },
+  "tcx_runcadence_ns3": {
+    "file": "tcx_runcadence_ns3.tcx",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED"
+    ]
+  },
+  "tcx_plain": {
+    "file": "tcx_plain.tcx",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED"
+    ]
+  },
+  "garbage": {
+    "file": "garbage.bin",
+    "ok": false,
+    "error": "UNSUPPORTED_FORMAT",
+    "warnings": []
+  },
+  "empty": {
+    "file": "empty.fit",
+    "ok": false,
+    "error": "EMPTY_FILE",
+    "warnings": []
+  },
+  "not_xml": {
+    "file": "not_xml.tcx",
+    "ok": false,
+    "error": "XML_INVALID",
+    "warnings": []
+  },
+  "doctype_xxe": {
+    "file": "doctype_xxe.tcx",
+    "ok": false,
+    "error": "XML_INVALID",
+    "warnings": []
+  }
+}

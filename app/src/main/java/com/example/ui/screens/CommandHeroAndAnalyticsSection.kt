@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.health.CurveSummary
 import com.example.data.local.MealEntity
 import com.example.data.model.DailySummary
 import com.example.data.model.EnergyStatus
@@ -420,6 +422,59 @@ internal fun MedicalQuickAccessBanner(
             CrystalPill(
                 text = tr("เปิดดู", "Open"),
                 accentColor = SoftCoralRose
+            )
+        }
+    }
+}
+
+@Composable
+internal fun WorkoutCurveQuickBanner(
+    latestSummary: CurveSummary?,
+    onOpenWorkoutCurve: () -> Unit
+) {
+    // Shown only once at least one curve has been synced/cached, so the dashboard stays uncluttered.
+    if (latestSummary == null) return
+    CrystalCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("workout_curve_quick_banner"),
+        cornerRadius = 20.dp,
+        accentGlow = CrystalIce,
+        onClick = onOpenWorkoutCurve
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = tr("📈 วิเคราะห์กราฟวิ่งล่าสุด", "📈 Latest Workout Curve"),
+                    color = TextPrimary,
+                    fontFamily = ChillaxRoundedDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = curveBannerSubtitle(latestSummary),
+                    color = TextSecondary,
+                    fontFamily = OutfitBodyFamily,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            CrystalPill(
+                text = tr("ดูกราฟ", "Inspect"),
+                accentColor = CrystalIce
             )
         }
     }

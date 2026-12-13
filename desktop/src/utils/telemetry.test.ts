@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { AllTelemetryState, RawSheetRow } from '../types/health';
 import { DEFAULT_SPREADSHEET_ID } from './constants';
 import { extractSpreadsheetId, toDisplayDate, toIsoDate } from './format';
+import { buildFixtures, buildFit, sectionSeries, series } from './__fixtures__/curveFixtures';
 import {
+  parseActivityFile,
   parseBodycompData,
   parseGymData,
   parseNutritionData,
@@ -10,9 +12,13 @@ import {
   parseWorkoutData,
 } from './parsers';
 import {
+  buildCurveSummary,
+  CURVE_CONSTANTS,
   computeMonthlyReelData,
   computePeriodAggregate,
   computeSingleDayEnergy,
+  downsampleForChart,
+  serializeCurveSummary,
 } from './telemetry';
 
 function makeRawRow(values: (string | number | boolean)[], cols: string[] = []): RawSheetRow {
@@ -223,5 +229,127 @@ describe('Energy balance and monthly reel telemetry', () => {
     expect(reel.totalBurnKcal).toBe(2700);
     expect(reel.netBalanceKcal).toBe(-1200);
     expect(reel.totalWorkoutDurationMin).toBe(65);
+  });
+});
+describe('Workout Curve feature extraction engine via public telemetry.ts exports', () => {
+  const fixtures = new Map(buildFixtures().map((f) => [f.name, f]));
+
+  async function parseAndSummarize(bytes: Uint8Array, fileName: string) {
+    const parsed = await parseActivityFile(bytes, fileName, { source: 'local', idKey: fileName });
+    if (!parsed.ok) throw new Error(`Expected parse ok for ${fileName}, got ${parsed.error}`);
+    return { session: parsed.session, summary: buildCurveSummary(parsed.session) };
+  }
+
+  it('contrasts flat 10k vs steep hill climbs and detects terrain-confounded cardiac drift', async () => {
+    const { summary: flat } = await parseAndSummarize(fixtures.get('flat_steady_10k')!.bytes, 'flat_steady_10k.fit');
+    expect(flat.splits).toHaveLength(10);
+    expect(flat.splits.every((s) => s.kind === 'km')).toBe(true);
+    expect(flat.terrain.status).toBe('ok');
+    expect(flat.terrain.flat?.pctTime).toBe(100);
+    expect(flat.terrain.up).toBeNull();
+    expect(flat.session.gainM).toBe(0);
+    expect(flat.cardiacDrift.pct).toBe(0);
+
+    const { summary: hill } = await parseAndSummarize(fixtures.get('hill_repeats')!.bytes, 'hill_repeats.fit');
+    expect(hill.terrain.status).toBe('ok');
+    expect(hill.terrain.up?.gradePct ?? 0).toBeGreaterThan(CURVE_CONSTANTS.UPHILL_PCT);
+    expect(hill.terrain.down?.gradePct ?? 0).toBeLessThan(CURVE_CONSTANTS.DOWNHILL_PCT);
+    expect(hill.terrain.up!.pace!).toBeGreaterThan(hill.terrain.down!.pace!);
+    expect(hill.session.gainM ?? 0).toBeGreaterThan(130);
+
+    // Sustained second-half climb > 50 m net elevation difference triggers terrainConfounded
+    const climbFit = buildFit(
+      sectionSeries(
+        [
+          { len: 3000, grade: 0, speed: 3.0, cad: 170 },
+          { len: 3000, grade: 6, speed: 2.3, cad: 158 },
+        ],
+        (t) => (t < 1000 ? 145 : 165),
+      ),
+    );
+    const { summary: climb } = await parseAndSummarize(climbFit, 'sustained_climb.fit');
+    expect(climb.cardiacDrift.status).toBe('ok');
+    expect(climb.cardiacDrift.terrainConfounded).toBe(true);
+    expect(climb.flags).toContain('terrain_confounded_drift');
+  });
+
+  it('computes Cardiac Drift EF decoupling and handles short sessions and HR dropouts', async () => {
+    const { summary: drift } = await parseAndSummarize(fixtures.get('drift_10pct')!.bytes, 'drift_10pct.fit');
+    expect(drift.cardiacDrift.status).toBe('ok');
+    expect(drift.cardiacDrift.ef1!).toBeGreaterThan(drift.cardiacDrift.ef2!);
+    expect(drift.cardiacDrift.pct!).toBeGreaterThan(4.5);
+
+    const { summary: shortRun } = await parseAndSummarize(fixtures.get('short_8min')!.bytes, 'short_8min.fit');
+    expect(shortRun.session.movingSec).toBeLessThan(CURVE_CONSTANTS.DRIFT_MIN_SEC);
+    expect(shortRun.cardiacDrift.status).toBe('too_short');
+    expect(shortRun.splits).toHaveLength(4);
+    expect(shortRun.splits.every((s) => s.kind === 'quarter')).toBe(true);
+
+    const { summary: dropout } = await parseAndSummarize(fixtures.get('hr_dropout')!.bytes, 'hr_dropout.fit');
+    expect(dropout.cardiacDrift.status).toBe('insufficient_hr');
+    expect(dropout.flags).toContain('hr_dropout');
+  });
+
+  it('flags positive splits, negative splits, late fade, cadence decay, and downhill overstride', async () => {
+    const fadeFit = buildFit(
+      series({
+        durationSec: 2000,
+        speed: (t) => (t < 1000 ? 3.5 : t < 1650 ? 3.0 : 2.2),
+        cad: (t) => (t < 400 ? 176 : t > 1600 ? 160 : 168),
+      }),
+    );
+    const { summary: fade } = await parseAndSummarize(fadeFit, 'fade.fit');
+    expect(fade.flags).toContain('positive_split');
+    expect(fade.flags).toContain('late_fade');
+    expect(fade.cadenceDecay.status).toBe('ok');
+    expect(fade.cadenceDecay.first20).toBeGreaterThan(fade.cadenceDecay.last20!);
+    expect(fade.cadenceDecay.pct!).toBeGreaterThan(7);
+
+    const negFit = buildFit(
+      series({
+        durationSec: 1800,
+        speed: (t) => (t < 900 ? 2.8 : 3.4),
+      }),
+    );
+    const { summary: neg } = await parseAndSummarize(negFit, 'neg.fit');
+    expect(neg.flags).toContain('negative_split');
+
+    const { summary: overstride } = await parseAndSummarize(fixtures.get('overstride_downhill')!.bytes, 'overstride_downhill.fit');
+    expect(overstride.cadenceDecay.overstride.status).toBe('ok');
+    expect(overstride.cadenceDecay.overstride.flag).toBe(true);
+    expect(overstride.cadenceDecay.overstride.downStrideM!).toBeGreaterThan(overstride.cadenceDecay.overstride.flatStrideM!);
+    expect(overstride.flags).toContain('overstride_downhill');
+  });
+
+  it('measures 60s HR recovery, downsamples charts with gap breaks, and keeps compact JSON private', async () => {
+    const recoveryFit = buildFit(
+      series({
+        durationSec: 1205,
+        hr: (t) => (t >= 895 && t <= 905 ? 182 : t >= 950 && t <= 966 ? 150 : 145),
+      }),
+    );
+    const { session: recSession, summary: rec } = await parseAndSummarize(recoveryFit, 'recovery_60s.fit');
+    expect(rec.hrRecovery60s.status).toBe('ok');
+    expect(rec.hrRecovery60s.peakHr).toBe(182);
+    expect(rec.hrRecovery60s.hrAt60).toBe(150);
+    expect(rec.hrRecovery60s.dropBpm).toBe(32);
+
+    const chart = downsampleForChart(recSession, CURVE_CONSTANTS.CHART_MAX_POINTS_DESKTOP);
+    expect(chart.length).toBeLessThanOrEqual(CURVE_CONSTANTS.CHART_MAX_POINTS_DESKTOP);
+    expect(chart.some((p) => p.hr === 182)).toBe(true);
+
+    const { session: pausedSession, summary: paused } = await parseAndSummarize(fixtures.get('paused_run')!.bytes, 'paused_run.fit');
+    const pausedChart = downsampleForChart(pausedSession, CURVE_CONSTANTS.CHART_MAX_POINTS_DESKTOP);
+    expect(paused.flags).toContain('paused');
+    expect(pausedChart.some((p) => p.hr === null && p.pace === null)).toBe(true);
+
+    const { summary: peakEnd } = await parseAndSummarize(fixtures.get('peak_at_end')!.bytes, 'peak_at_end.fit');
+    expect(peakEnd.hrRecovery60s.status).toBe('insufficient_post_peak');
+    expect(peakEnd.hrRecovery60s.postPeakSec).toBe(30);
+    expect(peakEnd.flags).toContain('peak_near_end');
+
+    const json = serializeCurveSummary(rec);
+    expect(json).toContain('"schema":"hh.curve.v1"');
+    expect(json).not.toMatch(/"lat"|"lon"|recovery_60s\.fit/);
   });
 });

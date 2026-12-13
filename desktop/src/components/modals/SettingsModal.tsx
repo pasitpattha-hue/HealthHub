@@ -44,6 +44,7 @@ import {
   triggerFileDownload,
 } from '../../utils/exportBackup';
 import { extractSpreadsheetId } from '../../utils/format';
+import { GeminiCoachSettingsCard } from '../workout/GeminiCoachSettingsCard';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -275,6 +276,8 @@ export function SettingsModal({
             </div>
           )}
         </div>
+
+        <GeminiCoachSettingsCard onToast={onToast} />
 
         <div className="crystal-well rounded-2xl p-4 border border-amber-400/25 space-y-2.5">
           <div className="flex items-center gap-2 text-amber-300 text-xs font-bold">

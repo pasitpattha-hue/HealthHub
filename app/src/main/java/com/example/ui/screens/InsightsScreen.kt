@@ -39,7 +39,10 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.BodyCompEntity
 import com.example.data.local.SleepEntity
 import com.example.data.local.WorkoutEntity
+import com.example.data.health.DriveActivityFile
 import com.example.data.model.DailySummary
+import com.example.domain.curve.CurveMatching
+import com.example.ui.viewmodel.WorkoutCurveUiState
 import com.example.ui.components.CrystalButton
 import com.example.ui.components.CrystalPill
 import com.example.ui.components.CrystalSectionHeader
@@ -72,7 +75,11 @@ fun InsightsScreen(
     workouts: List<WorkoutEntity>,
     bodyComps: List<BodyCompEntity>,
     sleepRecords: List<SleepEntity>,
-    onCopyContext: () -> Unit
+    onCopyContext: () -> Unit,
+    curveState: WorkoutCurveUiState = WorkoutCurveUiState(),
+    onSyncCurve: () -> Unit = {},
+    onSelectCurveFile: (DriveActivityFile) -> Unit = {},
+    onReanalyzeCurve: () -> Unit = {}
 ) {
     var activeLabTab by remember { mutableIntStateOf(0) }
     val recent7 = dailySummaries.take(7)
@@ -163,7 +170,13 @@ fun InsightsScreen(
             label = "insights_lab_content"
         ) { tab ->
             when (tab) {
-                0 -> WorkoutBiomechanicsTab(workouts = workouts)
+                0 -> WorkoutBiomechanicsTab(
+                    workouts = workouts,
+                    curveState = curveState,
+                    onSyncCurve = onSyncCurve,
+                    onSelectCurveFile = onSelectCurveFile,
+                    onReanalyzeCurve = onReanalyzeCurve
+                )
                 1 -> BodyCompPostureTab(bodyComps = bodyComps)
                 else -> SleepRecoveryTab(sleepRecords = sleepRecords)
             }
@@ -182,7 +195,13 @@ fun InsightsScreen(
 }
 
 @Composable
-private fun WorkoutBiomechanicsTab(workouts: List<WorkoutEntity>) {
+private fun WorkoutBiomechanicsTab(
+    workouts: List<WorkoutEntity>,
+    curveState: WorkoutCurveUiState,
+    onSyncCurve: () -> Unit,
+    onSelectCurveFile: (DriveActivityFile) -> Unit,
+    onReanalyzeCurve: () -> Unit
+) {
     val totalKm = workouts.sumOf { it.distanceKm }
     val totalElev = workouts.sumOf { it.elevationDPlus }
     val totalBurn = workouts.sumOf { it.activeBurnKcal }
@@ -218,6 +237,13 @@ private fun WorkoutBiomechanicsTab(workouts: List<WorkoutEntity>) {
             )
         }
 
+        WorkoutCurveLabCard(
+            state = curveState,
+            onSync = onSyncCurve,
+            onSelectFile = onSelectCurveFile,
+            onReanalyze = onReanalyzeCurve
+        )
+
         CrystalSurfaceWell(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
@@ -250,7 +276,13 @@ private fun WorkoutBiomechanicsTab(workouts: List<WorkoutEntity>) {
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                CrystalPill(text = "${w.activeBurnKcal} kcal", accentColor = EmeraldMist)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    val curve = curveState.summary
+                                    if (curve != null && CurveMatching.matchesWorkout(curve.session.startIso, curve.session.distM, w.date, w.distanceKm)) {
+                                        CrystalPill(text = tr("มีกราฟ", "Curve"), accentColor = CrystalIceLight)
+                                    }
+                                    CrystalPill(text = "${w.activeBurnKcal} kcal", accentColor = EmeraldMist)
+                                }
                             }
                             val metrics = buildList {
                                 if (w.distanceKm > 0) add(String.format(Locale.US, "%.2f km", w.distanceKm))

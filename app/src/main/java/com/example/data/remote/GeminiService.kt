@@ -4,7 +4,12 @@ import android.graphics.Bitmap
 import android.util.Base64
 import android.util.Log
 import com.example.BuildConfig
+import com.example.data.health.CurveCritique
+import com.example.data.health.CurveSummary
 import com.example.data.model.CategoryType
+import com.example.domain.curve.CurveHeuristicCoach
+import com.example.domain.curve.CurveSummaryJson
+import com.example.ui.theme.AppLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -1131,6 +1136,122 @@ class GeminiService {
         }
     }
 
+    /**
+     * Critiques a workout behavioral curve from the compact `hh.curve.v1` JSON only (never raw samples,
+     * GPS, file names or account data). Falls back deterministically to the offline heuristic coach when
+     * the key is missing/placeholder, the call fails, or the AI answer is invalid/incomplete.
+     * Never logs request URLs (the key travels in the query string of [executeGenerateContent]).
+     */
+    suspend fun critiqueWorkoutCurve(
+        summary: CurveSummary,
+        language: AppLanguage = AppLanguage.TH,
+        apiKeyOverride: String? = null
+    ): Result<CurveCritique> = withContext(Dispatchers.IO) {
+        fun offline(aiIncomplete: Boolean): Result<CurveCritique> = Result.success(
+            CurveHeuristicCoach.critique(summary, language).copy(aiIncomplete = aiIncomplete)
+        )
+
+        val apiKey = resolveGeminiApiKey(apiKeyOverride)
+        if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") return@withContext offline(false)
+
+        try {
+            val thai = language == AppLanguage.TH
+            val systemPrompt = if (thai) {
+                "คุณคือโค้ชความอดทน (endurance coach) ที่วิเคราะห์ 'กราฟพฤติกรรมการออกกำลังกาย' " +
+                    "ใช้เฉพาะตัวเลขที่ให้มา ห้ามแต่งค่าเพิ่ม ถ้า status ของตัวชี้วัดไม่ใช่ ok ให้บอกว่าประเมินไม่ได้ " +
+                    "ใช้ภาษาไทยกระชับ ไม่ใช่คำวินิจฉัยทางการแพทย์ ตอบเป็น JSON ตาม schema เท่านั้น"
+            } else {
+                "You are an endurance coach analysing a workout behavioral curve. Use ONLY the numbers given; " +
+                    "never invent values. If a metric status is not ok, say it is unavailable. Answer in concise English, " +
+                    "non-medical language, and reply as JSON matching the schema only."
+            }
+            val instruction = if (thai) {
+                "วิเคราะห์การคุมเพซ (headlineTh, pacingTh: splits/positive-negative split/late fade), ภูมิประเทศ (terrainTh: ขึ้น/ราบ/ลง และ overstride), " +
+                    "ความล้า (fatigueTh: cardiac drift พร้อมข้อควรระวังเรื่องภูมิประเทศ, cadence decay, HR recovery 60 วินาที) " +
+                    "และคำแนะนำ 1-3 ข้อ (recommendationsTh). ข้อมูล hh.curve.v1:\n"
+            } else {
+                "Critique pacing (headlineTh, pacingTh: splits, positive/negative split, late fade), terrain (terrainTh: up/flat/down and overstride), " +
+                    "fatigue (fatigueTh: cardiac drift with the terrain caveat, cadence decay, 60 s HR recovery) and give 1-3 actionable " +
+                    "recommendations (recommendationsTh). Fields keep their *Th names but must be written in English. hh.curve.v1 data:\n"
+            }
+            fun strSchema() = JSONObject().put("type", "STRING")
+            val schema = JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("headlineTh", strSchema())
+                    put("pacingTh", strSchema())
+                    put("terrainTh", strSchema())
+                    put("fatigueTh", strSchema())
+                    put("recommendationsTh", JSONObject().apply {
+                        put("type", "ARRAY")
+                        put("items", strSchema())
+                        put("minItems", 1)
+                        put("maxItems", 3)
+                    })
+                })
+                put("required", JSONArray(listOf("headlineTh", "pacingTh", "terrainTh", "fatigueTh", "recommendationsTh")))
+            }
+            val requestJson = JSONObject().apply {
+                put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
+                put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(
+                    JSONObject().put("text", instruction + CurveSummaryJson.toJson(summary))
+                ))))
+                put("generationConfig", JSONObject().apply {
+                    put("temperature", 0.4)
+                    put("maxOutputTokens", 900)
+                    put("responseMimeType", "application/json")
+                    put("responseSchema", schema)
+                })
+            }
+
+            val call = executeGenerateContent(apiKey = apiKey, requestJson = requestJson)
+            if (!call.success) {
+                Log.w(TAG, "Curve critique API returned HTTP ${call.httpCode}, using offline coach")
+                return@withContext offline(false)
+            }
+            val critique = parseCurveCritiqueResponse(call.body, call.modelUsed)
+            if (critique == null) {
+                Log.w(TAG, "Curve critique response invalid, using offline coach")
+                return@withContext offline(true)
+            }
+            Result.success(critique)
+        } catch (e: Exception) {
+            Log.w(TAG, "Curve critique failed (${e::class.java.simpleName}), using offline coach")
+            offline(false)
+        }
+    }
+
+    /** Validates the AI answer: 4 non-empty strings (<= 600 chars) and 1..3 recommendations. */
+    internal fun parseCurveCritiqueResponse(responseBody: String, model: String): CurveCritique? {
+        return runCatching {
+            val text = JSONObject(responseBody)
+                .optJSONArray("candidates")?.optJSONObject(0)
+                ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
+                ?.optString("text").orEmpty()
+            if (text.isBlank()) return null
+            val o = JSONObject(text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
+            fun field(k: String): String? =
+                o.optString(k, "").trim().takeIf { it.isNotEmpty() && it.length <= 600 }
+            val recsArr = o.optJSONArray("recommendationsTh") ?: return null
+            if (recsArr.length() !in 1..3) return null
+            val recs = ArrayList<String>(recsArr.length())
+            for (i in 0 until recsArr.length()) {
+                val r = recsArr.optString(i, "").trim()
+                if (r.isEmpty() || r.length > 600) return null
+                recs.add(r)
+            }
+            CurveCritique(
+                source = "gemini",
+                model = model,
+                headlineTh = field("headlineTh") ?: return null,
+                pacingTh = field("pacingTh") ?: return null,
+                terrainTh = field("terrainTh") ?: return null,
+                fatigueTh = field("fatigueTh") ?: return null,
+                recommendationsTh = recs,
+                createdAtIso = java.time.Instant.now().toString()
+            )
+        }.getOrNull()
+    }
     suspend fun chatWithHealthCoach(
         userMessage: String,
         sheetContextMarkdown: String

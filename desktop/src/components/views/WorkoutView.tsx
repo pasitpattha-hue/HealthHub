@@ -9,7 +9,13 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { useCallback, useMemo, useState } from 'react';
+import { Activity } from 'lucide-react';
 import type { WorkoutEntry, WorkoutFilter } from '../../types/health';
+import { listCurveCacheEntries } from '../../services/curveCache';
+import { findMatchingCurveKey } from '../../utils/curveMatch';
+import { WorkoutCurvePanel } from '../workout/WorkoutCurvePanel';
+import type { RequestedCurve } from '../workout/WorkoutCurvePanel';
 import { classifyWorkoutGroup } from '../../utils/telemetry';
 import { CRYSTAL_AXIS_TICK, CRYSTAL_GRID_STROKE, CRYSTAL_TOOLTIP_STYLE } from '../chartTheme';
 
@@ -17,6 +23,10 @@ interface WorkoutViewProps {
   workoutData: WorkoutEntry[];
   filter: WorkoutFilter;
   onChangeFilter: (f: WorkoutFilter) => void;
+  /** Workout Curve Intelligence: Google sign-in / settings hooks supplied by App */
+  onGoogleSignIn?: () => Promise<void> | void;
+  onOpenSettings?: () => void;
+  onToast?: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 const WORKOUT_FILTERS: Array<{ id: WorkoutFilter; label: string }> = [
@@ -27,7 +37,12 @@ const WORKOUT_FILTERS: Array<{ id: WorkoutFilter; label: string }> = [
   { id: 'other', label: 'อื่นๆ' },
 ];
 
-export function WorkoutView({ workoutData, filter, onChangeFilter }: WorkoutViewProps) {
+export function WorkoutView({ workoutData, filter, onChangeFilter, onGoogleSignIn, onOpenSettings, onToast }: WorkoutViewProps) {
+  const [requestedCurve, setRequestedCurve] = useState<RequestedCurve | null>(null);
+  const [cacheVersion, setCacheVersion] = useState(0);
+  const refreshChips = useCallback(() => setCacheVersion((v) => v + 1), []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const cachedCurves = useMemo(() => listCurveCacheEntries(), [cacheVersion]);
   const filtered =
     filter === 'all' ? workoutData : workoutData.filter((w) => classifyWorkoutGroup(w.type) === filter);
 
@@ -114,6 +129,8 @@ export function WorkoutView({ workoutData, filter, onChangeFilter }: WorkoutView
           </span>
         </div>
       </div>
+
+      <WorkoutCurvePanel onGoogleSignIn={onGoogleSignIn} onOpenSettings={onOpenSettings} onToast={onToast} requested={requestedCurve} onCacheChanged={refreshChips} />
 
       <div className="crystal-card rounded-3xl p-5">
         <div className="mb-3">
@@ -203,6 +220,8 @@ export function WorkoutView({ workoutData, filter, onChangeFilter }: WorkoutView
                       : '—';
                   const hrStr = w.avgHr > 0 ? `${w.avgHr}${w.maxHr > 0 ? ` / ${w.maxHr}` : ''} bpm` : '—';
 
+                  const curveKey = findMatchingCurveKey(w, cachedCurves);
+
                   return (
                     <tr key={`${w.fullDateTime}-${w.type}-${idx}`}>
                       <td className="p-3.5 text-slate-400 font-mono whitespace-nowrap">{w.fullDateTime || w.date}</td>
@@ -210,6 +229,17 @@ export function WorkoutView({ workoutData, filter, onChangeFilter }: WorkoutView
                         <span className="px-2 py-0.5 rounded-full bg-sky-400/12 text-sky-300 border border-sky-400/25 text-[10px] font-bold">
                           {w.type}
                         </span>
+                        {curveKey && (
+                          <button
+                            type="button"
+                            onClick={() => setRequestedCurve({ key: curveKey, nonce: Date.now() })}
+                            className="ml-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 text-[10px] font-bold cursor-pointer"
+                            title="เปิดกราฟ Telemetry ของเซสชันนี้"
+                          >
+                            <Activity className="w-2.5 h-2.5" aria-hidden="true" />
+                            มีกราฟ
+                          </button>
+                        )}
                       </td>
                       <td className="p-3.5 text-sky-300 font-bold font-mono whitespace-nowrap">
                         {w.distance > 0 ? `${w.distance.toFixed(2)} km` : '—'}

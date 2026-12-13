@@ -584,3 +584,7 @@ export function parseIceProfileData(rows: RawSheetRow[], cols: string[] = []): I
     socialSecurityHospital: String(getFieldByKeywords(first, 8, 'socialsecurityhospital', 'sso') || DEFAULT_ICE_PROFILE.socialSecurityHospital).trim(),
   };
 }
+
+// Activity file (.fit / .tcx) parsing - see docs/ARCHITECTURE_CURVE_ENGINE.md
+export { parseActivityFile } from './activity';
+

@@ -98,6 +98,16 @@ interface StoredMedicalState {
   iceProfile: IceProfile;
 }
 
+function sanitizeStoredIceProfile(ice?: IceProfile): IceProfile {
+  if (!ice) return DEFAULT_ICE_PROFILE;
+  const polluted =
+    /\d{1,2}\/\d{1,2}\/20\d{2}/.test(ice.drugAllergies || '') ||
+    /^\d+(\.\d+)?$/.test((ice.foodAllergies || '').trim()) ||
+    (ice.emergencyContactName || '').includes('น้ำตาล') ||
+    (ice.emergencyContactName || '').includes('Na ');
+  return polluted ? DEFAULT_ICE_PROFILE : ice;
+}
+
 function loadStoredMedicalState(): StoredMedicalState {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.medicalLocalState);
@@ -108,7 +118,7 @@ function loadStoredMedicalState(): StoredMedicalState {
         medications: Array.isArray(parsed.medications) ? parsed.medications : [],
         vaccines: Array.isArray(parsed.vaccines) ? parsed.vaccines : [],
         labResults: Array.isArray(parsed.labResults) ? parsed.labResults : [],
-        iceProfile: parsed.iceProfile || DEFAULT_ICE_PROFILE,
+        iceProfile: sanitizeStoredIceProfile(parsed.iceProfile),
       };
     }
   } catch {
@@ -244,6 +254,7 @@ export function App() {
             bodyRes: ParsedGvizTable;
             sleepRes: ParsedGvizTable;
             gymRes: ParsedGvizTable;
+            weeklyPlanRes?: ParsedGvizTable;
             visitRes: ParsedGvizTable;
             medRes: ParsedGvizTable;
             vaxRes: ParsedGvizTable;
@@ -253,11 +264,11 @@ export function App() {
           yearForState: number,
           viaLabel: string
         ) => {
-          const parsedVisits = parseMedicalVisitsData(tables.visitRes.rows);
-          const parsedMeds = parseMedicationsData(tables.medRes.rows);
-          const parsedVax = parseVaccinesData(tables.vaxRes.rows);
-          const parsedLabs = parseLabResultsData(tables.labRes.rows);
-          const parsedIce = parseIceProfileData(tables.iceRes.rows);
+          const parsedVisits = parseMedicalVisitsData(tables.visitRes.rows, tables.visitRes.cols);
+          const parsedMeds = parseMedicationsData(tables.medRes.rows, tables.medRes.cols);
+          const parsedVax = parseVaccinesData(tables.vaxRes.rows, tables.vaxRes.cols);
+          const parsedLabs = parseLabResultsData(tables.labRes.rows, tables.labRes.cols);
+          const parsedIce = parseIceProfileData(tables.iceRes.rows, tables.iceRes.cols);
           const storedMed = loadStoredMedicalState();
 
           const nextTelemetry: AllTelemetryState = {
@@ -267,12 +278,16 @@ export function App() {
             workoutData: parseWorkoutData(tables.wkRes.rows),
             bodycompData: parseBodycompData(tables.bodyRes.rows),
             sleepData: parseSleepData(tables.sleepRes.rows),
-            gymData: parseGymData(tables.gymRes.rows),
+            gymData: parseGymData(
+              tables.gymRes.rows,
+              tables.weeklyPlanRes?.rows ?? [],
+              tables.weeklyPlanRes?.cols ?? []
+            ),
             medicalVisits: parsedVisits.length > 0 ? parsedVisits : storedMed.medicalVisits,
             medications: parsedMeds.length > 0 ? parsedMeds : storedMed.medications,
-            vaccines: parsedVax.length > 0 ? parsedVax : storedMed.vaccines,
+            vaccines: parsedVax.length > 0 ? parsedVax : storedMed.vaccines.filter((v) => !v.vaccineId.includes('DEMO')),
             labResults: parsedLabs.length > 0 ? parsedLabs : storedMed.labResults,
-            iceProfile: parsedIce || storedMed.iceProfile,
+            iceProfile: parsedIce || sanitizeStoredIceProfile(storedMed.iceProfile),
             activeYear: yearForState,
           };
 
@@ -325,6 +340,7 @@ export function App() {
                 bodyRes: driveRes.tablesByTab[SHEET_NAMES.bodycomp] ?? emptyTable,
                 sleepRes: driveRes.tablesByTab[SHEET_NAMES.sleep] ?? emptyTable,
                 gymRes: driveRes.tablesByTab[SHEET_NAMES.gym] ?? emptyTable,
+                weeklyPlanRes: driveRes.tablesByTab[SHEET_NAMES.weeklyPlan] ?? emptyTable,
                 visitRes: driveRes.tablesByTab[SHEET_NAMES.medicalVisits] ?? emptyTable,
                 medRes: driveRes.tablesByTab[SHEET_NAMES.medications] ?? emptyTable,
                 vaxRes: driveRes.tablesByTab[SHEET_NAMES.vaccines] ?? emptyTable,
@@ -358,6 +374,7 @@ export function App() {
             bodyRes,
             sleepRes,
             gymRes,
+            weeklyPlanRes,
             visitRes,
             medRes,
             vaxRes,
@@ -370,6 +387,7 @@ export function App() {
             fetchSheetData(fallbackSheetId, SHEET_NAMES.bodycomp),
             fetchSheetData(fallbackSheetId, SHEET_NAMES.sleep),
             fetchSheetData(fallbackSheetId, SHEET_NAMES.gym),
+            fetchSheetData(fallbackSheetId, SHEET_NAMES.weeklyPlan),
             fetchSheetData(fallbackSheetId, SHEET_NAMES.medicalVisits),
             fetchSheetData(fallbackSheetId, SHEET_NAMES.medications),
             fetchSheetData(fallbackSheetId, SHEET_NAMES.vaccines),
@@ -385,6 +403,7 @@ export function App() {
               bodyRes,
               sleepRes,
               gymRes,
+              weeklyPlanRes,
               visitRes,
               medRes,
               vaxRes,

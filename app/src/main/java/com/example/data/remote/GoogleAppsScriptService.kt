@@ -1193,10 +1193,10 @@ class GoogleAppsScriptService {
         val st = rawStatus.trim().lowercase()
         val fl = rawFlag.trim().uppercase()
         return when {
-            st.contains("borderline") || fl == "B" -> "borderline"
+            st.contains("borderline") || st.startsWith("improving") || fl == "B" -> "borderline"
             fl in setOf("H", "L", "HH", "LL", "A", "ABNORMAL", "CRITICAL") -> "abnormal"
             st.startsWith("above") || st.startsWith("below") || st.startsWith("high") || st.startsWith("low") || st.startsWith("abnormal") -> "abnormal"
-            st.startsWith("normal") || st.startsWith("calculated") || fl == "N" -> "normal"
+            st.startsWith("normal") || st.startsWith("no acute") || st.startsWith("calculated") || fl == "N" -> "normal"
             (refMax > 0.0 && value > refMax) || (refMin > 0.0 && value < refMin) -> "abnormal"
             else -> "normal"
         }
@@ -1442,6 +1442,13 @@ class GoogleAppsScriptService {
             val rawFlag = if (flagIdx >= 0) row.getOrNull(flagIdx).orEmpty() else ""
             val status = normalizeLabStatus(rawStatus, rawFlag, numericVal, refMin, refMax)
 
+            val rawUnit = (if (unitIdx >= 0) row.getOrNull(unitIdx)?.trim().orEmpty() else "").takeUnless { it == "-" }.orEmpty()
+            val displayUnit = if (rawValStr.isBlank() && rawUnit.equals("Imaging", ignoreCase = true) && rawStatus.isNotBlank()) {
+                "Imaging • ${rawStatus.trim()}"
+            } else {
+                rawUnit
+            }
+
             results.add(
                 LabResultEntity(
                     labId = row.getOrNull(labIdIdx)?.trim().orEmpty().ifBlank { "LAB-$i" },
@@ -1449,7 +1456,7 @@ class GoogleAppsScriptService {
                     facility = if (facIdx >= 0) row.getOrNull(facIdx)?.trim().orEmpty() else "",
                     metricName = metric,
                     value = numericVal,
-                    unit = (if (unitIdx >= 0) row.getOrNull(unitIdx)?.trim().orEmpty() else "").takeUnless { it == "-" }.orEmpty(),
+                    unit = displayUnit,
                     refMin = refMin,
                     refMax = refMax,
                     status = status,

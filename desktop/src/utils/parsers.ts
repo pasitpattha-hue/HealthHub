@@ -35,10 +35,37 @@ export interface ParsedGvizTable {
   rows: RawSheetRow[];
 }
 
+function normalizeHeaderKey(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_\-()/]+/g, '');
+}
+
 export function parseGvizJson(json: GvizJson | null | undefined): ParsedGvizTable {
   if (!json || !json.table || !json.table.rows) return { cols: [], rows: [] };
-  const cols = (json.table.cols || []).map((c) => (c.label || '').trim());
-  const rows: RawSheetRow[] = json.table.rows.map((r) => {
+  let cols = (json.table.cols || []).map((c) => (c.label || '').trim());
+  let sourceRows = json.table.rows;
+
+  // When all columns are text, Google gviz leaves cols.label blank and puts header cells in rows[0]
+  if (cols.every((c) => !c) && sourceRows.length > 0) {
+    const firstCells = (sourceRows[0].c || []).map((cell) => {
+      if (!cell) return '';
+      const val =
+        cell.f !== undefined && cell.f !== null
+          ? cell.f
+          : cell.v !== undefined && cell.v !== null
+            ? cell.v
+            : '';
+      return String(val).trim();
+    });
+    if (firstCells.some((v) => /[a-zA-Zก-๙]/.test(v) && !/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(v))) {
+      cols = firstCells;
+      sourceRows = sourceRows.slice(1);
+    }
+  }
+
+  const rows: RawSheetRow[] = sourceRows.map((r) => {
     const row: RawSheetRow = { _raw: [] };
     (r.c || []).forEach((cell, idx) => {
       const colName = cols[idx] || `col_${idx}`;
@@ -83,15 +110,47 @@ export function getFieldByKeywords(
   ...keywords: string[]
 ): string | number | boolean | undefined {
   const raw = rowObj._raw || [];
-  for (const key of Object.keys(rowObj)) {
-    if (key === '_raw') continue;
-    const lower = key.toLowerCase();
-    if (keywords.some((kw) => lower.includes(kw.toLowerCase()))) {
-      const val = rowObj[key];
+  const entries = Object.keys(rowObj)
+    .filter((k) => k !== '_raw' && !/^col_\d+$/.test(k))
+    .map((k) => ({ key: k, norm: normalizeHeaderKey(k) }));
+  const normKeywords = keywords.map((kw) => normalizeHeaderKey(kw)).filter(Boolean);
+
+  // 1. Exact normalized match in keyword priority order ('Unit' wins over 'Location_Unit')
+  for (const nkw of normKeywords) {
+    const hit = entries.find((e) => e.norm === nkw);
+    if (hit) {
+      const val = rowObj[hit.key];
       if (!Array.isArray(val)) return val;
     }
   }
-  return raw[fallbackIdx];
+  // 2. Substring normalized match in keyword priority order ('Medication_Name' wins over 'Hospital_Name')
+  for (const nkw of normKeywords) {
+    const hit = entries.find((e) => e.norm.includes(nkw));
+    if (hit) {
+      const val = rowObj[hit.key];
+      if (!Array.isArray(val)) return val;
+    }
+  }
+  return fallbackIdx >= 0 ? raw[fallbackIdx] : undefined;
+}
+
+function hasAnyExpectedHeader(
+  rows: RawSheetRow[],
+  cols: string[] = [],
+  ...expectedKeywords: string[]
+): boolean {
+  const headerKeys =
+    cols.filter(Boolean).length > 0
+      ? cols
+      : rows.length > 0
+        ? Object.keys(rows[0]).filter((k) => k !== '_raw' && !/^col_\d+$/.test(k))
+        : [];
+  const normHeaders = headerKeys.map((h) => normalizeHeaderKey(h)).filter(Boolean);
+  if (normHeaders.length === 0) return false;
+  return expectedKeywords.some((kw) => {
+    const nkw = normalizeHeaderKey(kw);
+    return normHeaders.some((h) => h === nkw || h.includes(nkw));
+  });
 }
 
 export function parseNutritionData(rows: RawSheetRow[], cols: string[] = []): MealEntry[] {
@@ -231,7 +290,10 @@ export function parseSleepData(rows: RawSheetRow[]): SleepEntry[] {
         breathingQuality: Math.round(parseNum(getFieldByKeywords(r, 10, 'breathing'), 0)),
         avgHr: Math.round(parseNum(getFieldByKeywords(r, 11, 'avg sleep hr', 'หัวใจ'), 0)),
         avgHrv: Math.round(parseNum(getFieldByKeywords(r, 12, 'hrv'), 0)),
-        spo2: Math.round(parseNum(getFieldByKeywords(r, 13, 'spo2'), 0)),
+        spo2: (() => {
+          const rawSpo2 = parseNum(getFieldByKeywords(r, 13, 'spo2'), 0);
+          return rawSpo2 > 0 && rawSpo2 <= 1 ? Math.round(rawSpo2 * 100) : Math.round(rawSpo2);
+        })(),
         respRate: Math.round(parseNum(getFieldByKeywords(r, 14, 'respiratory'), 0)),
         notes: noteStr === '0' ? '' : noteStr,
       };
@@ -240,8 +302,12 @@ export function parseSleepData(rows: RawSheetRow[]): SleepEntry[] {
     .sort((a, b) => toIsoDate(b.date).localeCompare(toIsoDate(a.date)));
 }
 
-export function parseGymData(rows: RawSheetRow[]): GymEntry[] {
-  return rows
+export function parseGymData(
+  rows: RawSheetRow[],
+  weeklyPlanRows: RawSheetRow[] = [],
+  weeklyPlanCols: string[] = []
+): GymEntry[] {
+  const parsedGym = rows
     .map((r): GymEntry => {
       const raw = r._raw || [];
       return {
@@ -257,127 +323,253 @@ export function parseGymData(rows: RawSheetRow[]): GymEntry[] {
         cues: String(raw[9] || '').trim(),
       };
     })
-    .filter((item) => Boolean(item.exercise))
-    .sort((a, b) => toIsoDate(b.date).localeCompare(toIsoDate(a.date)));
+    .filter((item) => Boolean(item.exercise));
+
+  if (
+    weeklyPlanRows.length > 0 &&
+    hasAnyExpectedHeader(weeklyPlanRows, weeklyPlanCols, 'planid', 'dayofweek', 'programtitle', 'focusprogram')
+  ) {
+    const coveredDays = new Set(parsedGym.map((g) => g.dayOfWeek));
+    const latestDate = parsedGym.map((g) => g.date).find(Boolean) || '';
+    for (const r of weeklyPlanRows) {
+      const planId = String(getFieldByKeywords(r, 0, 'planid', 'id') || '').trim();
+      const dayOfWeek = String(getFieldByKeywords(r, 1, 'dayofweek', 'วัน') || '').trim();
+      const programTitle = String(
+        getFieldByKeywords(r, 2, 'programtitle', 'focusprogram', 'program') || ''
+      ).trim();
+      const targetFocus = String(
+        getFieldByKeywords(r, 3, 'targetfocus', 'targetdurationdist', 'target') || ''
+      ).trim();
+      const keySessions = String(
+        getFieldByKeywords(r, 4, 'keysessions', 'notesprotocol', 'notes') || ''
+      ).trim();
+      if (!dayOfWeek || !programTitle || coveredDays.has(dayOfWeek)) continue;
+      const isRest = /พัก|rest/i.test(programTitle);
+      parsedGym.push({
+        logId: planId || 'PLAN',
+        date: latestDate,
+        dayOfWeek,
+        done: isRest,
+        exercise: programTitle,
+        targetMuscle: targetFocus || (isRest ? 'Recovery' : 'Weekly Plan'),
+        setsReps: isRest ? 'Active Recovery' : '1 Session',
+        topWeight: 0,
+        actualWeights: '-',
+        cues: keySessions,
+      });
+    }
+  }
+
+  return parsedGym.sort((a, b) => toIsoDate(b.date).localeCompare(toIsoDate(a.date)));
 }
 
 function normalizeClaimStatus(raw: unknown): InsuranceClaimStatus {
   const s = String(raw ?? '').trim().toLowerCase();
-  if (s === 'pending' || s === 'approved' || s === 'rejected' || s === 'none') return s;
-  if (s.includes('อนุมัติ') || s.includes('paid')) return 'approved';
-  if (s.includes('รอ') || s.includes('submit')) return 'pending';
-  if (s.includes('ปฏิเสธ') || s.includes('deny')) return 'rejected';
+  if (!s || s === '-' || s === 'none' || s === 'n/a') return 'none';
+  if (s === 'pending' || s === 'approved' || s === 'rejected') return s;
+  if (s.includes('approve') || s.includes('อนุมัติ') || s.includes('paid')) return 'approved';
+  if (s.includes('pend') || s.includes('รอ') || s.includes('submit')) return 'pending';
+  if (s.includes('reject') || s.includes('ปฏิเสธ') || s.includes('deny')) return 'rejected';
   return 'none';
 }
 
-function normalizeLabStatus(raw: unknown, value: number, refMin: number, refMax: number): LabResultStatus {
-  const s = String(raw ?? '').trim().toLowerCase();
+function parseRefBoundsFromRange(rangeRaw: unknown): [number, number] {
+  const clean = String(rangeRaw ?? '').replace(/,/g, '').trim();
+  if (!clean || clean === '-') return [0, 0];
+  const lt = clean.match(/<\s*=?\s*(\d+(?:\.\d+)?)/);
+  if (lt) return [0, Number(lt[1]) || 0];
+  const gt = clean.match(/>\s*=?\s*(\d+(?:\.\d+)?)/);
+  if (gt) return [Number(gt[1]) || 0, 0];
+  const dash = clean.match(/(\d+(?:\.\d+)?)\s*[-–~]\s*(\d+(?:\.\d+)?)/);
+  if (dash) return [Number(dash[1]) || 0, Number(dash[2]) || 0];
+  return [0, 0];
+}
+
+function normalizeLabStatus(
+  rawStatus: unknown,
+  rawFlag: unknown,
+  value: number,
+  refMin: number,
+  refMax: number
+): LabResultStatus {
+  const s = String(rawStatus ?? '').trim().toLowerCase();
+  const fl = String(rawFlag ?? '').trim().toUpperCase();
   if (s === 'normal' || s === 'borderline' || s === 'abnormal') return s;
-  if (refMax > refMin && value > 0) {
-    if (value < refMin || value > refMax) return 'abnormal';
-  }
+  if (s.includes('borderline') || s.startsWith('improving') || fl === 'B') return 'borderline';
+  if (['H', 'L', 'HH', 'LL', 'A', 'ABNORMAL', 'CRITICAL'].includes(fl)) return 'abnormal';
+  if (/^(above|below|high|low|abnormal)/.test(s)) return 'abnormal';
+  if (/^(normal|no acute|calculated)/.test(s) || fl === 'N') return 'normal';
+  if ((refMax > 0 && value > refMax) || (refMin > 0 && value < refMin)) return 'abnormal';
   return 'normal';
 }
 
-export function parseMedicalVisitsData(rows: RawSheetRow[]): MedicalVisitEntry[] {
+export function parseMedicalVisitsData(rows: RawSheetRow[], cols: string[] = []): MedicalVisitEntry[] {
+  if (!hasAnyExpectedHeader(rows, cols, 'visitid', 'hospitalname', 'hospital', 'chiefcomplaint', 'diagnosis', 'โรงพยาบาล')) {
+    return [];
+  }
   return rows
     .map((r, idx): MedicalVisitEntry => {
-      const visitId = String(getFieldByKeywords(r, 0, 'visitid', 'visit_id') || `MV-${idx + 1}`).trim();
+      const visitId = String(getFieldByKeywords(r, 0, 'visitid') || `MV-${idx + 1}`).trim();
       const date = normalizeToIsoDate(getFieldByKeywords(r, 1, 'date', 'วันที่'));
-      const totalCost = roundMoney(parseNum(getFieldByKeywords(r, 6, 'totalcost', 'cost', 'ค่าใช้จ่าย'), 0));
-      const insuranceClaimStatus = normalizeClaimStatus(getFieldByKeywords(r, 7, 'claimstatus', 'status'));
-      const claimAmount = roundMoney(parseNum(getFieldByKeywords(r, 8, 'claimamount', 'เคลม'), 0));
-      const parsedNet = parseNum(getFieldByKeywords(r, 9, 'netoutofpocket', 'net'), -1);
+      const totalCost = roundMoney(parseNum(getFieldByKeywords(r, -1, 'totalcostthb', 'totalcost', 'cost', 'ค่าใช้จ่าย'), 0));
+      const insuranceClaimStatus = normalizeClaimStatus(
+        getFieldByKeywords(r, -1, 'insuranceclaimstatus', 'claimstatus', 'สถานะเคลม')
+      );
+      const claimAmount = roundMoney(parseNum(getFieldByKeywords(r, -1, 'claimamountthb', 'claimamount', 'ยอดเคลม'), 0));
+      const parsedNet = parseNum(getFieldByKeywords(r, -1, 'netoutofpocket'), -1);
       const netOutOfPocket =
         parsedNet >= 0 ? roundMoney(parsedNet) : computeNetOutOfPocket(totalCost, insuranceClaimStatus, claimAmount);
+
+      const visitType = String(getFieldByKeywords(r, -1, 'visittype') || '').trim();
+      const rawSymptoms = String(
+        getFieldByKeywords(r, -1, 'symptoms', 'chiefcomplaintpanel', 'chiefcomplaint', 'อาการ') || ''
+      ).trim();
+      const symptoms = [visitType, rawSymptoms].filter((x) => x && x !== '-').join(' • ');
+      const diagnosis =
+        String(getFieldByKeywords(r, -1, 'diagnosis', 'keyfindingssummary', 'keyfindings', 'วินิจฉัย') || '').trim() ||
+        symptoms;
 
       return {
         visitId,
         date,
-        hospital: String(getFieldByKeywords(r, 2, 'hospital', 'clinic', 'โรงพยาบาล') || '').trim(),
-        doctor: String(getFieldByKeywords(r, 3, 'doctor', 'แพทย์') || '').trim(),
-        symptoms: String(getFieldByKeywords(r, 4, 'symptoms', 'อาการ') || '').trim(),
-        diagnosis: String(getFieldByKeywords(r, 5, 'diagnosis', 'วินิจฉัย') || '').trim(),
+        hospital: String(getFieldByKeywords(r, 2, 'hospitalname', 'hospital', 'clinic', 'โรงพยาบาล') || '').trim(),
+        doctor: String(getFieldByKeywords(r, -1, 'doctor', 'แพทย์') || '').trim(),
+        symptoms,
+        diagnosis,
         totalCost,
         insuranceClaimStatus,
         claimAmount,
         netOutOfPocket,
-        claimReceivedDate: normalizeToIsoDate(getFieldByKeywords(r, 10, 'claimreceiveddate', 'received')),
-        externalRefId: String(getFieldByKeywords(r, 11, 'externalrefid') || `hh_visit_${visitId}`).trim(),
-        claimRefId: String(getFieldByKeywords(r, 12, 'claimrefid') || `hh_claim_${visitId}`).trim(),
-        attachmentDriveUrl: String(getFieldByKeywords(r, 13, 'attachmentdriveurl', 'attachment', 'url') || '').trim(),
-        notes: String(getFieldByKeywords(r, 14, 'notes', 'หมายเหตุ') || '').trim(),
-        followUpDate: normalizeToIsoDate(getFieldByKeywords(r, 15, 'followupdate', 'followup', 'นัดติดตาม')),
+        claimReceivedDate: normalizeToIsoDate(getFieldByKeywords(r, -1, 'claimreceiveddate')),
+        externalRefId: String(getFieldByKeywords(r, -1, 'externalrefid') || `hh_visit_${visitId}`).trim(),
+        claimRefId: String(getFieldByKeywords(r, -1, 'claimrefid') || `hh_claim_${visitId}`).trim(),
+        attachmentDriveUrl: String(
+          getFieldByKeywords(r, -1, 'attachmentdriveurl', 'attachmenturl', 'sourcefileurl') || ''
+        ).trim(),
+        notes: String(getFieldByKeywords(r, -1, 'notes', 'หมายเหตุ') || '').trim(),
+        followUpDate: normalizeToIsoDate(getFieldByKeywords(r, -1, 'followupdate', 'followup', 'นัดติดตาม')),
       };
     })
     .filter((v) => Boolean(v.date && (v.hospital || v.diagnosis || v.symptoms)))
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
-export function parseMedicationsData(rows: RawSheetRow[]): MedicationEntry[] {
+export function parseMedicationsData(rows: RawSheetRow[], cols: string[] = []): MedicationEntry[] {
+  if (!hasAnyExpectedHeader(rows, cols, 'medid', 'medicationname', 'ชื่อยา', 'dosage', 'dose')) {
+    return [];
+  }
   return rows
     .map((r, idx): MedicationEntry => {
-      const raw = r._raw || [];
-      const ongoingRaw = String(getFieldByKeywords(r, 6, 'isongoing', 'ongoing') ?? '').trim().toUpperCase();
+      const baseName = String(getFieldByKeywords(r, -1, 'medicationname', 'drugname', 'ชื่อยา', 'name') || '').trim();
+      const generic = String(getFieldByKeywords(r, -1, 'genericactiveingredient', 'generic') || '').trim();
+      const fullName =
+        generic && generic !== '-' && !baseName.toLowerCase().includes(generic.toLowerCase())
+          ? `${baseName} (${generic})`
+          : baseName;
+      const doseRaw = String(getFieldByKeywords(r, -1, 'dosage', 'dose', 'ขนาด') || '').trim();
+      const routeRaw = String(getFieldByKeywords(r, -1, 'route') || '').trim();
+      const dosage = [doseRaw, routeRaw].filter((x) => x && x !== '-').join(' • ');
+
+      const ongoingRaw = String(getFieldByKeywords(r, -1, 'isongoing', 'ongoing') ?? '').trim().toUpperCase();
+      const statusRaw = String(getFieldByKeywords(r, -1, 'status') ?? '').trim().toUpperCase();
+      const isOngoing =
+        ongoingRaw === 'TRUE' ||
+        ongoingRaw === '1' ||
+        ongoingRaw === 'YES' ||
+        (!ongoingRaw && statusRaw === 'ACTIVE');
+
+      const phase = String(getFieldByKeywords(r, -1, 'phasesetting') || '').trim();
+      const indication = String(getFieldByKeywords(r, -1, 'indicationpurpose', 'indication') || '').trim();
+      const rawNotes = String(getFieldByKeywords(r, -1, 'notes', 'หมายเหตุ') || '').trim();
+      const notes = [phase, indication, rawNotes].filter((x) => x && x !== '-').join(' • ');
+
       return {
-        medId: String(getFieldByKeywords(r, 0, 'medid', 'med_id') || `MED-${idx + 1}`).trim(),
-        name: String(getFieldByKeywords(r, 1, 'name', 'ชื่อยา') || '').trim(),
-        dosage: String(getFieldByKeywords(r, 2, 'dosage', 'ขนาด') || '').trim(),
-        schedule: String(getFieldByKeywords(r, 3, 'schedule', 'เวลา') || '').trim(),
-        startDate: normalizeToIsoDate(getFieldByKeywords(r, 4, 'startdate', 'start')),
-        endDate: normalizeToIsoDate(getFieldByKeywords(r, 5, 'enddate', 'end')),
-        isOngoing: ongoingRaw === 'TRUE' || ongoingRaw === '1' || ongoingRaw === 'YES',
-        linkedVisitId: String(getFieldByKeywords(r, 7, 'linkedvisitid', 'visitid') || '').trim(),
-        cost: roundMoney(parseNum(getFieldByKeywords(r, 8, 'cost', 'ราคา') ?? raw[8], 0)),
-        notes: String(getFieldByKeywords(r, 9, 'notes', 'หมายเหตุ') || '').trim(),
+        medId: String(getFieldByKeywords(r, 0, 'medid') || `MED-${idx + 1}`).trim(),
+        name: baseName === '-' ? '' : fullName,
+        dosage,
+        schedule: String(getFieldByKeywords(r, -1, 'schedule', 'frequency', 'ความถี่', 'เวลา') || '').trim(),
+        startDate: normalizeToIsoDate(getFieldByKeywords(r, -1, 'startdate', 'วันที่เริ่ม', 'start')),
+        endDate: normalizeToIsoDate(getFieldByKeywords(r, -1, 'enddate', 'วันที่สิ้นสุด', 'end')),
+        isOngoing,
+        linkedVisitId: String(getFieldByKeywords(r, -1, 'linkedvisitid', 'visitid') || '').trim(),
+        cost: roundMoney(parseNum(getFieldByKeywords(r, -1, 'cost', 'ราคา'), 0)),
+        notes,
       };
     })
     .filter((m) => Boolean(m.name));
 }
 
-export function parseVaccinesData(rows: RawSheetRow[]): VaccineEntry[] {
+export function parseVaccinesData(rows: RawSheetRow[], cols: string[] = []): VaccineEntry[] {
+  if (!hasAnyExpectedHeader(rows, cols, 'vaccineid', 'vaxid', 'vaccinename', 'วัคซีน', 'dateadministered', 'nextboosterdate')) {
+    return [];
+  }
   return rows
     .map((r, idx): VaccineEntry => {
-      const vaccineId = String(getFieldByKeywords(r, 0, 'vaccineid', 'vax_id') || `VAX-${idx + 1}`).trim();
+      const vaccineId = String(getFieldByKeywords(r, 0, 'vaccineid', 'vaxid') || `VAX-${idx + 1}`).trim();
       return {
         vaccineId,
-        name: String(getFieldByKeywords(r, 1, 'name', 'วัคซีน') || '').trim(),
+        name: String(getFieldByKeywords(r, 1, 'vaccinename', 'วัคซีน', 'name') || '').trim(),
         doseNumber: Math.max(1, Math.round(parseNum(getFieldByKeywords(r, 2, 'dosenumber', 'dose'), 1))),
         dateAdministered: normalizeToIsoDate(getFieldByKeywords(r, 3, 'dateadministered', 'date')),
-        hospital: String(getFieldByKeywords(r, 4, 'hospital', 'โรงพยาบาล') || '').trim(),
-        nextBoosterDate: normalizeToIsoDate(getFieldByKeywords(r, 5, 'nextboosterdate', 'booster')),
-        lotNumber: String(getFieldByKeywords(r, 6, 'lotnumber', 'lot') || '').trim(),
-        cost: roundMoney(parseNum(getFieldByKeywords(r, 7, 'cost', 'ราคา'), 0)),
-        externalRefId: String(getFieldByKeywords(r, 8, 'externalrefid') || `hh_vax_${vaccineId}`).trim(),
+        hospital: String(getFieldByKeywords(r, -1, 'hospitalname', 'hospital', 'โรงพยาบาล') || '').trim(),
+        nextBoosterDate: normalizeToIsoDate(getFieldByKeywords(r, -1, 'nextboosterdate', 'booster')),
+        lotNumber: String(getFieldByKeywords(r, -1, 'lotnumber', 'lot') || '').trim(),
+        cost: roundMoney(parseNum(getFieldByKeywords(r, -1, 'cost', 'ราคา'), 0)),
+        externalRefId: String(getFieldByKeywords(r, -1, 'externalrefid') || `hh_vax_${vaccineId}`).trim(),
       };
     })
     .filter((v) => Boolean(v.name && v.dateAdministered))
     .sort((a, b) => b.dateAdministered.localeCompare(a.dateAdministered));
 }
 
-export function parseLabResultsData(rows: RawSheetRow[]): LabResultEntry[] {
+export function parseLabResultsData(rows: RawSheetRow[], cols: string[] = []): LabResultEntry[] {
+  if (!hasAnyExpectedHeader(rows, cols, 'labid', 'testname', 'metricname', 'panelname', 'referencerange')) {
+    return [];
+  }
   return rows
     .map((r, idx): LabResultEntry => {
-      const value = parseNum(getFieldByKeywords(r, 4, 'value', 'ผล'), 0);
-      const refMin = parseNum(getFieldByKeywords(r, 6, 'refmin', 'min'), 0);
-      const refMax = parseNum(getFieldByKeywords(r, 7, 'refmax', 'max'), 0);
+      const rawResultField = getFieldByKeywords(r, -1, 'result', 'value', 'ผลตรวจ', 'ผลลัพธ์');
+      const rawResultStr = String(rawResultField ?? '').trim();
+      const value = parseNum(rawResultField, 0);
+      const [rangeMin, rangeMax] = parseRefBoundsFromRange(getFieldByKeywords(r, -1, 'referencerange'));
+      const rawMin = getFieldByKeywords(r, -1, 'refmin', 'min');
+      const rawMax = getFieldByKeywords(r, -1, 'refmax', 'max');
+      const refMin = rawMin !== undefined && String(rawMin).trim() !== '-' ? parseNum(rawMin, rangeMin) : rangeMin;
+      const refMax = rawMax !== undefined && String(rawMax).trim() !== '-' ? parseNum(rawMax, rangeMax) : rangeMax;
+      const unitRaw = String(getFieldByKeywords(r, -1, 'unit', 'หน่วย') || '').trim();
+      const rawStatus = String(getFieldByKeywords(r, -1, 'status') ?? '').trim();
+      const displayUnit =
+        !rawResultStr && /^imaging$/i.test(unitRaw) && rawStatus
+          ? `Imaging • ${rawStatus}`
+          : unitRaw === '-'
+            ? ''
+            : unitRaw;
       return {
-        labId: String(getFieldByKeywords(r, 0, 'labid', 'lab_id') || `LAB-${idx + 1}`).trim(),
+        labId: String(getFieldByKeywords(r, 0, 'labid') || `LAB-${idx + 1}`).trim(),
         date: normalizeToIsoDate(getFieldByKeywords(r, 1, 'date', 'วันที่')),
-        facility: String(getFieldByKeywords(r, 2, 'facility', 'lab', 'โรงพยาบาล') || '').trim(),
-        metricName: String(getFieldByKeywords(r, 3, 'metricname', 'metric', 'รายการ') || '').trim(),
+        facility: String(getFieldByKeywords(r, -1, 'hospitalname', 'facility', 'โรงพยาบาล', 'clinic') || '').trim(),
+        metricName: String(getFieldByKeywords(r, -1, 'testname', 'metricname', 'metric', 'รายการตรวจ') || '').trim(),
         value,
-        unit: String(getFieldByKeywords(r, 5, 'unit', 'หน่วย') || '').trim(),
+        unit: displayUnit,
         refMin,
         refMax,
-        status: normalizeLabStatus(getFieldByKeywords(r, 8, 'status'), value, refMin, refMax),
+        status: normalizeLabStatus(
+          rawStatus,
+          getFieldByKeywords(r, -1, 'flag'),
+          value,
+          refMin,
+          refMax
+        ),
       };
     })
-    .filter((l) => Boolean(l.date && l.metricName))
+    .filter((l) => Boolean(l.date && l.metricName && l.metricName !== '-'))
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
-export function parseIceProfileData(rows: RawSheetRow[]): IceProfile | undefined {
+export function parseIceProfileData(rows: RawSheetRow[], cols: string[] = []): IceProfile | undefined {
+  if (!hasAnyExpectedHeader(rows, cols, 'bloodtype', 'กรุ๊ปเลือด', 'drugallergies', 'emergencycontact', 'insurancepolicyno')) {
+    return undefined;
+  }
   const first = rows.find((r) => (r._raw || []).some((cell) => String(cell || '').trim().length > 0));
   if (!first) return undefined;
   return {

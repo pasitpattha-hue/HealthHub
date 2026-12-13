@@ -358,7 +358,10 @@ internal fun LabResultsTabSection(
                 "borderline" -> WarmChampagne
                 else -> SoftCoralRose
             }
+            val isQualitativeImaging = l.value == 0.0 && l.unit.startsWith("Imaging", ignoreCase = true)
+            val headlineText = if (isQualitativeImaging) l.metricName else "${l.metricName}: ${l.value} ${l.unit}".trim()
             val refLabel = when {
+                isQualitativeImaging -> l.unit
                 l.refMin > 0.0 && l.refMax > 0.0 -> "Ref ${l.refMin}–${l.refMax}"
                 l.refMax > 0.0 -> "Ref < ${l.refMax}"
                 l.refMin > 0.0 -> "Ref > ${l.refMin}"
@@ -368,7 +371,7 @@ internal fun LabResultsTabSection(
                 Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(text = "${l.metricName}: ${l.value} ${l.unit}".trim(), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(text = headlineText, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f, fill = false))
                             CrystalPill(text = l.status, accentColor = pillAccent)
                         }
                         Text(

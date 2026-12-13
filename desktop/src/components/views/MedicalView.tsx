@@ -555,27 +555,38 @@ export function MedicalView({
           <div className="lg:col-span-2 crystal-card rounded-2xl p-5 space-y-3">
             <h3 className="text-sm font-bold text-white">ผลตรวจแล็บล่าสุด ({labResults.length})</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {labResults.map((l) => (
-                <div key={l.labId} className="crystal-well rounded-xl p-3.5 flex items-center justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-white">{l.metricName}</span>
-                      <span className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold ${LAB_BADGE[l.status]}`}>
-                        {l.status}
-                      </span>
+              {labResults.map((l) => {
+                const isImaging = l.value === 0 && /^imaging/i.test(l.unit);
+                const refText =
+                  l.refMin > 0 && l.refMax > 0
+                    ? `Ref ${l.refMin}–${l.refMax}`
+                    : l.refMax > 0
+                      ? `Ref < ${l.refMax}`
+                      : l.refMin > 0
+                        ? `Ref > ${l.refMin}`
+                        : '';
+                return (
+                  <div key={l.labId} className="crystal-well rounded-xl p-3.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-bold text-white">{l.metricName}</span>
+                        <span className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold ${LAB_BADGE[l.status]}`}>
+                          {l.status}
+                        </span>
+                      </div>
+                      <div className={`font-bold text-sky-300 ${isImaging ? 'text-xs mt-0.5' : 'text-base font-mono'}`}>
+                        {isImaging ? l.unit : `${l.value} ${l.unit}`}
+                      </div>
+                      <div className="text-[11px] text-slate-400 font-mono truncate">
+                        {[refText, l.facility, l.date].filter(Boolean).join(' • ')}
+                      </div>
                     </div>
-                    <div className="text-base font-bold font-mono text-sky-300">
-                      {l.value} {l.unit}
-                    </div>
-                    <div className="text-[11px] text-slate-400 font-mono">
-                      Ref {l.refMin}-{l.refMax} &bull; {l.date}
-                    </div>
+                    <button type="button" onClick={() => onDeleteLabResult(l.labId)} aria-label="ลบผลแล็บ" className="text-slate-500 hover:text-rose-400 p-1.5 cursor-pointer shrink-0">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   </div>
-                  <button type="button" onClick={() => onDeleteLabResult(l.labId)} aria-label="ลบผลแล็บ" className="text-slate-500 hover:text-rose-400 p-1.5 cursor-pointer">
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>

@@ -173,4 +173,90 @@ class AiSnapAndSheetSyncBugFixTest {
             GoogleAppsScriptService.extractSpreadsheetId("AKfycb1234567890123456789012345")
         )
     }
+
+    @Test
+    fun parsesExpandedV64MedicalLabsBodyCompSleepAndWeeklyPlanAccurately() {
+        val gas = GoogleAppsScriptService()
+        val csvMap = mapOf(
+            "🥗 NUTRITION" to """
+                วันที่,มื้ออาหาร,เมนูอาหาร,พลังงาน (kcal),โปรตีน (g),คาร์โบไฮเดรต (g),ไขมัน (g),น้ำตาล (g),ใยอาหาร (g),โซเดียม (mg),หมายเหตุ
+                13/12/2026,มื้อเช้า,โจ๊กหมูสับไข่ลวก,320,18.7,38.0,9.5,2.0,1.0,850,-
+                13/12/2026,มื้อเย็น,อกไก่ย่างและข้าวกล้อง,450,42.9,45.5,8.2,1.5,3.2,620,-
+            """.trimIndent(),
+            "⚖️ BODYCOMP" to (
+                "Date,Source,Weight (kg),Body Fat (%),Body Fat (kg),Skeletal Muscle Mass (kg),Lean Body Mass (kg),Visceral Fat Level," +
+                    "C8,C9,C10,Body Water (%),C12,C13,C14,C15,C16,C17,C18,C19,BMR (kcal),C21,C22,C23,Anterior Pelvic Tilt (cm)\n" +
+                    "23/11/2026,VISBODY,75.4,24.4,18.4,30.9,57.0,9,-,-,-,54.8,-,-,-,-,-,-,-,-,1620,-,-,-,9.4\n" +
+                    "01/12/2026,Huawei Scale 3 BLE,75.05,23.2,17.4,30.8,57.6,8,-,-,-,55.2,-,-,-,-,-,-,-,-,1627,-,-,-,-"
+                ),
+            "😴 SLEEP" to """
+                Date,Bedtime,Wake Up,Total Sleep,Sleep Score,Deep Sleep (min / %),Light,REM,Awake,Cont,Breath,Avg Sleep HR,HRV (ms),SpO2,Resp,Notes
+                08/12/2026,00:30,07:36,7h 6m,84,25%,-,-,1,76,96,58,74,97,15,-
+                09/12/2026,04:00,06:29,2h 29m,-,-,-,-,-,-,-,-,-,-,-,Nap <3h TruSleep
+            """.trimIndent(),
+            "📅 WEEKLY_PLAN" to """
+                Plan_ID,Day_of_Week,Program_Title,Target_Focus,Key_Sessions
+                P-01,วันอาทิตย์,พักผ่อนเต็มที่ (Full Rest Day),Active Recovery,ยืดเหยียด 15 นาที
+            """.trimIndent(),
+            "🧪 LAB_RESULTS" to (
+                "Lab_ID,Date,Collected_DateTime,Received_DateTime,Reported_DateTime,Authorised_DateTime,Printed_DateTime,Hospital_Name," +
+                    "Addr,Location_Unit,Room,Dept,Doctor,Patient,Sex,DOB,Age,HN,Lab_Episode,Panel_Name,Acc,Spec,Test_Name,Result,Unit,Flag,Status,Reference_Range,Ref_Min,Ref_Max\n" +
+                    "LAB-01,30/11/2026,-,-,-,-,-,Samitivej Hospital,-,(SSH) Cardiology Unit,-,-,-,-,-,-,-,-,1812,Lipid,-,-,HDL-Cholesterol,36,mg/dL,L,Below reference range,>40,40,-\n" +
+                    "LAB-02,30/11/2026,-,-,-,-,-,Samitivej Hospital,-,(SSH) Cardiology Unit,-,-,-,-,-,-,-,-,1812,Lipid,-,-,LDL Direct,148,mg/dL,H,Above reference range (Borderline high),<130,0,130"
+                ),
+            "💊 MEDICATIONS" to (
+                "Med_ID,Start_Date,End_Date,Visit_ID,Hospital_Name,Prescribing_Doctor,Phase_Setting,Medication_Name,Generic_Active_Ingredient,Dose,Route,Frequency,Duration_Days,Indication_Purpose,Is_Ongoing,Status,Source_File_URL,Notes\n" +
+                    "MED-01,13/04/2026,15/04/2026,VIS-01,Mountain Hospital,Dr. B,Discharge Home Med,Tab. Nexprofast,Esomeprazole,40 mg,PO (กิน),OD (วันละ 1 ครั้ง),3,Gastric protection,False,Completed,-,Before meal"
+                ),
+            "🏥 MEDICAL_VISITS" to (
+                "Visit_ID,Date,Time,Hospital_Name,Location_Unit,Department,Doctor,HN,Lab_Episode,Patient_Age,Visit_Type,Chief_Complaint_Panel,Key_Findings_Summary,Total_Cost_THB,Claim_Amount_THB,Claim_Status,Attachment_URL,Notes\n" +
+                    "VIS-01,30/11/2026,10:25,Samitivej Hospital,(SSH) Cardiology Unit,Biochemistry,Dr. A,HN1,1812194707,32,Outpatient Checkup,Lipid set,Chol 196 / HDL 36 / LDL 148,0,0,-,-,Annual check"
+                ),
+            // Simulate Google gviz returning DASHBOARD CSV when 🆘 ICE_PROFILE does not exist
+            "🆘 ICE_PROFILE" to """
+                ,วันที่,แคลอรี่รับเข้า (kcal),โปรตีน / คาร์บ / ไขมัน (g)
+                ,13/12/2026,1905,95.6P / 193.5C / 80.7F
+            """.trimIndent()
+        )
+
+        val parsed = gas.parseCsvMapToSheetData(csvMap)
+        assertEquals(1627, parsed.activeBmrKcal)
+
+        // APT carry-forward: 01/12/2026 Huawei Scale '-' must keep 0.0 on entity and carry forward 9.4 cm in dailyLogs
+        val dec13Log = parsed.dailyLogs.first { it.date == "2026-12-13" }
+        assertEquals(9.4, dec13Log.aptCm, 0.01)
+        assertEquals(62, dec13Log.proteinG) // 18.7 + 42.9 = 61.6 -> rounded to 62
+
+        // Sleep <3h nap must not fabricate 80 score / 85 HRV
+        val napSleep = parsed.sleeps.first { it.date == "2026-12-09" }
+        assertEquals(0, napSleep.sleepScore)
+        assertEquals(0, napSleep.avgHrvMs)
+
+        // Weekly plan P-01 rest day populated
+        assertTrue(parsed.gymExercises.any { it.dayCode == "P-01" && it.sessionTitle.contains("Full Rest Day") })
+
+        // 35-col Lab results
+        assertEquals(2, parsed.labResults.size)
+        assertEquals("HDL-Cholesterol", parsed.labResults[0].metricName)
+        assertEquals(36.0, parsed.labResults[0].value, 0.01)
+        assertEquals("mg/dL", parsed.labResults[0].unit)
+        assertEquals("Samitivej Hospital", parsed.labResults[0].facility)
+        assertEquals("abnormal", parsed.labResults[0].status)
+        assertEquals("borderline", parsed.labResults[1].status)
+
+        // 18-col Medications
+        assertEquals(1, parsed.medications.size)
+        assertEquals("Tab. Nexprofast (Esomeprazole)", parsed.medications[0].name)
+        assertEquals("40 mg • PO (กิน)", parsed.medications[0].dosage)
+        assertEquals("VIS-01", parsed.medications[0].linkedVisitId)
+
+        // 18-col Medical visits (Lab_Episode 1812194707 must NOT leak into claimAmount!)
+        assertEquals(1, parsed.medicalVisits.size)
+        assertEquals(0.0, parsed.medicalVisits[0].claimAmount, 0.01)
+        assertEquals("none", parsed.medicalVisits[0].insuranceClaimStatus)
+        assertEquals("hh_visit_VIS-01", parsed.medicalVisits[0].externalRefId)
+
+        // Missing ICE_PROFILE tab returning DASHBOARD must be rejected (null)
+        assertEquals(null, parsed.iceProfile)
+    }
 }

@@ -1,16 +1,32 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   CalendarPlus,
+  CheckCircle2,
   Copy,
   Database,
+  ExternalLink,
   FileSpreadsheet,
   FileText,
   HardDriveDownload,
   HardDriveUpload,
+  LogIn,
+  LogOut,
+  RefreshCw,
   SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
+import {
+  HEALTHHUB_ELECTRON_REDIRECT_URI,
+  setStoredGoogleClientId,
+  type GoogleDriveAuthState,
+} from '../../services/googleDriveAuth';
+import {
+  checkLatestGithubRelease,
+  HEALTHHUB_DESKTOP_VERSION,
+  HEALTHHUB_GITHUB_RELEASES_URL,
+  type DesktopOtaReleaseInfo,
+} from '../../services/otaService';
 import type { AllTelemetryState, ToastType } from '../../types/health';
 import {
   DEFAULT_GAS_URL,
@@ -35,8 +51,14 @@ interface SettingsModalProps {
   gasUrl: string;
   activeYear: number;
   telemetry: AllTelemetryState;
+  googleAuth?: GoogleDriveAuthState;
+  isGoogleAuthBusy?: boolean;
+  isSyncing?: boolean;
   onClose: () => void;
   onSave: (sheetId: string, gasUrl: string) => void;
+  onGoogleSignIn?: (clientIdInput: string) => void;
+  onGoogleSyncNow?: () => void;
+  onGoogleSignOut?: () => void;
   onImportBackup: (telemetry: AllTelemetryState, label: string) => void;
   onYearlyRollover: (targetYear: number) => void;
   onToast: (message: string, type?: ToastType) => void;
@@ -48,22 +70,33 @@ export function SettingsModal({
   gasUrl,
   activeYear,
   telemetry,
+  googleAuth = { isSignedIn: false, accessToken: null, expiresAt: null, user: null, clientId: '' },
+  isGoogleAuthBusy = false,
+  isSyncing = false,
   onClose,
   onSave,
+  onGoogleSignIn,
+  onGoogleSyncNow,
+  onGoogleSignOut,
   onImportBackup,
   onYearlyRollover,
   onToast,
 }: SettingsModalProps) {
   const [sheetInput, setSheetInput] = useState(spreadsheetId);
   const [gasInput, setGasInput] = useState(gasUrl);
+  const [googleClientIdInput, setGoogleClientIdInput] = useState(googleAuth.clientId);
+  const [checkingOta, setCheckingOta] = useState(false);
+  const [otaInfo, setOtaInfo] = useState<DesktopOtaReleaseInfo | null>(null);
+  const [otaError, setOtaError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setSheetInput(spreadsheetId);
       setGasInput(gasUrl);
+      setGoogleClientIdInput(googleAuth.clientId);
     }
-  }, [isOpen, spreadsheetId, gasUrl]);
+  }, [isOpen, spreadsheetId, gasUrl, googleAuth.clientId]);
 
   if (!isOpen) return null;
 
@@ -149,6 +182,100 @@ export function SettingsModal({
           </button>
         </div>
 
+        {/* Gmail OAuth + Google Drive Direct Sync */}
+        <div className="crystal-well rounded-2xl p-4 border border-emerald-400/25 space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-emerald-300 text-xs font-bold">
+              {googleAuth.isSignedIn ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              ) : (
+                <LogIn className="w-4 h-4 text-emerald-400" />
+              )}
+              <span>เข้าสู่ระบบด้วย Gmail (Google Drive Auto-Restore &amp; Sheets v4)</span>
+            </div>
+            {googleAuth.isSignedIn && (
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-medium">
+                เชื่อมต่อแล้ว
+              </span>
+            )}
+          </div>
+
+          {googleAuth.isSignedIn ? (
+            <div className="space-y-2.5">
+              <div className="rounded-xl bg-white/5 border border-white/10 p-3 text-xs space-y-1">
+                <div className="font-semibold text-white">
+                  {googleAuth.user?.name || googleAuth.user?.email || 'บัญชี Gmail'}
+                </div>
+                {googleAuth.user?.email && (
+                  <div className="text-slate-300 font-mono text-[11px]">{googleAuth.user.email}</div>
+                )}
+                <div className="text-[11px] text-slate-400">
+                  ค้นหาไฟล์ {activeWorkbookName} และกู้คืน/สำรองค่าตั้งจาก Google Drive อัตโนมัติ ไม่ต้องวาง Apps Script URL
+                </div>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  disabled={isGoogleAuthBusy || isSyncing}
+                  onClick={() => onGoogleSyncNow?.()}
+                  className="crystal-btn-primary rounded-xl px-4 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                  <span>{isSyncing ? 'กำลังซิงค์ Drive...' : 'ซิงค์ Google Drive ทันที'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isGoogleAuthBusy || isSyncing}
+                  onClick={() => onGoogleSignOut?.()}
+                  className="crystal-btn-ghost rounded-xl px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>ออกจากระบบ</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <p className="text-[11px] text-slate-300 leading-relaxed">
+                เข้าสู่ระบบด้วย Gmail เพื่อดึงไฟล์ <span className="font-mono text-sky-300">{activeWorkbookName}</span>{' '}
+                และค่าตั้งเดิมจาก <span className="font-mono text-sky-300">drive.google.com</span>{' '}
+                กลับมาทันทีโดยไม่ต้องวาง Apps Script URL เอง
+              </p>
+              <div>
+                <label htmlFor="settingGoogleClientId" className="block text-[11px] text-slate-400 mb-1">
+                  Google OAuth Web Client ID (ใช้ร่วมกับ healthhub-local.json ได้)
+                </label>
+                <input
+                  id="settingGoogleClientId"
+                  type="text"
+                  value={googleClientIdInput}
+                  onChange={(e) => {
+                    setGoogleClientIdInput(e.target.value);
+                    setStoredGoogleClientId(e.target.value);
+                  }}
+                  placeholder="xxxxxxxxxxxx-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.apps.googleusercontent.com"
+                  className="crystal-input rounded-xl px-3 py-2 text-xs w-full font-mono"
+                />
+              </div>
+              <div className="text-[10px] text-slate-400 leading-relaxed">
+                Authorized Redirect URI (สำหรับ Electron/PC):{' '}
+                <span className="font-mono text-sky-300 select-all">{HEALTHHUB_ELECTRON_REDIRECT_URI}</span>
+              </div>
+              <button
+                type="button"
+                disabled={isGoogleAuthBusy || isSyncing}
+                onClick={() => onGoogleSignIn?.(googleClientIdInput)}
+                className="crystal-btn-primary rounded-xl px-4 py-2 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>
+                  {isGoogleAuthBusy ? 'กำลังเปิดเบราว์เซอร์เข้าสู่ระบบ Gmail...' : 'เข้าสู่ระบบด้วย Gmail & กู้คืนจาก Drive'}
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
+
         <div className="crystal-well rounded-2xl p-4 border border-amber-400/25 space-y-2.5">
           <div className="flex items-center gap-2 text-amber-300 text-xs font-bold">
             <Sparkles className="w-4 h-4" />
@@ -177,7 +304,15 @@ export function SettingsModal({
             id="settingSheetId"
             type="text"
             value={sheetInput}
-            onChange={(e) => setSheetInput(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              const trimmed = val.trim();
+              if (trimmed.includes('script.google.com') || trimmed.startsWith('AKfycb')) {
+                setGasInput(trimmed);
+              } else {
+                setSheetInput(val);
+              }
+            }}
             placeholder="วาง URL ชีต 2026_HealthHub หรือ ID ที่นี่..."
             className="crystal-input w-full rounded-xl px-3.5 py-2.5 text-xs font-mono"
           />
@@ -268,6 +403,96 @@ export function SettingsModal({
             <CalendarPlus className="w-3.5 h-3.5" />
             <span>Rollover สู่ {getWorkbookNameForYear(nextYear)}</span>
           </button>
+        </div>
+
+        {/* GitHub Releases OTA Version Check */}
+        <div className="crystal-well rounded-2xl p-4 border border-emerald-400/20 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
+              <RefreshCw className={`w-4 h-4 ${checkingOta ? 'animate-spin' : ''}`} />
+              <span>อัปเดตแอป OTA (GitHub Releases) &bull; ปัจจุบัน v{HEALTHHUB_DESKTOP_VERSION}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={checkingOta}
+                onClick={async () => {
+                  setCheckingOta(true);
+                  setOtaError(null);
+                  try {
+                    const info = await checkLatestGithubRelease(HEALTHHUB_DESKTOP_VERSION);
+                    setOtaInfo(info);
+                  } catch (err) {
+                    setOtaError(err instanceof Error ? err.message : 'เช็กอัปเดตไม่สำเร็จ');
+                  } finally {
+                    setCheckingOta(false);
+                  }
+                }}
+                className="crystal-btn-ghost rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {checkingOta ? 'กำลังเช็ก...' : 'เช็กอัปเดตล่าสุด'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  window.open(
+                    otaInfo?.releaseUrl || HEALTHHUB_GITHUB_RELEASES_URL,
+                    '_blank',
+                    'noopener,noreferrer'
+                  );
+                }}
+                className="crystal-btn-primary rounded-xl px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>เปิดหน้า GitHub Release</span>
+              </button>
+            </div>
+          </div>
+
+          {otaError && <div className="text-xs text-rose-400">{otaError}</div>}
+
+          {otaInfo && (
+            <div
+              className={`rounded-xl p-3 text-xs space-y-1 border ${
+                otaInfo.isUpdateAvailable
+                  ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-200'
+                  : 'bg-white/5 border-white/10 text-slate-300'
+              }`}
+            >
+              <div className="font-semibold">
+                {otaInfo.noReleasePublishedYet
+                  ? `ยังไม่มี Release บน GitHub (v${otaInfo.currentVersionName})`
+                  : otaInfo.isUpdateAvailable
+                    ? `พบเวอร์ชันใหม่ ${otaInfo.tagName}!`
+                    : `เป็นเวอร์ชันล่าสุดแล้ว (${otaInfo.tagName})`}
+              </div>
+              <div className="text-[11px] opacity-90 whitespace-pre-line">{otaInfo.changelog}</div>
+              <div className="flex flex-wrap gap-3 pt-1">
+                {otaInfo.apkDownloadUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      window.open(otaInfo.apkDownloadUrl, '_blank', 'noopener,noreferrer')
+                    }
+                    className="text-[11px] font-semibold text-sky-300 hover:underline cursor-pointer"
+                  >
+                    ดาวน์โหลด Android OTA APK ({otaInfo.apkFileName || 'HealthHub.apk'})
+                  </button>
+                )}
+                {otaInfo.pcZipDownloadUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      window.open(otaInfo.pcZipDownloadUrl, '_blank', 'noopener,noreferrer')
+                    }
+                    className="text-[11px] font-semibold text-emerald-300 hover:underline cursor-pointer"
+                  >
+                    ดาวน์โหลด PC Portable ({otaInfo.pcZipFileName || 'HealthHub-pc.zip'})
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="flex gap-2.5 pt-1">

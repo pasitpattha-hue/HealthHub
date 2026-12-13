@@ -165,8 +165,8 @@ internal fun HeroEnergyBalanceCard(
                         )
                     } else {
                         tr(
-                            "BMR ${HealthConstants.BMR_KCAL} + NEAT ${HealthConstants.NEAT_KCAL} + TEF $exactTef + Active ${currentSummary.activeBurnKcal} kcal",
-                            "BMR ${HealthConstants.BMR_KCAL} + NEAT ${HealthConstants.NEAT_KCAL} + TEF $exactTef + Active ${currentSummary.activeBurnKcal} kcal"
+                            "BMR ${currentSummary.bmrKcal} + NEAT ${HealthConstants.NEAT_KCAL} + TEF $exactTef + Active ${currentSummary.activeBurnKcal} kcal",
+                            "BMR ${currentSummary.bmrKcal} + NEAT ${HealthConstants.NEAT_KCAL} + TEF $exactTef + Active ${currentSummary.activeBurnKcal} kcal"
                         )
                     },
                     color = TextTertiary,

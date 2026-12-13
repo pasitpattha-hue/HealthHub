@@ -145,6 +145,9 @@ interface HealthDao {
     @Query("SELECT value FROM settings WHERE `key` = :key LIMIT 1")
     suspend fun getSetting(key: String): String?
 
+    @Query("SELECT value FROM settings WHERE `key` = :key LIMIT 1")
+    fun getSettingFlow(key: String): Flow<String?>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun setSetting(setting: SettingEntity)
 }

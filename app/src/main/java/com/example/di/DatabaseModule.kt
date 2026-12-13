@@ -66,7 +66,8 @@ object DatabaseModule {
                 workoutDao = provideWorkoutDao(db),
                 healthDao = provideHealthDao(db),
                 medicalDao = provideMedicalDao(db),
-                gasService = provideGoogleAppsScriptService()
+                gasService = provideGoogleAppsScriptService(),
+                appContext = context.applicationContext
             )
             repositoryInstance = instance
             instance

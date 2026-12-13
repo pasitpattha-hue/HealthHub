@@ -356,13 +356,16 @@ object HealthTelemetryFormatter {
     fun applyMealEstimateToForm(
         current: AiSnapFormState,
         est: MealPhotoEstimate,
-        statusMessage: String
+        statusMessage: String,
+        overrideTitle: String? = null
     ): AiSnapFormState {
         val calc = est.calculatedMacros
+        val resolvedTitle = overrideTitle?.trim()?.takeIf { it.isNotBlank() } ?: est.mealName
         return current.copy(
             isAnalyzing = false,
             category = CategoryType.NUTRITION,
-            title = est.mealName,
+            title = resolvedTitle,
+            lastAnalyzedTitle = resolvedTitle,
             calories = est.calories.toString(),
             protein = est.proteinG.toString(),
             carbs = est.carbsG.toString(),
@@ -389,6 +392,7 @@ object HealthTelemetryFormatter {
         isAnalyzing = false,
         category = data.category,
         title = data.title,
+        lastAnalyzedTitle = data.title,
         calories = data.calories.toString(),
         protein = data.proteinG.toString(),
         carbs = data.carbsG.toString(),

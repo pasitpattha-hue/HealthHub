@@ -4,10 +4,23 @@ import { normalizeToDisplayDate, normalizeToIsoDate } from './dateNormalizer';
 export function extractSpreadsheetId(input: string): string {
   if (!input) return DEFAULT_SPREADSHEET_ID;
   const trimmed = input.trim();
+  if (trimmed.includes('script.google.com') || trimmed.startsWith('AKfycb')) {
+    return DEFAULT_SPREADSHEET_ID;
+  }
   const match = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
-  if (match && match[1]) return match[1];
-  if (!trimmed.includes('/') && trimmed.length > 20) return trimmed;
+  if (match && match[1] && !match[1].startsWith('AKfycb')) return match[1];
+  if (!trimmed.includes('/') && trimmed.length > 20 && !trimmed.startsWith('AKfycb')) return trimmed;
   return DEFAULT_SPREADSHEET_ID;
+}
+
+export function isPlaceholderGasUrl(url: string): boolean {
+  const trimmed = String(url || '').trim();
+  if (!trimmed || !trimmed.startsWith('https://script.google.com/macros/s/')) return true;
+  return (
+    trimmed.includes('AKfycbzHealthHubV4SyncEndpoint') ||
+    trimmed.includes('YOUR_') ||
+    trimmed.includes('/xxxx/')
+  );
 }
 
 export function toDisplayDate(raw: unknown): string {

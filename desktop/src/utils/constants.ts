@@ -15,21 +15,21 @@ export function getWorkbookNameForYear(year: number): string {
   return `${year}_HealthHub`;
 }
 
-export const DEFAULT_BMR_KCAL = 1458;
+export const DEFAULT_BMR_KCAL = 1608;
 export const NEAT_KCAL = 400;
 export const TEF_FACTOR = 0.10;
 export const PROTEIN_TARGET_G = 120;
 
 export const DEFAULT_ICE_PROFILE: IceProfile = {
   bloodType: 'O+',
-  drugAllergies: 'ไม่มีประวัติแพ้ยา (None known)',
-  foodAllergies: 'ไม่มี (None)',
+  drugAllergies: 'ไม่มีประวัติแพ้ยา (No known drug allergy)',
+  foodAllergies: 'ไม่มีประวัติแพ้อาหาร (No known food allergy)',
   chronicConditions: 'ไม่มีโรคประจำตัว (None)',
   emergencyContactName: 'ผู้ติดต่อฉุกเฉิน (Demo Contact)',
   emergencyContactPhone: '080-000-0000',
   insurancePolicyNo: 'HEALTH-DEMO-2026',
   insuranceHotline: '1766',
-  socialSecurityHospital: 'โรงพยาบาลตามสิทธิ (Demo Hospital)',
+  socialSecurityHospital: 'รพ.สมิติเวชศรีราชา (Samitivej Sriracha Hospital)',
 };
 
 export const SHEET_NAMES = {
@@ -39,6 +39,7 @@ export const SHEET_NAMES = {
   bodycomp: '⚖️ BODYCOMP',
   sleep: '😴 SLEEP',
   gym: '💪 GYM_CHECKLIST',
+  weeklyPlan: '📅 WEEKLY_PLAN',
   medicalVisits: '🏥 MEDICAL_VISITS',
   medications: '💊 MEDICATIONS',
   vaccines: '💉 VACCINES',

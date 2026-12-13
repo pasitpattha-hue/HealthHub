@@ -21,10 +21,12 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
+import kotlin.math.roundToInt
 
 data class ParsedSheetData(
     val nutritionEntries: List<NutritionEntryEntity> = emptyList(),
@@ -37,14 +39,19 @@ data class ParsedSheetData(
     val medications: List<MedicationEntity> = emptyList(),
     val vaccines: List<VaccineEntity> = emptyList(),
     val labResults: List<LabResultEntity> = emptyList(),
-    val iceProfile: IceProfileEntity? = null
+    val iceProfile: IceProfileEntity? = null,
+    val activeBmrKcal: Int? = null
 )
+
+private data class DatedGymRow(val isoDate: String, val entity: MicrocycleWorkoutEntity)
 
 class GoogleAppsScriptService {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
+        .callTimeout(50, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -52,21 +59,217 @@ class GoogleAppsScriptService {
     companion object {
         private const val TAG = "GASService"
 
+        fun isPlaceholderGasUrl(url: String): Boolean {
+            val trimmed = url.trim()
+            if (trimmed.isBlank()) return true
+            if (!trimmed.startsWith("https://script.google.com/macros/s/")) return true
+            return trimmed.contains("AKfycbzHealthHubV4SyncEndpoint", ignoreCase = true) ||
+                trimmed.contains("YOUR_", ignoreCase = true) ||
+                trimmed.contains("/xxxx/", ignoreCase = true)
+        }
+
+        fun isValidGasWriteResponse(httpCode: Int, responseBody: String): Boolean {
+            if (httpCode !in 200..299) return false
+            val trimmed = responseBody.trim()
+            if (trimmed.isBlank()) return false
+            if (
+                trimmed.startsWith("<!DOCTYPE", ignoreCase = true) ||
+                trimmed.startsWith("<html", ignoreCase = true) ||
+                trimmed.startsWith("❌") ||
+                trimmed.contains("script.google.com/macros/s", ignoreCase = true) && trimmed.contains("Page Not Found", ignoreCase = true)
+            ) {
+                return false
+            }
+            if (trimmed.startsWith("{")) {
+                return runCatching {
+                    val json = JSONObject(trimmed)
+                    json.optString("status").equals("ok", ignoreCase = true) ||
+                        json.optBoolean("ok", false)
+                }.getOrDefault(false)
+            }
+            return trimmed.contains("สำเร็จ") || trimmed.equals("ok", ignoreCase = true)
+        }
+
+        fun normalizeMealTypeToThai(mealType: String): String {
+            val clean = mealType.trim()
+            if (clean.isBlank()) return "มื้อหลัก"
+            return when (clean.lowercase()) {
+                "breakfast", "morning" -> "มื้อเช้า"
+                "lunch", "midday" -> "มื้อกลางวัน"
+                "dinner", "evening" -> "มื้อเย็น"
+                "snack", "snacks", "drink", "beverage" -> "อาหารว่าง"
+                "late night", "supper", "midnight" -> "มื้อดึก"
+                "ai camera", "ai snap", "main", "meal" -> "มื้อหลัก"
+                else -> clean
+            }
+        }
+
+        fun buildMealSheetRow(meal: NutritionEntryEntity): List<Any> {
+            val displayDate = normalizeToDisplayDate(meal.date)
+            val thaiMealType = normalizeMealTypeToThai(meal.mealType)
+            val rawNote = meal.note.trim().ifBlank { "-" }
+            val safeNote = if (rawNote != "-" && rawNote.replace(",", "").toDoubleOrNull() != null) {
+                "หมายเหตุ: $rawNote"
+            } else {
+                rawNote
+            }
+            return listOf(
+                displayDate,
+                thaiMealType,
+                meal.name.ifBlank { "อาหารทั่วไป" },
+                meal.calories,
+                meal.proteinG,
+                meal.carbsG,
+                meal.fatG,
+                meal.sugarG,
+                meal.fiberG,
+                meal.sodiumMg,
+                safeNote,
+            )
+        }
+
+        fun buildMealGasPayload(meal: NutritionEntryEntity): JSONObject {
+            val rowValues = buildMealSheetRow(meal)
+            val displayDate = rowValues[0].toString()
+            val thaiMealType = rowValues[1].toString()
+            val safeNote = rowValues[10].toString()
+            val rowArray = JSONArray().apply { rowValues.forEach { put(it) } }
+            return JSONObject().apply {
+                put("action", "nutrition")
+                put("date", displayDate)
+                put("meal", thaiMealType)
+                put("menu", meal.name)
+                put("calories", meal.calories)
+                put("protein", meal.proteinG)
+                put("carbs", meal.carbsG)
+                put("fat", meal.fatG)
+                put("sugar", meal.sugarG)
+                put("fiber", meal.fiberG)
+                put("sodium", meal.sodiumMg)
+                put("note", safeNote)
+                put("nutrition", JSONArray().put(rowArray))
+            }
+        }
+
+        fun buildWorkoutSheetRow(workout: WorkoutEntity): List<Any> {
+            val displayDate = normalizeToDisplayDate(workout.date)
+            val durHours = workout.durationMin / 60
+            val durMins = workout.durationMin % 60
+            val durFormatted = "%02d:%02d:00".format(java.util.Locale.US, durHours, durMins)
+            val paceFormatted = if (workout.distanceKm > 0.0 && workout.durationMin > 0) {
+                val p = workout.durationMin / workout.distanceKm
+                val pm = p.toInt()
+                val ps = ((p - pm) * 60).toInt().coerceIn(0, 59)
+                "$pm'${ps.toString().padStart(2, '0')}\""
+            } else {
+                "-"
+            }
+            return listOf(
+                displayDate,
+                workout.type.ifBlank { "Outdoor Run" },
+                if (workout.distanceKm > 0) workout.distanceKm else "-",
+                durFormatted,
+                workout.activeBurnKcal,
+                paceFormatted,
+                if (workout.elevationDPlus > 0) workout.elevationDPlus else "-",
+                "-",
+                if (workout.avgHr > 0) workout.avgHr else "-",
+                "-",
+                "-",
+                "-",
+                if (workout.cadence > 0) workout.cadence else "-",
+                "-",
+                "-",
+                "-",
+                if (workout.gctMs > 0) workout.gctMs else "-",
+                "-",
+                "-",
+                workout.title.ifBlank { "-" },
+            )
+        }
+
+        fun buildWorkoutGasPayload(workout: WorkoutEntity): JSONObject {
+            val row = JSONArray().apply { buildWorkoutSheetRow(workout).forEach { put(it) } }
+            return JSONObject().apply {
+                put("action", "workout")
+                put("workout", JSONArray().put(row))
+            }
+        }
+
+        fun buildBodyCompSheetRow(bodyComp: BodyCompEntity): List<Any> {
+            val displayDate = normalizeToDisplayDate(bodyComp.date)
+            val cells = MutableList<Any>(38) { "-" }
+            cells[0] = displayDate
+            cells[1] = bodyComp.sourceDevice.ifBlank { "Huawei Scale" }
+            cells[2] = bodyComp.weightKg
+            cells[3] = bodyComp.bodyFatPct
+            cells[5] = bodyComp.smmKg
+            cells[7] = bodyComp.visceralFat
+            cells[11] = bodyComp.waterPct
+            cells[24] = bodyComp.aptCm
+            cells[37] = "Synced from HealthHub Android"
+            return cells
+        }
+
+        fun buildBodyCompGasPayload(bodyComp: BodyCompEntity): JSONObject {
+            val row = JSONArray().apply { buildBodyCompSheetRow(bodyComp).forEach { put(it) } }
+            return JSONObject().apply {
+                put("action", "bodycomp")
+                put("bodycomp", JSONArray().put(row))
+            }
+        }
+
+        fun buildSleepSheetRow(sleep: SleepEntity): List<Any> {
+            val totalMins = (sleep.durationHours * 60).toInt()
+            val durStr = "${totalMins / 60}h ${totalMins % 60}m"
+            return listOf(
+                sleep.date,
+                "-",
+                "-",
+                durStr,
+                sleep.sleepScore,
+                "${sleep.deepSleepPct}%",
+                "-",
+                "-",
+                0,
+                "-",
+                "-",
+                sleep.avgHr,
+                sleep.avgHrvMs,
+                "-",
+                "-",
+                "Synced from HealthHub Android",
+            )
+        }
+
+        fun buildSleepGasPayload(sleep: SleepEntity): JSONObject {
+            val row = JSONArray().apply { buildSleepSheetRow(sleep).forEach { put(it) } }
+            return JSONObject().apply {
+                put("action", "sleep")
+                put("sleep", JSONArray().put(row))
+            }
+        }
+
         /**
          * Extracts Google Spreadsheet ID from either a full URL or a raw ID string.
-         * Example: https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SPREADSHEET_ID/edit -> YOUR_GOOGLE_SPREADSHEET_ID
+         * Guards against accidental Google Apps Script URLs or AKfycb deployment IDs.
          */
         fun extractSpreadsheetId(input: String): String {
             val trimmed = input.trim()
-            if (trimmed.isBlank()) return HealthConstants.DEFAULT_SPREADSHEET_ID
+            val fallback = HealthConstants.resolveDefaultSpreadsheetId()
+            if (trimmed.isBlank()) return fallback
+            if (trimmed.contains("script.google.com", ignoreCase = true) || trimmed.startsWith("AKfycb")) {
+                return fallback
+            }
             val pattern = Pattern.compile("/spreadsheets/d/([a-zA-Z0-9-_]+)")
             val matcher = pattern.matcher(trimmed)
             return if (matcher.find()) {
-                matcher.group(1) ?: HealthConstants.DEFAULT_SPREADSHEET_ID
-            } else if (!trimmed.contains("/") && trimmed.length > 20) {
+                val matched = matcher.group(1)
+                if (!matched.isNullOrBlank() && !matched.startsWith("AKfycb")) matched else fallback
+            } else if (!trimmed.contains("/") && trimmed.length > 20 && !trimmed.startsWith("AKfycb")) {
                 trimmed
             } else {
-                HealthConstants.DEFAULT_SPREADSHEET_ID
+                fallback
             }
         }
 
@@ -173,6 +376,42 @@ class GoogleAppsScriptService {
         }
     }
 
+    fun parseCsvMapToSheetData(csvByTab: Map<String, String>): ParsedSheetData {
+        val nutritionEntries = parseNutritionCsv(csvByTab["🥗 NUTRITION"])
+        val workouts = parseWorkoutCsv(csvByTab["🏃 WORKOUT"])
+        val bodyComps = parseBodyCompCsv(csvByTab["⚖️ BODYCOMP"])
+        val sleeps = parseSleepCsv(csvByTab["😴 SLEEP"])
+        val gymExercises = parseGymChecklistCsv(csvByTab["💪 GYM_CHECKLIST"], csvByTab["📅 WEEKLY_PLAN"])
+        val dailyLogs = synthesizeDailyLogs(
+            csvByTab["📊 DASHBOARD"],
+            nutritionEntries,
+            workouts,
+            bodyComps,
+            sleeps
+        )
+        val medicalVisits = parseMedicalVisitsCsv(csvByTab["🏥 MEDICAL_VISITS"])
+        val medications = parseMedicationsCsv(csvByTab["💊 MEDICATIONS"])
+        val vaccines = parseVaccinesCsv(csvByTab["💉 VACCINES"])
+        val labResults = parseLabResultsCsv(csvByTab["🧪 LAB_RESULTS"])
+        val iceProfile = parseIceProfileCsv(csvByTab["🆘 ICE_PROFILE"])
+        val activeBmrKcal = extractLatestBmrKcal(csvByTab["⚖️ BODYCOMP"])
+
+        return ParsedSheetData(
+            nutritionEntries = nutritionEntries,
+            workouts = workouts,
+            bodyComps = bodyComps,
+            sleeps = sleeps,
+            gymExercises = gymExercises,
+            dailyLogs = dailyLogs,
+            medicalVisits = medicalVisits,
+            medications = medications,
+            vaccines = vaccines,
+            labResults = labResults,
+            iceProfile = iceProfile,
+            activeBmrKcal = activeBmrKcal
+        )
+    }
+
     /**
      * Pulls and parses all 6 core sheets from the Google Spreadsheet:
      * 1. 🥗 NUTRITION
@@ -202,9 +441,10 @@ class GoogleAppsScriptService {
             val sleepCsv = fetchSheetCsv(resolvedId, "😴 SLEEP")
             val sleeps = parseSleepCsv(sleepCsv)
 
-            // 5. Fetch Gym Checklist
+            // 5. Fetch Gym Checklist + Weekly Plan
             val gymCsv = fetchSheetCsv(resolvedId, "💪 GYM_CHECKLIST")
-            val gymExercises = parseGymChecklistCsv(gymCsv)
+            val weeklyPlanCsv = fetchSheetCsv(resolvedId, "📅 WEEKLY_PLAN")
+            val gymExercises = parseGymChecklistCsv(gymCsv, weeklyPlanCsv)
 
             // 6. Fetch Dashboard & synthesize Daily Logs
             val dashboardCsv = fetchSheetCsv(resolvedId, "📊 DASHBOARD")
@@ -216,6 +456,7 @@ class GoogleAppsScriptService {
             val vaccines = parseVaccinesCsv(fetchSheetCsv(resolvedId, "💉 VACCINES"))
             val labResults = parseLabResultsCsv(fetchSheetCsv(resolvedId, "🧪 LAB_RESULTS"))
             val iceProfile = parseIceProfileCsv(fetchSheetCsv(resolvedId, "🆘 ICE_PROFILE"))
+            val activeBmrKcal = extractLatestBmrKcal(bodyCompCsv)
 
             if (nutritionEntries.isEmpty() && workouts.isEmpty() && dailyLogs.isEmpty() && medicalVisits.isEmpty()) {
                 return@withContext Result.failure(
@@ -236,7 +477,8 @@ class GoogleAppsScriptService {
                     medications = medications,
                     vaccines = vaccines,
                     labResults = labResults,
-                    iceProfile = iceProfile
+                    iceProfile = iceProfile,
+                    activeBmrKcal = activeBmrKcal
                 )
             )
         } catch (e: Exception) {
@@ -314,12 +556,36 @@ class GoogleAppsScriptService {
         return results
     }
 
+    private fun normalizeHeaderKey(raw: String): String =
+        raw.trim().lowercase().replace(Regex("[\\s_\\-()/]+"), "")
+
+    /**
+     * Priority-ordered header lookup:
+     * 1. Exact normalized match in keyword priority order (`Unit` wins over `Location_Unit`)
+     * 2. Substring normalized match in keyword priority order (`Medication_Name` wins over `Hospital_Name`)
+     * 3. `fallback` (pass `-1` when optional so missing columns never read unrelated column positions)
+     */
     private fun findColIndex(headers: List<String>, fallback: Int, vararg keywords: String): Int {
-        val found = headers.indexOfFirst { h ->
-            val lower = h.lowercase()
-            keywords.any { kw -> lower.contains(kw.lowercase()) }
+        val normHeaders = headers.map { normalizeHeaderKey(it) }
+        val normKeywords = keywords.map { normalizeHeaderKey(it) }.filter { it.isNotEmpty() }
+        for (kw in normKeywords) {
+            val exact = normHeaders.indexOfFirst { it == kw }
+            if (exact >= 0) return exact
         }
-        return if (found >= 0) found else fallback
+        for (kw in normKeywords) {
+            val partial = normHeaders.indexOfFirst { it.contains(kw) }
+            if (partial >= 0) return partial
+        }
+        return fallback
+    }
+
+    private fun hasAnyExpectedHeader(headers: List<String>, vararg expectedKeywords: String): Boolean {
+        val normHeaders = headers.map { normalizeHeaderKey(it) }.filter { it.isNotEmpty() }
+        if (normHeaders.isEmpty()) return false
+        return expectedKeywords.any { kw ->
+            val nkw = normalizeHeaderKey(kw)
+            normHeaders.any { h -> h == nkw || h.contains(nkw) }
+        }
     }
 
     /**
@@ -386,11 +652,11 @@ class GoogleAppsScriptService {
 
         val headers = rows[0]
         val weightIdx = findColIndex(headers, 2, "น้ำหนัก", "weight")
-        val fatPctIdx = findColIndex(headers, 3, "% ไขมัน", "ไขมัน (%)", "body fat", "fat %")
-        val smmIdx = findColIndex(headers, 5, "กล้ามเนื้อโครงร่าง", "smm", "skeletal")
+        val fatPctIdx = findColIndex(headers, 3, "% ไขมัน", "ไขมัน (%)", "bodyfat", "fat")
+        val smmIdx = findColIndex(headers, 5, "กล้ามเนื้อโครงร่าง", "skeletalmuscle", "smm", "skeletal")
         val visceralIdx = findColIndex(headers, 7, "ไขมันช่องท้อง", "visceral")
-        val waterIdx = findColIndex(headers, 11, "น้ำในร่างกาย", "water")
-        val aptIdx = findColIndex(headers, 24, "pelvic", "apt", "เชิงกราน")
+        val waterIdx = findColIndex(headers, 11, "น้ำในร่างกาย", "bodywater", "water")
+        val aptIdx = findColIndex(headers, 24, "anteriorpelvictilt", "pelvic", "apt", "เชิงกราน")
 
         val results = mutableListOf<BodyCompEntity>()
         for (i in 1 until rows.size) {
@@ -402,11 +668,12 @@ class GoogleAppsScriptService {
 
             val source = row.getOrNull(1)?.ifBlank { "Scale" } ?: "Scale"
             val weight = row.getOrNull(weightIdx)?.replace(",", "")?.toDoubleOrNull() ?: continue
-            val fatPct = row.getOrNull(fatPctIdx)?.replace(",", "")?.toDoubleOrNull() ?: 20.0
-            val smm = row.getOrNull(smmIdx)?.replace(",", "")?.toDoubleOrNull() ?: 30.0
-            val water = row.getOrNull(waterIdx)?.replace(",", "")?.toDoubleOrNull() ?: 55.0
-            val apt = row.getOrNull(aptIdx)?.replace(",", "")?.toDoubleOrNull() ?: 11.7
-            val visceral = row.getOrNull(visceralIdx)?.replace(",", "")?.toDoubleOrNull()?.toInt() ?: 5
+            val fatPct = row.getOrNull(fatPctIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+            val smm = row.getOrNull(smmIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+            val water = row.getOrNull(waterIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+            // Keep 0.0 when device did not measure APT (e.g. Huawei Scale '-') so latest 3D Visbody APT carries forward!
+            val apt = row.getOrNull(aptIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+            val visceral = row.getOrNull(visceralIdx)?.replace(",", "")?.toDoubleOrNull()?.toInt() ?: 0
 
             results.add(
                 BodyCompEntity(
@@ -425,6 +692,28 @@ class GoogleAppsScriptService {
         return results
     }
 
+    private fun extractLatestBmrKcal(bodyCompCsv: String?): Int? {
+        if (bodyCompCsv.isNullOrBlank()) return null
+        val rows = parseCsv(bodyCompCsv)
+        if (rows.size <= 1) return null
+        val headers = rows[0]
+        val bmrIdx = findColIndex(headers, 20, "bmr", "การเผาผลาญพื้นฐาน", "เผาผลาญพื้นฐาน")
+        var bestDate = ""
+        var bestBmr: Int? = null
+        for (i in 1 until rows.size) {
+            val row = rows[i]
+            val isoDate = normalizeToIsoDate(row.getOrNull(0) ?: continue)
+            if (isoDate.isBlank()) continue
+            val bmr = row.getOrNull(bmrIdx)?.replace(",", "")?.toDoubleOrNull()?.roundToInt() ?: continue
+            if (bmr !in 900..4000) continue
+            if (isoDate >= bestDate) {
+                bestDate = isoDate
+                bestBmr = bmr
+            }
+        }
+        return bestBmr
+    }
+
     /**
      * Parses 😴 SLEEP CSV rows into SleepEntity objects using dynamic header lookup.
      */
@@ -434,10 +723,10 @@ class GoogleAppsScriptService {
         if (rows.size <= 1) return emptyList()
 
         val headers = rows[0]
-        val totalSleepIdx = findColIndex(headers, 3, "เวลานอนรวม", "total sleep", "duration")
-        val scoreIdx = findColIndex(headers, 4, "คะแนน", "score")
-        val deepIdx = findColIndex(headers, 5, "หลับลึก", "deep")
-        val hrIdx = findColIndex(headers, 11, "หัวใจ", "avg hr", "heart")
+        val totalSleepIdx = findColIndex(headers, 3, "เวลานอนรวม", "totalsleep", "duration")
+        val scoreIdx = findColIndex(headers, 4, "sleepscore", "คะแนน", "score")
+        val deepIdx = findColIndex(headers, 5, "deepsleep", "หลับลึก", "deep")
+        val hrIdx = findColIndex(headers, 11, "avgsleephr", "หัวใจ", "avghr", "heart")
         val hrvIdx = findColIndex(headers, 12, "hrv")
 
         val results = mutableListOf<SleepEntity>()
@@ -448,13 +737,15 @@ class GoogleAppsScriptService {
             val isoDate = normalizeToIsoDate(rawDate)
             if (isoDate.isBlank()) continue
 
-            val totalSleepStr = row.getOrNull(totalSleepIdx) ?: "7h 0m"
+            val totalSleepStr = row.getOrNull(totalSleepIdx) ?: ""
             val durationHours = parseSleepHours(totalSleepStr)
-            val score = row.getOrNull(scoreIdx)?.replace(",", "")?.toDoubleOrNull()?.toInt() ?: 80
+            val score = row.getOrNull(scoreIdx)?.replace(",", "")?.toDoubleOrNull()?.roundToInt() ?: 0
             val deepStr = row.getOrNull(deepIdx) ?: ""
-            val deepPct = Regex("(\\d+)\\s*%").find(deepStr)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 25
-            val avgHr = row.getOrNull(hrIdx)?.replace(",", "")?.toDoubleOrNull()?.toInt() ?: 58
-            val avgHrv = row.getOrNull(hrvIdx)?.replace(",", "")?.toDoubleOrNull()?.toInt() ?: 85
+            val deepPct = Regex("(\\d+(?:\\.\\d+)?)\\s*%").find(deepStr)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.roundToInt()
+                ?: deepStr.replace(",", "").toDoubleOrNull()?.let { if (it in 0.01..1.0) (it * 100).roundToInt() else it.roundToInt() }
+                ?: 0
+            val avgHr = row.getOrNull(hrIdx)?.replace(",", "")?.toDoubleOrNull()?.roundToInt() ?: 0
+            val avgHrv = row.getOrNull(hrvIdx)?.replace(",", "")?.toDoubleOrNull()?.roundToInt() ?: 0
 
             results.add(
                 SleepEntity(
@@ -471,13 +762,67 @@ class GoogleAppsScriptService {
         return results
     }
 
-    /**
-     * Parses 💪 GYM_CHECKLIST CSV rows into MicrocycleWorkoutEntity objects.
-     */
-    private fun parseGymChecklistCsv(csv: String?): List<MicrocycleWorkoutEntity> {
-        if (csv.isNullOrBlank()) return emptyList()
+    private data class WeeklyPlanRow(
+        val dayCode: String,
+        val dayOfWeek: String,
+        val focusProgram: String,
+        val targetDuration: String,
+        val notesProtocol: String
+    )
+
+    private fun parseWeeklyPlanCsv(csv: String?): Map<String, WeeklyPlanRow> {
+        if (csv.isNullOrBlank()) return emptyMap()
         val rows = parseCsv(csv)
-        if (rows.size <= 1) return emptyList()
+        if (rows.size <= 1) return emptyMap()
+        val headers = rows[0]
+        if (!hasAnyExpectedHeader(headers, "planid", "focusprogram", "dayofweek", "แผนซ้อม")) {
+            return emptyMap()
+        }
+        val idIdx = findColIndex(headers, 0, "planid", "daycode", "id")
+        val dayIdx = findColIndex(headers, 1, "dayofweek", "วัน")
+        val focusIdx = findColIndex(headers, 2, "programtitle", "focusprogram", "program", "focus")
+        val targetIdx = findColIndex(headers, 3, "targetfocus", "targetdurationdist", "target", "duration")
+        val notesIdx = findColIndex(headers, 4, "keysessions", "notesprotocol", "notes", "หมายเหตุ")
+
+        val dayCodeMap = mapOf(
+            "วันอาทิตย์" to "P-01",
+            "วันจันทร์" to "P-02",
+            "วันอังคาร" to "P-03",
+            "วันพุธ" to "P-04",
+            "วันพฤหัสบดี" to "P-05",
+            "วันศุกร์" to "P-06",
+            "วันเสาร์" to "P-07"
+        )
+        val map = mutableMapOf<String, WeeklyPlanRow>()
+        for (i in 1 until rows.size) {
+            val r = rows[i]
+            val dayOfWeek = r.getOrNull(dayIdx)?.trim().orEmpty()
+            val rawId = r.getOrNull(idIdx)?.trim().orEmpty()
+            val dayCode = if (rawId.matches(Regex("P-0[1-7]", RegexOption.IGNORE_CASE))) {
+                rawId.uppercase()
+            } else {
+                dayCodeMap[dayOfWeek] ?: continue
+            }
+            val focus = r.getOrNull(focusIdx)?.trim().orEmpty()
+            if (focus.isBlank()) continue
+            map[dayCode] = WeeklyPlanRow(
+                dayCode = dayCode,
+                dayOfWeek = dayOfWeek.ifBlank { dayCode },
+                focusProgram = focus,
+                targetDuration = r.getOrNull(targetIdx)?.trim().orEmpty(),
+                notesProtocol = r.getOrNull(notesIdx)?.trim().orEmpty()
+            )
+        }
+        return map
+    }
+
+    /**
+     * Parses 💪 GYM_CHECKLIST (+ optional 📅 WEEKLY_PLAN) CSV rows into MicrocycleWorkoutEntity objects.
+     */
+    private fun parseGymChecklistCsv(csv: String?, weeklyPlanCsv: String? = null): List<MicrocycleWorkoutEntity> {
+        val weeklyPlan = parseWeeklyPlanCsv(weeklyPlanCsv)
+        if (csv.isNullOrBlank() && weeklyPlan.isEmpty()) return emptyList()
+        val rows = if (!csv.isNullOrBlank()) parseCsv(csv) else emptyList()
 
         val dayCodeMap = mapOf(
             "วันอาทิตย์" to "P-01",
@@ -489,7 +834,6 @@ class GoogleAppsScriptService {
             "วันเสาร์" to "P-07"
         )
 
-        data class DatedGymRow(val isoDate: String, val entity: MicrocycleWorkoutEntity)
         val rawRows = mutableListOf<DatedGymRow>()
         for (i in 1 until rows.size) {
             val row = rows[i]
@@ -505,6 +849,7 @@ class GoogleAppsScriptService {
             val maxWeight = row.getOrNull(7)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
             val actualWeights = row.getOrNull(8)?.trim().orEmpty()
             val cues = row.getOrNull(9)?.trim().orEmpty()
+            val planForDay = weeklyPlan[dayCode]
             val richNotes = listOfNotNull(
                 targetMuscle.takeIf { it.isNotBlank() },
                 actualWeights.takeIf { it.isNotBlank() && it != "-" }?.let { "Sets: $it" },
@@ -512,6 +857,12 @@ class GoogleAppsScriptService {
             ).joinToString(" • ")
 
             val sets = extractSetsCount(setsReps)
+            val sessionTitle = when {
+                planForDay != null && isoDate.isNotBlank() -> "${planForDay.focusProgram} • ล่าสุด $rawDate"
+                planForDay != null -> planForDay.focusProgram
+                isoDate.isNotBlank() -> "$dayOfWeek • ล่าสุด $rawDate"
+                else -> targetMuscle
+            }
 
             rawRows.add(
                 DatedGymRow(
@@ -519,7 +870,7 @@ class GoogleAppsScriptService {
                     entity = MicrocycleWorkoutEntity(
                         dayCode = dayCode,
                         dayName = if (isoDate.isNotBlank()) "$dayOfWeek ($rawDate)" else dayOfWeek.ifBlank { "วันซ้อม" },
-                        sessionTitle = if (isoDate.isNotBlank()) "$dayOfWeek • ล่าสุด $rawDate" else targetMuscle,
+                        sessionTitle = sessionTitle,
                         exerciseName = exerciseName,
                         setsReps = setsReps,
                         topWeightKg = maxWeight,
@@ -537,7 +888,9 @@ class GoogleAppsScriptService {
 
         // Keep only the latest session date per dayCode so historical weeks don't duplicate
         val results = mutableListOf<MicrocycleWorkoutEntity>()
-        rawRows.groupBy { it.entity.dayCode }.forEach { (_, dayItems) ->
+        val coveredCodes = mutableSetOf<String>()
+        rawRows.groupBy { it.entity.dayCode }.forEach { (code, dayItems) ->
+            coveredCodes.add(code)
             val latestIso = dayItems.maxOfOrNull { it.isoDate } ?: ""
             val latestSession = if (latestIso.isNotBlank()) {
                 dayItems.filter { it.isoDate == latestIso }
@@ -546,7 +899,32 @@ class GoogleAppsScriptService {
             }
             results.addAll(latestSession.map { it.entity })
         }
-        return results
+
+        // Populate days defined in 📅 WEEKLY_PLAN that have no gym exercises (e.g. P-01 Full Rest Day)
+        weeklyPlan.values.sortedBy { it.dayCode }.forEach { plan ->
+            if (plan.dayCode !in coveredCodes) {
+                val isRest = plan.focusProgram.contains("พัก", ignoreCase = true) ||
+                    plan.focusProgram.contains("rest", ignoreCase = true)
+                results.add(
+                    MicrocycleWorkoutEntity(
+                        dayCode = plan.dayCode,
+                        dayName = plan.dayOfWeek,
+                        sessionTitle = plan.focusProgram,
+                        exerciseName = plan.focusProgram,
+                        setsReps = plan.targetDuration.ifBlank { if (isRest) "Active Recovery" else "1 Session" },
+                        topWeightKg = 0.0,
+                        targetRpe = if (isRest) 3.0 else 7.0,
+                        restSeconds = 0,
+                        completedSets = if (isRest) 1 else 0,
+                        totalSets = 1,
+                        isCompleted = isRest,
+                        notes = plan.notesProtocol,
+                        isSynced = true
+                    )
+                )
+            }
+        }
+        return results.sortedBy { it.dayCode }
     }
 
     /**
@@ -601,20 +979,27 @@ class GoogleAppsScriptService {
                 sleeps.map { it.date } +
                 dateMap.keys).distinct().sortedDescending()
 
-        val latestBodyComp = bodyComps.maxByOrNull { it.date }
-        val latestSleep = sleeps.maxByOrNull { it.date }
+        val sortedBodyComps = bodyComps.sortedBy { it.date }
+        val latestBodyComp = sortedBodyComps.lastOrNull()
+        val latestAptBodyComp = sortedBodyComps.lastOrNull { it.aptCm > 0.0 }
+        val sortedSleeps = sleeps.sortedBy { it.date }
+        val latestScoredSleep = sortedSleeps.lastOrNull { it.sleepScore > 0 } ?: sortedSleeps.lastOrNull()
 
         for (date in allDates) {
             val existing = dateMap[date]
             val dayMeals = nutritionEntries.filter { it.date == date }
             val dayWorkouts = workouts.filter { it.date == date }
-            val dayBodyComp = bodyComps.filter { it.date == date }.lastOrNull() ?: latestBodyComp
-            val daySleep = sleeps.filter { it.date == date }.lastOrNull() ?: latestSleep
+            val dayBodyComp = sortedBodyComps.lastOrNull { it.date <= date } ?: latestBodyComp
+            val resolvedAptCm = sortedBodyComps.lastOrNull { it.date <= date && it.aptCm > 0.0 }?.aptCm
+                ?: latestAptBodyComp?.aptCm
+                ?: 9.4
+            val exactDaySleep = sortedSleeps.lastOrNull { it.date == date }
+            val fallbackSleep = sortedSleeps.lastOrNull { it.date <= date && it.sleepScore > 0 } ?: latestScoredSleep
 
             val intake = if (dayMeals.isNotEmpty()) dayMeals.sumOf { it.calories } else existing?.intakeKcal ?: 0
-            val pro = if (dayMeals.isNotEmpty()) dayMeals.sumOf { it.proteinG }.toInt() else existing?.proteinG ?: 0
-            val carb = if (dayMeals.isNotEmpty()) dayMeals.sumOf { it.carbsG }.toInt() else existing?.carbsG ?: 0
-            val fat = if (dayMeals.isNotEmpty()) dayMeals.sumOf { it.fatG }.toInt() else existing?.fatG ?: 0
+            val pro = if (dayMeals.isNotEmpty()) dayMeals.sumOf { it.proteinG }.roundToInt() else existing?.proteinG ?: 0
+            val carb = if (dayMeals.isNotEmpty()) dayMeals.sumOf { it.carbsG }.roundToInt() else existing?.carbsG ?: 0
+            val fat = if (dayMeals.isNotEmpty()) dayMeals.sumOf { it.fatG }.roundToInt() else existing?.fatG ?: 0
             val sug = if (dayMeals.isNotEmpty()) dayMeals.sumOf { it.sugarG } else existing?.sugarG ?: 0.0
             val fib = if (dayMeals.isNotEmpty()) dayMeals.sumOf { it.fiberG } else existing?.fiberG ?: 0.0
             val sod = if (dayMeals.isNotEmpty()) dayMeals.sumOf { it.sodiumMg } else existing?.sodiumMg ?: 0
@@ -637,13 +1022,13 @@ class GoogleAppsScriptService {
                 fiberG = fib,
                 activeBurnKcal = burn,
                 workoutTitle = workoutTitle,
-                weightKg = dayBodyComp?.weightKg ?: 74.45,
+                weightKg = dayBodyComp?.weightKg ?: 75.05,
                 weightSource = dayBodyComp?.sourceDevice ?: "Huawei Scale 3 BLE",
                 smmKg = dayBodyComp?.smmKg ?: 30.8,
-                bodyFatPct = dayBodyComp?.bodyFatPct ?: 23.6,
-                aptCm = dayBodyComp?.aptCm ?: 11.7,
-                sleepHrvMs = daySleep?.avgHrvMs ?: 85,
-                sleepScore = daySleep?.sleepScore ?: 84,
+                bodyFatPct = dayBodyComp?.bodyFatPct ?: 23.2,
+                aptCm = resolvedAptCm,
+                sleepHrvMs = exactDaySleep?.avgHrvMs ?: (fallbackSleep?.avgHrvMs ?: 0),
+                sleepScore = exactDaySleep?.sleepScore ?: (fallbackSleep?.sleepScore ?: 0),
                 isSynced = true
             )
         }
@@ -653,20 +1038,41 @@ class GoogleAppsScriptService {
 
     // Helper parsing utilities
     private fun parseDurationToMinutes(durationStr: String): Int {
-        val parts = durationStr.split(":")
+        val clean = durationStr.trim()
+        if (clean.isBlank() || clean == "-") return 0
+        val parts = clean.split(":")
         return when (parts.size) {
-            3 -> (parts[0].toIntOrNull() ?: 0) * 60 + (parts[1].toIntOrNull() ?: 0)
-            2 -> (parts[0].toIntOrNull() ?: 0)
-            else -> 30
+            3 -> {
+                val h = parts[0].toIntOrNull() ?: 0
+                val m = parts[1].toIntOrNull() ?: 0
+                val s = parts[2].toDoubleOrNull() ?: 0.0
+                h * 60 + m + (s / 60.0).roundToInt()
+            }
+            2 -> {
+                val m = parts[0].toIntOrNull() ?: 0
+                val s = parts[1].toDoubleOrNull() ?: 0.0
+                m + (s / 60.0).roundToInt()
+            }
+            else -> {
+                val minMatch = Pattern.compile("(\\d+(?:\\.\\d+)?)").matcher(clean)
+                if (minMatch.find()) minMatch.group(1)?.toDoubleOrNull()?.roundToInt() ?: 0 else 0
+            }
         }
     }
 
     private fun parseSleepHours(str: String): Double {
-        val hMatcher = Pattern.compile("(\\d+)\\s*h").matcher(str)
-        val mMatcher = Pattern.compile("(\\d+)\\s*m").matcher(str)
-        val h = if (hMatcher.find()) hMatcher.group(1)?.toDoubleOrNull() ?: 7.0 else 7.0
-        val m = if (mMatcher.find()) mMatcher.group(1)?.toDoubleOrNull() ?: 0.0 else 0.0
-        return h + (m / 60.0)
+        val clean = str.trim()
+        if (clean.isBlank() || clean == "-") return 0.0
+        val hMatcher = Pattern.compile("(\\d+)\\s*(?:h|ชม)", Pattern.CASE_INSENSITIVE).matcher(clean)
+        val mMatcher = Pattern.compile("(\\d+)\\s*(?:m|นาที)", Pattern.CASE_INSENSITIVE).matcher(clean)
+        val hasH = hMatcher.find()
+        val hasM = mMatcher.find()
+        if (hasH || hasM) {
+            val h = if (hasH) hMatcher.group(1)?.toDoubleOrNull() ?: 0.0 else 0.0
+            val m = if (hasM) mMatcher.group(1)?.toDoubleOrNull() ?: 0.0 else 0.0
+            return h + (m / 60.0)
+        }
+        return clean.toDoubleOrNull() ?: 0.0
     }
 
     private fun extractSetsCount(str: String): Int {
@@ -697,18 +1103,28 @@ class GoogleAppsScriptService {
     }
 
     /**
-     * Sends payload to deployed Google Apps Script Web App.
+     * Sends payload to deployed Google Apps Script Web App and validates JSON confirmation
+     * (rejecting placeholder URLs, HTTP 404s, and Apps Script 200 OK HTML error pages).
      */
     suspend fun syncPayloadToGas(webhookUrl: String, payload: JSONObject): Boolean = withContext(Dispatchers.IO) {
-        if (webhookUrl.isBlank()) return@withContext false
+        if (isPlaceholderGasUrl(webhookUrl)) {
+            Log.w(TAG, "GAS webhook URL is blank or placeholder; storing entry locally as unsynced")
+            return@withContext false
+        }
         try {
-            val body = payload.toString().toRequestBody("application/json".toMediaType())
+            val body = payload.toString().toRequestBody("text/plain; charset=utf-8".toMediaType())
             val request = Request.Builder()
-                .url(webhookUrl)
+                .url(webhookUrl.trim())
                 .post(body)
+                .header("User-Agent", "HealthHub-Android/7.0")
                 .build()
             client.newCall(request).execute().use { response ->
-                response.isSuccessful || response.code in 200..399
+                val respText = response.body?.string().orEmpty()
+                val ok = isValidGasWriteResponse(response.code, respText)
+                if (!ok) {
+                    Log.w(TAG, "GAS write rejected (HTTP ${response.code}): ${respText.take(200)}")
+                }
+                ok
             }
         } catch (e: Exception) {
             Log.w(TAG, "Offline or webhook unreachable, stored locally in Room: ${e.message}")
@@ -717,31 +1133,72 @@ class GoogleAppsScriptService {
     }
 
     /**
-     * Conveniently syncs a Meal to the Apps Script endpoint matching its doGet parameters:
-     * action=nutrition, date=dd/MM/yyyy, meal=..., menu=..., calories=..., etc.
+     * Syncs a Meal to the deployed Health Sync Hub Apps Script Web App (`doPost` `nutrition: [[...]]`).
      */
     suspend fun syncMealToSheet(webhookUrl: String, meal: NutritionEntryEntity): Boolean = withContext(Dispatchers.IO) {
-        if (webhookUrl.isBlank()) return@withContext false
+        if (isPlaceholderGasUrl(webhookUrl)) return@withContext false
         try {
-            val displayDate = normalizeToDisplayDate(meal.date)
-            val json = JSONObject().apply {
-                put("action", "nutrition")
-                put("date", displayDate)
-                put("meal", meal.mealType)
-                put("menu", meal.name)
-                put("calories", meal.calories)
-                put("protein", meal.proteinG)
-                put("carbs", meal.carbsG)
-                put("fat", meal.fatG)
-                put("sugar", meal.sugarG)
-                put("fiber", meal.fiberG)
-                put("sodium", meal.sodiumMg)
-                put("note", meal.note)
-            }
-            syncPayloadToGas(webhookUrl, json)
+            syncPayloadToGas(webhookUrl, buildMealGasPayload(meal))
         } catch (e: Exception) {
             Log.w(TAG, "Error syncing meal to GAS: ${e.message}")
             false
+        }
+    }
+
+    suspend fun syncWorkoutToSheet(webhookUrl: String, workout: WorkoutEntity): Boolean = withContext(Dispatchers.IO) {
+        if (isPlaceholderGasUrl(webhookUrl)) return@withContext false
+        runCatching { syncPayloadToGas(webhookUrl, buildWorkoutGasPayload(workout)) }.getOrDefault(false)
+    }
+
+    suspend fun syncBodyCompToSheet(webhookUrl: String, bodyComp: BodyCompEntity): Boolean = withContext(Dispatchers.IO) {
+        if (isPlaceholderGasUrl(webhookUrl)) return@withContext false
+        runCatching { syncPayloadToGas(webhookUrl, buildBodyCompGasPayload(bodyComp)) }.getOrDefault(false)
+    }
+
+    suspend fun syncSleepToSheet(webhookUrl: String, sleep: SleepEntity): Boolean = withContext(Dispatchers.IO) {
+        if (isPlaceholderGasUrl(webhookUrl)) return@withContext false
+        runCatching { syncPayloadToGas(webhookUrl, buildSleepGasPayload(sleep)) }.getOrDefault(false)
+    }
+
+    private fun normalizeClaimStatus(raw: String): String {
+        val clean = raw.trim().lowercase()
+        return when {
+            clean.isBlank() || clean == "-" || clean == "none" || clean == "n/a" -> "none"
+            clean.contains("approve") || clean.contains("อนุมัติ") || clean.contains("paid") -> "approved"
+            clean.contains("pend") || clean.contains("รอ") || clean.contains("submit") -> "pending"
+            clean.contains("reject") || clean.contains("ปฏิเสธ") || clean.contains("deny") -> "rejected"
+            else -> clean
+        }
+    }
+
+    private fun parseRefBoundsFromRange(rangeStr: String): Pair<Double, Double> {
+        val clean = rangeStr.replace(",", "").trim()
+        if (clean.isBlank() || clean == "-") return 0.0 to 0.0
+        Regex("<\\s*=?(?:\\s*)(\\d+(?:\\.\\d+)?)").find(clean)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let {
+            return 0.0 to it
+        }
+        Regex(">\\s*=?(?:\\s*)(\\d+(?:\\.\\d+)?)").find(clean)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let {
+            return it to 0.0
+        }
+        val dashMatch = Regex("(\\d+(?:\\.\\d+)?)\\s*[-–~]\\s*(\\d+(?:\\.\\d+)?)").find(clean)
+        if (dashMatch != null) {
+            val lo = dashMatch.groupValues[1].toDoubleOrNull() ?: 0.0
+            val hi = dashMatch.groupValues[2].toDoubleOrNull() ?: 0.0
+            return lo to hi
+        }
+        return 0.0 to 0.0
+    }
+
+    private fun normalizeLabStatus(rawStatus: String, rawFlag: String, value: Double, refMin: Double, refMax: Double): String {
+        val st = rawStatus.trim().lowercase()
+        val fl = rawFlag.trim().uppercase()
+        return when {
+            st.contains("borderline") || fl == "B" -> "borderline"
+            fl in setOf("H", "L", "HH", "LL", "A", "ABNORMAL", "CRITICAL") -> "abnormal"
+            st.startsWith("above") || st.startsWith("below") || st.startsWith("high") || st.startsWith("low") || st.startsWith("abnormal") -> "abnormal"
+            st.startsWith("normal") || st.startsWith("calculated") || fl == "N" -> "normal"
+            (refMax > 0.0 && value > refMax) || (refMin > 0.0 && value < refMin) -> "abnormal"
+            else -> "normal"
         }
     }
 
@@ -750,22 +1207,26 @@ class GoogleAppsScriptService {
         val rows = parseCsv(csv)
         if (rows.size <= 1) return emptyList()
         val headers = rows[0]
-        val visitIdIdx = findColIndex(headers, 0, "visitid", "visit_id")
+        if (!hasAnyExpectedHeader(headers, "visitid", "hospitalname", "hospital", "chiefcomplaint", "diagnosis", "โรงพยาบาล")) {
+            return emptyList()
+        }
+        val visitIdIdx = findColIndex(headers, 0, "visitid")
         val dateIdx = findColIndex(headers, 1, "date", "วันที่")
-        val hospitalIdx = findColIndex(headers, 2, "hospital", "clinic", "โรงพยาบาล")
-        val doctorIdx = findColIndex(headers, 3, "doctor", "แพทย์")
-        val symptomsIdx = findColIndex(headers, 4, "symptoms", "อาการ")
-        val diagIdx = findColIndex(headers, 5, "diagnosis", "วินิจฉัย")
-        val costIdx = findColIndex(headers, 6, "totalcost", "cost", "ค่าใช้จ่าย")
-        val statusIdx = findColIndex(headers, 7, "insuranceclaimstatus", "claimstatus", "status")
-        val claimAmtIdx = findColIndex(headers, 8, "claimamount", "เคลม")
-        val netIdx = findColIndex(headers, 9, "netoutofpocket", "net")
-        val recvDateIdx = findColIndex(headers, 10, "claimreceiveddate", "received")
-        val extRefIdx = findColIndex(headers, 11, "externalrefid")
-        val claimRefIdx = findColIndex(headers, 12, "claimrefid")
-        val urlIdx = findColIndex(headers, 13, "attachmentdriveurl", "url")
-        val notesIdx = findColIndex(headers, 14, "notes", "หมายเหตุ")
-        val followUpIdx = findColIndex(headers, 15, "followupdate", "followup")
+        val hospitalIdx = findColIndex(headers, 2, "hospitalname", "hospital", "clinic", "โรงพยาบาล")
+        val doctorIdx = findColIndex(headers, -1, "doctor", "แพทย์")
+        val visitTypeIdx = findColIndex(headers, -1, "visittype")
+        val symptomsIdx = findColIndex(headers, -1, "symptoms", "chiefcomplaintpanel", "chiefcomplaint", "อาการ")
+        val diagIdx = findColIndex(headers, -1, "diagnosis", "keyfindingssummary", "keyfindings", "วินิจฉัย")
+        val costIdx = findColIndex(headers, -1, "totalcostthb", "totalcost", "cost", "ค่าใช้จ่าย")
+        val statusIdx = findColIndex(headers, -1, "insuranceclaimstatus", "claimstatus", "สถานะเคลม")
+        val claimAmtIdx = findColIndex(headers, -1, "claimamountthb", "claimamount", "ยอดเคลม")
+        val netIdx = findColIndex(headers, -1, "netoutofpocket")
+        val recvDateIdx = findColIndex(headers, -1, "claimreceiveddate")
+        val extRefIdx = findColIndex(headers, -1, "externalrefid")
+        val claimRefIdx = findColIndex(headers, -1, "claimrefid")
+        val urlIdx = findColIndex(headers, -1, "attachmentdriveurl", "attachmenturl", "sourcefileurl")
+        val notesIdx = findColIndex(headers, -1, "notes", "หมายเหตุ")
+        val followUpIdx = findColIndex(headers, -1, "followupdate", "followup")
 
         val results = mutableListOf<MedicalVisitEntity>()
         for (i in 1 until rows.size) {
@@ -773,15 +1234,24 @@ class GoogleAppsScriptService {
             val isoDate = normalizeToIsoDate(row.getOrNull(dateIdx).orEmpty())
             if (isoDate.isBlank()) continue
             val hospital = row.getOrNull(hospitalIdx)?.trim().orEmpty()
-            val diag = row.getOrNull(diagIdx)?.trim().orEmpty()
-            val symptoms = row.getOrNull(symptomsIdx)?.trim().orEmpty()
+            val rawSymptoms = if (symptomsIdx >= 0) row.getOrNull(symptomsIdx)?.trim().orEmpty() else ""
+            val visitType = if (visitTypeIdx >= 0) row.getOrNull(visitTypeIdx)?.trim().orEmpty() else ""
+            val symptoms = listOfNotNull(
+                visitType.takeIf { it.isNotBlank() && it != "-" },
+                rawSymptoms.takeIf { it.isNotBlank() && it != "-" }
+            ).joinToString(" • ")
+            val diag = (if (diagIdx >= 0) row.getOrNull(diagIdx)?.trim().orEmpty() else "").ifBlank { symptoms }
             if (hospital.isBlank() && diag.isBlank() && symptoms.isBlank()) continue
 
             val visitId = row.getOrNull(visitIdIdx)?.trim().orEmpty().ifBlank { "MV-$i" }
-            val totalCost = HubOutboxGenerator.roundMoney(row.getOrNull(costIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0)
-            val claimStatus = row.getOrNull(statusIdx)?.trim()?.lowercase().orEmpty().ifBlank { "none" }
-            val claimAmount = HubOutboxGenerator.roundMoney(row.getOrNull(claimAmtIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0)
-            val parsedNet = row.getOrNull(netIdx)?.replace(",", "")?.toDoubleOrNull()
+            val totalCost = HubOutboxGenerator.roundMoney(
+                (if (costIdx >= 0) row.getOrNull(costIdx) else null)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+            )
+            val claimStatus = normalizeClaimStatus(if (statusIdx >= 0) row.getOrNull(statusIdx).orEmpty() else "")
+            val claimAmount = HubOutboxGenerator.roundMoney(
+                (if (claimAmtIdx >= 0) row.getOrNull(claimAmtIdx) else null)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+            )
+            val parsedNet = (if (netIdx >= 0) row.getOrNull(netIdx) else null)?.replace(",", "")?.toDoubleOrNull()
             val netOutOfPocket = parsedNet?.let { HubOutboxGenerator.roundMoney(it) }
                 ?: HubOutboxGenerator.computeNetOutOfPocket(totalCost, claimStatus, claimAmount)
 
@@ -790,19 +1260,19 @@ class GoogleAppsScriptService {
                     visitId = visitId,
                     date = isoDate,
                     hospital = hospital,
-                    doctor = row.getOrNull(doctorIdx)?.trim().orEmpty(),
+                    doctor = if (doctorIdx >= 0) row.getOrNull(doctorIdx)?.trim().orEmpty() else "",
                     symptoms = symptoms,
                     diagnosis = diag,
                     totalCost = totalCost,
                     insuranceClaimStatus = claimStatus,
                     claimAmount = claimAmount,
                     netOutOfPocket = netOutOfPocket,
-                    claimReceivedDate = normalizeToIsoDate(row.getOrNull(recvDateIdx).orEmpty()),
-                    externalRefId = row.getOrNull(extRefIdx)?.trim().orEmpty().ifBlank { "hh_visit_$visitId" },
-                    claimRefId = row.getOrNull(claimRefIdx)?.trim().orEmpty().ifBlank { "hh_claim_$visitId" },
-                    attachmentDriveUrl = row.getOrNull(urlIdx)?.trim().orEmpty(),
-                    followUpDate = normalizeToIsoDate(row.getOrNull(followUpIdx).orEmpty()),
-                    notes = row.getOrNull(notesIdx)?.trim().orEmpty(),
+                    claimReceivedDate = if (recvDateIdx >= 0) normalizeToIsoDate(row.getOrNull(recvDateIdx).orEmpty()) else "",
+                    externalRefId = (if (extRefIdx >= 0) row.getOrNull(extRefIdx)?.trim().orEmpty() else "").ifBlank { "hh_visit_$visitId" },
+                    claimRefId = (if (claimRefIdx >= 0) row.getOrNull(claimRefIdx)?.trim().orEmpty() else "").ifBlank { "hh_claim_$visitId" },
+                    attachmentDriveUrl = if (urlIdx >= 0) row.getOrNull(urlIdx)?.trim().orEmpty() else "",
+                    followUpDate = if (followUpIdx >= 0) normalizeToIsoDate(row.getOrNull(followUpIdx).orEmpty()) else "",
+                    notes = if (notesIdx >= 0) row.getOrNull(notesIdx)?.trim().orEmpty() else "",
                     isSynced = true
                 )
             )
@@ -815,36 +1285,70 @@ class GoogleAppsScriptService {
         val rows = parseCsv(csv)
         if (rows.size <= 1) return emptyList()
         val headers = rows[0]
-        val medIdIdx = findColIndex(headers, 0, "medid", "med_id")
-        val nameIdx = findColIndex(headers, 1, "name", "ชื่อยา")
-        val dosageIdx = findColIndex(headers, 2, "dosage", "ขนาด")
-        val scheduleIdx = findColIndex(headers, 3, "schedule", "เวลา")
-        val startIdx = findColIndex(headers, 4, "startdate", "start")
-        val endIdx = findColIndex(headers, 5, "enddate", "end")
-        val ongoingIdx = findColIndex(headers, 6, "isongoing", "ongoing")
-        val visitIdx = findColIndex(headers, 7, "linkedvisitid", "visitid")
-        val costIdx = findColIndex(headers, 8, "cost", "ราคา")
-        val notesIdx = findColIndex(headers, 9, "notes", "หมายเหตุ")
+        if (!hasAnyExpectedHeader(headers, "medid", "medicationname", "ชื่อยา", "dosage", "dose")) {
+            return emptyList()
+        }
+        val medIdIdx = findColIndex(headers, 0, "medid")
+        val nameIdx = findColIndex(headers, 1, "medicationname", "drugname", "ชื่อยา", "name")
+        val genericIdx = findColIndex(headers, -1, "genericactiveingredient", "generic")
+        val dosageIdx = findColIndex(headers, -1, "dosage", "dose", "ขนาด")
+        val routeIdx = findColIndex(headers, -1, "route")
+        val scheduleIdx = findColIndex(headers, -1, "schedule", "frequency", "ความถี่", "เวลา")
+        val startIdx = findColIndex(headers, -1, "startdate", "วันที่เริ่ม", "start")
+        val endIdx = findColIndex(headers, -1, "enddate", "วันที่สิ้นสุด", "end")
+        val ongoingIdx = findColIndex(headers, -1, "isongoing", "ongoing")
+        val statusIdx = findColIndex(headers, -1, "status")
+        val visitIdx = findColIndex(headers, -1, "linkedvisitid", "visitid")
+        val costIdx = findColIndex(headers, -1, "cost", "ราคา")
+        val phaseIdx = findColIndex(headers, -1, "phasesetting")
+        val indicationIdx = findColIndex(headers, -1, "indicationpurpose", "indication")
+        val notesIdx = findColIndex(headers, -1, "notes", "หมายเหตุ")
 
         val results = mutableListOf<MedicationEntity>()
         for (i in 1 until rows.size) {
             val row = rows[i]
-            val name = row.getOrNull(nameIdx)?.trim().orEmpty()
-            if (name.isBlank()) continue
+            val baseName = row.getOrNull(nameIdx)?.trim().orEmpty()
+            if (baseName.isBlank() || baseName == "-") continue
+            val generic = if (genericIdx >= 0) row.getOrNull(genericIdx)?.trim().orEmpty() else ""
+            val fullName = if (generic.isNotBlank() && generic != "-" && !baseName.contains(generic, ignoreCase = true)) {
+                "$baseName ($generic)"
+            } else {
+                baseName
+            }
+            val doseRaw = if (dosageIdx >= 0) row.getOrNull(dosageIdx)?.trim().orEmpty() else ""
+            val routeRaw = if (routeIdx >= 0) row.getOrNull(routeIdx)?.trim().orEmpty() else ""
+            val fullDosage = listOfNotNull(
+                doseRaw.takeIf { it.isNotBlank() && it != "-" },
+                routeRaw.takeIf { it.isNotBlank() && it != "-" }
+            ).joinToString(" • ")
+
             val medId = row.getOrNull(medIdIdx)?.trim().orEmpty().ifBlank { "MED-$i" }
-            val ongoingRaw = row.getOrNull(ongoingIdx)?.trim().orEmpty()
+            val ongoingRaw = if (ongoingIdx >= 0) row.getOrNull(ongoingIdx)?.trim().orEmpty() else ""
+            val statusRaw = if (statusIdx >= 0) row.getOrNull(statusIdx)?.trim().orEmpty() else ""
+            val isOngoing = ongoingRaw.equals("TRUE", ignoreCase = true) ||
+                ongoingRaw == "1" ||
+                (ongoingRaw.isBlank() && statusRaw.equals("Active", ignoreCase = true))
+
+            val combinedNotes = listOfNotNull(
+                (if (phaseIdx >= 0) row.getOrNull(phaseIdx)?.trim() else null)?.takeIf { it.isNotBlank() && it != "-" },
+                (if (indicationIdx >= 0) row.getOrNull(indicationIdx)?.trim() else null)?.takeIf { it.isNotBlank() && it != "-" },
+                (if (notesIdx >= 0) row.getOrNull(notesIdx)?.trim() else null)?.takeIf { it.isNotBlank() && it != "-" }
+            ).joinToString(" • ")
+
             results.add(
                 MedicationEntity(
                     medId = medId,
-                    name = name,
-                    dosage = row.getOrNull(dosageIdx)?.trim().orEmpty(),
-                    schedule = row.getOrNull(scheduleIdx)?.trim().orEmpty(),
-                    startDate = normalizeToIsoDate(row.getOrNull(startIdx).orEmpty()),
-                    endDate = normalizeToIsoDate(row.getOrNull(endIdx).orEmpty()),
-                    isOngoing = ongoingRaw.equals("TRUE", ignoreCase = true) || ongoingRaw == "1",
-                    linkedVisitId = row.getOrNull(visitIdx)?.trim().orEmpty(),
-                    cost = HubOutboxGenerator.roundMoney(row.getOrNull(costIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0),
-                    notes = row.getOrNull(notesIdx)?.trim().orEmpty(),
+                    name = fullName,
+                    dosage = fullDosage,
+                    schedule = if (scheduleIdx >= 0) row.getOrNull(scheduleIdx)?.trim().orEmpty() else "",
+                    startDate = if (startIdx >= 0) normalizeToIsoDate(row.getOrNull(startIdx).orEmpty()) else "",
+                    endDate = if (endIdx >= 0) normalizeToIsoDate(row.getOrNull(endIdx).orEmpty()) else "",
+                    isOngoing = isOngoing,
+                    linkedVisitId = if (visitIdx >= 0) row.getOrNull(visitIdx)?.trim().orEmpty() else "",
+                    cost = HubOutboxGenerator.roundMoney(
+                        (if (costIdx >= 0) row.getOrNull(costIdx) else null)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+                    ),
+                    notes = combinedNotes,
                     isSynced = true
                 )
             )
@@ -857,15 +1361,18 @@ class GoogleAppsScriptService {
         val rows = parseCsv(csv)
         if (rows.size <= 1) return emptyList()
         val headers = rows[0]
-        val vaxIdIdx = findColIndex(headers, 0, "vaccineid", "vax_id")
-        val nameIdx = findColIndex(headers, 1, "name", "วัคซีน")
+        if (!hasAnyExpectedHeader(headers, "vaccineid", "vaxid", "vaccinename", "วัคซีน", "dateadministered", "nextboosterdate")) {
+            return emptyList()
+        }
+        val vaxIdIdx = findColIndex(headers, 0, "vaccineid", "vaxid")
+        val nameIdx = findColIndex(headers, 1, "vaccinename", "วัคซีน", "name")
         val doseIdx = findColIndex(headers, 2, "dosenumber", "dose")
         val dateIdx = findColIndex(headers, 3, "dateadministered", "date")
-        val hospIdx = findColIndex(headers, 4, "hospital", "โรงพยาบาล")
-        val boosterIdx = findColIndex(headers, 5, "nextboosterdate", "booster")
-        val lotIdx = findColIndex(headers, 6, "lotnumber", "lot")
-        val costIdx = findColIndex(headers, 7, "cost", "ราคา")
-        val extIdx = findColIndex(headers, 8, "externalrefid")
+        val hospIdx = findColIndex(headers, -1, "hospitalname", "hospital", "โรงพยาบาล")
+        val boosterIdx = findColIndex(headers, -1, "nextboosterdate", "booster")
+        val lotIdx = findColIndex(headers, -1, "lotnumber", "lot")
+        val costIdx = findColIndex(headers, -1, "cost", "ราคา")
+        val extIdx = findColIndex(headers, -1, "externalrefid")
 
         val results = mutableListOf<VaccineEntity>()
         for (i in 1 until rows.size) {
@@ -880,11 +1387,13 @@ class GoogleAppsScriptService {
                     name = name,
                     doseNumber = (row.getOrNull(doseIdx)?.toIntOrNull() ?: 1).coerceAtLeast(1),
                     dateAdministered = dateAdmin,
-                    hospital = row.getOrNull(hospIdx)?.trim().orEmpty(),
-                    nextBoosterDate = normalizeToIsoDate(row.getOrNull(boosterIdx).orEmpty()),
-                    lotNumber = row.getOrNull(lotIdx)?.trim().orEmpty(),
-                    cost = HubOutboxGenerator.roundMoney(row.getOrNull(costIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0),
-                    externalRefId = row.getOrNull(extIdx)?.trim().orEmpty().ifBlank { "hh_vax_$vaccineId" },
+                    hospital = if (hospIdx >= 0) row.getOrNull(hospIdx)?.trim().orEmpty() else "",
+                    nextBoosterDate = if (boosterIdx >= 0) normalizeToIsoDate(row.getOrNull(boosterIdx).orEmpty()) else "",
+                    lotNumber = if (lotIdx >= 0) row.getOrNull(lotIdx)?.trim().orEmpty() else "",
+                    cost = HubOutboxGenerator.roundMoney(
+                        (if (costIdx >= 0) row.getOrNull(costIdx) else null)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+                    ),
+                    externalRefId = (if (extIdx >= 0) row.getOrNull(extIdx)?.trim().orEmpty() else "").ifBlank { "hh_vax_$vaccineId" },
                     isSynced = true
                 )
             )
@@ -897,36 +1406,50 @@ class GoogleAppsScriptService {
         val rows = parseCsv(csv)
         if (rows.size <= 1) return emptyList()
         val headers = rows[0]
-        val labIdIdx = findColIndex(headers, 0, "labid", "lab_id")
+        if (!hasAnyExpectedHeader(headers, "labid", "testname", "metricname", "panelname", "referencerange")) {
+            return emptyList()
+        }
+        val labIdIdx = findColIndex(headers, 0, "labid")
         val dateIdx = findColIndex(headers, 1, "date", "วันที่")
-        val facIdx = findColIndex(headers, 2, "facility", "lab", "โรงพยาบาล")
-        val metricIdx = findColIndex(headers, 3, "metricname", "metric")
-        val valIdx = findColIndex(headers, 4, "value", "ผล")
-        val unitIdx = findColIndex(headers, 5, "unit", "หน่วย")
-        val minIdx = findColIndex(headers, 6, "refmin", "min")
-        val maxIdx = findColIndex(headers, 7, "refmax", "max")
-        val statusIdx = findColIndex(headers, 8, "status")
+        val facIdx = findColIndex(headers, -1, "hospitalname", "facility", "โรงพยาบาล", "clinic")
+        val metricIdx = findColIndex(headers, -1, "testname", "metricname", "metric", "รายการตรวจ")
+        val valIdx = findColIndex(headers, -1, "result", "value", "ผลตรวจ", "ผลลัพธ์")
+        val unitIdx = findColIndex(headers, -1, "unit", "หน่วย")
+        val flagIdx = findColIndex(headers, -1, "flag")
+        val statusIdx = findColIndex(headers, -1, "status")
+        val rangeIdx = findColIndex(headers, -1, "referencerange")
+        val minIdx = findColIndex(headers, -1, "refmin", "min")
+        val maxIdx = findColIndex(headers, -1, "refmax", "max")
+
+        if (metricIdx < 0 || valIdx < 0) return emptyList()
 
         val results = mutableListOf<LabResultEntity>()
         for (i in 1 until rows.size) {
             val row = rows[i]
             val date = normalizeToIsoDate(row.getOrNull(dateIdx).orEmpty())
             val metric = row.getOrNull(metricIdx)?.trim().orEmpty()
-            if (date.isBlank() || metric.isBlank()) continue
-            val value = row.getOrNull(valIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
-            val refMin = row.getOrNull(minIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
-            val refMax = row.getOrNull(maxIdx)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
-            val status = row.getOrNull(statusIdx)?.trim()?.lowercase().orEmpty().ifBlank {
-                if (refMax > refMin && (value < refMin || value > refMax)) "abnormal" else "normal"
-            }
+            if (date.isBlank() || metric.isBlank() || metric == "-") continue
+            val rawValStr = row.getOrNull(valIdx)?.replace(",", "")?.trim().orEmpty()
+            val numericVal = rawValStr.toDoubleOrNull()
+                ?: Regex("[-+]?\\d+(?:\\.\\d+)?").find(rawValStr)?.value?.toDoubleOrNull()
+                ?: 0.0
+            val rangeBounds = if (rangeIdx >= 0) parseRefBoundsFromRange(row.getOrNull(rangeIdx).orEmpty()) else (0.0 to 0.0)
+            val refMin = (if (minIdx >= 0) row.getOrNull(minIdx) else null)?.replace(",", "")?.toDoubleOrNull()
+                ?: rangeBounds.first
+            val refMax = (if (maxIdx >= 0) row.getOrNull(maxIdx) else null)?.replace(",", "")?.toDoubleOrNull()
+                ?: rangeBounds.second
+            val rawStatus = if (statusIdx >= 0) row.getOrNull(statusIdx).orEmpty() else ""
+            val rawFlag = if (flagIdx >= 0) row.getOrNull(flagIdx).orEmpty() else ""
+            val status = normalizeLabStatus(rawStatus, rawFlag, numericVal, refMin, refMax)
+
             results.add(
                 LabResultEntity(
                     labId = row.getOrNull(labIdIdx)?.trim().orEmpty().ifBlank { "LAB-$i" },
                     date = date,
-                    facility = row.getOrNull(facIdx)?.trim().orEmpty(),
+                    facility = if (facIdx >= 0) row.getOrNull(facIdx)?.trim().orEmpty() else "",
                     metricName = metric,
-                    value = value,
-                    unit = row.getOrNull(unitIdx)?.trim().orEmpty(),
+                    value = numericVal,
+                    unit = (if (unitIdx >= 0) row.getOrNull(unitIdx)?.trim().orEmpty() else "").takeUnless { it == "-" }.orEmpty(),
                     refMin = refMin,
                     refMax = refMax,
                     status = status,
@@ -941,6 +1464,11 @@ class GoogleAppsScriptService {
         if (csv.isNullOrBlank()) return null
         val rows = parseCsv(csv)
         if (rows.size <= 1) return null
+        val headers = rows[0]
+        // Critical guard: Google gviz returns 📊 DASHBOARD when 🆘 ICE_PROFILE tab doesn't exist!
+        if (!hasAnyExpectedHeader(headers, "bloodtype", "กรุ๊ปเลือด", "drugallergies", "emergencycontact", "insurancepolicyno")) {
+            return null
+        }
         val row = rows[1]
         if (row.all { it.isBlank() }) return null
         return IceProfileEntity(

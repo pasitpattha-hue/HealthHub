@@ -353,14 +353,33 @@ internal fun LabResultsTabSection(
         }
 
         labResults.forEach { l ->
+            val pillAccent = when (l.status) {
+                "normal" -> EmeraldMist
+                "borderline" -> WarmChampagne
+                else -> SoftCoralRose
+            }
+            val refLabel = when {
+                l.refMin > 0.0 && l.refMax > 0.0 -> "Ref ${l.refMin}–${l.refMax}"
+                l.refMax > 0.0 -> "Ref < ${l.refMax}"
+                l.refMin > 0.0 -> "Ref > ${l.refMin}"
+                else -> "Ref -"
+            }
             CrystalSurfaceWell(modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp) {
                 Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(text = "${l.metricName}: ${l.value} ${l.unit}", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            CrystalPill(text = l.status, accentColor = if (l.status == "normal") EmeraldMist else SoftCoralRose)
+                            Text(text = "${l.metricName}: ${l.value} ${l.unit}".trim(), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            CrystalPill(text = l.status, accentColor = pillAccent)
                         }
-                        Text(text = "${l.date} • Ref ${l.refMin}-${l.refMax}", color = TextSecondary, fontSize = 11.sp)
+                        Text(
+                            text = listOfNotNull(
+                                l.date.takeIf { it.isNotBlank() },
+                                l.facility.takeIf { it.isNotBlank() },
+                                refLabel
+                            ).joinToString(" • "),
+                            color = TextSecondary,
+                            fontSize = 11.sp
+                        )
                     }
                     IconButton(onClick = { onDeleteLabResult(l.id) }) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete", tint = SoftCoralRose)

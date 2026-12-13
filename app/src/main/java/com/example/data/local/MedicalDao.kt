@@ -56,6 +56,9 @@ interface MedicalDao {
     @Query("DELETE FROM vaccines")
     suspend fun deleteAllVaccines()
 
+    @Query("DELETE FROM vaccines WHERE vaccineId LIKE '%DEMO%'")
+    suspend fun deleteDemoVaccines()
+
     // Lab Results
     @Query("SELECT * FROM lab_results ORDER BY date DESC, id DESC")
     fun getAllLabResults(): Flow<List<LabResultEntity>>

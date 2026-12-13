@@ -1,12 +1,16 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -25,8 +29,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -41,8 +48,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.MealEntity
@@ -76,14 +85,18 @@ fun AiSnapScreen(
     onClearImage: () -> Unit = {},
     onLoadPreset: (CategoryType, Bitmap) -> Unit = { _, _ -> },
     onAnalyze: () -> Unit,
+    onReanalyzeTitle: () -> Unit = onAnalyze,
     onRecalculateMacros: () -> Unit = {},
     onCategoryChanged: (CategoryType) -> Unit,
     onFieldChanged: AiSnapFieldChangeCallback,
     onSaveAndSync: () -> Unit
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val listState = rememberLazyListState()
     var permissionDeniedNotice by remember { mutableStateOf<String?>(null) }
     var showAddMealDialog by remember { mutableStateOf(false) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     val activeDate = selectedDate ?: dailySummaries.firstOrNull()?.date ?: "2026-10-23"
 
     if (showAddMealDialog) {
@@ -96,10 +109,61 @@ fun AiSnapScreen(
         )
     }
 
-    val cameraPreviewLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicturePreview()
-    ) { bmp ->
-        if (bmp != null) onImageSelected(bmp)
+    fun decodeScaledBitmapFromUri(uri: Uri, maxDim: Int = 1024): Bitmap? {
+        return try {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, boundsOpts)
+            }
+            var sampleSize = 1
+            val maxSide = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+            if (maxSide > maxDim) {
+                while ((maxSide / sampleSize) > maxDim) {
+                    sampleSize *= 2
+                }
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, decodeOpts)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        if (success && uri != null) {
+            val bmp = decodeScaledBitmapFromUri(uri)
+            if (bmp != null) {
+                onCategoryChanged(CategoryType.NUTRITION)
+                onImageSelected(bmp)
+            }
+        }
+    }
+
+    val cameraLaunchErrorMsg = tr("ไม่สามารถเปิดกล้องได้ กรุณาลองใหม่", "Unable to launch camera.")
+    val cameraPermRequiredMsg = tr(
+        "กรุณาอนุญาตสิทธิ์กล้องเพื่อถ่ายรูปอาหาร",
+        "Camera permission is required to capture food or workout telemetry."
+    )
+
+    fun launchCameraCapture() {
+        try {
+            val imgDir = File(context.cacheDir, "images").apply { mkdirs() }
+            val photoFile = File.createTempFile("meal_snap_", ".jpg", imgDir)
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                photoFile
+            )
+            pendingCameraUri = uri
+            takePictureLauncher.launch(uri)
+        } catch (_: Exception) {
+            permissionDeniedNotice = cameraLaunchErrorMsg
+        }
     }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
@@ -107,9 +171,22 @@ fun AiSnapScreen(
     ) { isGranted ->
         if (isGranted) {
             permissionDeniedNotice = null
-            cameraPreviewLauncher.launch(null)
+            launchCameraCapture()
         } else {
-            permissionDeniedNotice = "Camera permission is required to capture food or workout telemetry."
+            permissionDeniedNotice = cameraPermRequiredMsg
+        }
+    }
+
+    fun openFoodCamera() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            permissionDeniedNotice = null
+            launchCameraCapture()
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
@@ -117,15 +194,23 @@ fun AiSnapScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            try {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val bmp = BitmapFactory.decodeStream(stream)
-                    if (bmp != null) onImageSelected(bmp)
-                }
-            } catch (_: Exception) {
+            val bmp = decodeScaledBitmapFromUri(uri)
+            if (bmp != null) {
+                onCategoryChanged(CategoryType.NUTRITION)
+                onImageSelected(bmp)
+            } else {
                 onImageSelected(SampleTelemetryGenerators.generateSample(formState.category))
             }
         }
+    }
+
+    // Auto-scroll to review/edit form when AI finishes analyzing a captured photo
+    var wasAnalyzing by remember { mutableStateOf(false) }
+    LaunchedEffect(formState.isAnalyzing, formState.imageBitmap) {
+        if (wasAnalyzing && !formState.isAnalyzing && formState.imageBitmap != null && formState.title.isNotBlank()) {
+            listState.animateScrollToItem(index = 3)
+        }
+        wasAnalyzing = formState.isAnalyzing
     }
 
     val infiniteTransition = rememberInfiniteTransition(label = "scan_laser")
@@ -140,6 +225,7 @@ fun AiSnapScreen(
     )
 
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .testTag("ai_logger_screen"),
@@ -159,7 +245,7 @@ fun AiSnapScreen(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "GEMINI 3.8 VISION LOGGER",
+                        text = "GEMINI AI VISION LOGGER",
                         color = CrystalIce,
                         fontFamily = ChillaxRoundedDisplayFamily,
                         fontWeight = FontWeight.Bold,
@@ -167,7 +253,7 @@ fun AiSnapScreen(
                         letterSpacing = 1.2.sp
                     )
                     Text(
-                        text = tr("เพิ่มอาหาร & กล้อง AI", "Add Meal & AI Scanner"),
+                        text = tr("ถ่ายรูปอาหาร & กล้อง AI", "Food Camera & AI Scanner"),
                         color = TextPrimary,
                         fontFamily = ChillaxRoundedDisplayFamily,
                         fontWeight = FontWeight.Bold,
@@ -175,46 +261,14 @@ fun AiSnapScreen(
                     )
                     Text(
                         text = tr(
-                            "กรอกเอง • เพิ่มเมนูด่วน • หรือถ่ายภาพวิเคราะห์มาโครอัตโนมัติ",
-                            "Manual log, 1-tap quick meals, or Gemini AI camera analysis"
+                            "ถ่ายรูปอาหาร → AI วิเคราะห์ให้ → แก้ไขชื่อ/สารอาหาร → กดบันทึก",
+                            "Snap food → AI analyzes → Edit details → Save meal"
                         ),
                         color = TextSecondary,
                         fontSize = 11.sp
                     )
                 }
                 LanguageTogglePill()
-            }
-        }
-
-        item {
-            AiSnapQuickMealsCard(
-                activeDate = activeDate,
-                todayMealsCount = todayMeals.size,
-                onOpenCustomMealDialog = { showAddMealDialog = true },
-                onAddMeal = onAddMeal
-            )
-        }
-
-        if (todayMeals.isNotEmpty()) {
-            item {
-                CrystalCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = tr(
-                                "📋 รายการอาหารที่บันทึกแล้ว (${todayMeals.size} มื้อ • รวม ${todayMeals.sumOf { it.calories }} kcal)",
-                                "📋 Logged Meals (${todayMeals.size} items • ${todayMeals.sumOf { it.calories }} kcal)"
-                            ),
-                            color = CrystalIce,
-                            fontFamily = ChillaxRoundedDisplayFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
-                        SwipeableDailyMealsCarousel(meals = todayMeals, onDeleteMeal = onDeleteMeal)
-                    }
-                }
             }
         }
 
@@ -229,14 +283,14 @@ fun AiSnapScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         CrystalButton(
-                            text = "Camera Snap",
+                            text = tr("📸 ถ่ายรูปอาหาร", "Camera Snap"),
                             icon = Icons.Default.CameraAlt,
-                            onClick = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
+                            onClick = { openFoodCamera() },
                             modifier = Modifier.weight(1f),
                             testTag = "camera_snap_button"
                         )
                         CrystalButton(
-                            text = "Photo Gallery",
+                            text = tr("เลือกรูปภาพ", "Photo Gallery"),
                             icon = Icons.Default.PhotoLibrary,
                             isPrimary = false,
                             onClick = {
@@ -293,6 +347,130 @@ fun AiSnapScreen(
         }
 
         item {
+            CrystalCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = tr("ตรวจสอบ & แก้ไขก่อนบันทึก", "REVIEW & EDIT BEFORE SAVING"),
+                            color = CrystalIce,
+                            fontFamily = ChillaxRoundedDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            letterSpacing = 0.5.sp
+                        )
+                        Text(
+                            text = tr("แก้ชื่อ/แคลอรี่ได้ก่อนกดบันทึก", "Edit values prior to saving"),
+                            color = TextSecondary,
+                            fontSize = 10.sp
+                        )
+                    }
+
+                    TelemetryField(
+                        label = tr("ชื่ออาหาร / รายการ (แก้ชื่อเพื่อประมวลผลโภชนาการใหม่)", "Entry Title / Meal Name (Edit to re-evaluate macros)"),
+                        value = formState.title,
+                        onValueChange = {
+                            onFieldChanged(it, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null)
+                        },
+                        testTag = "ai_title_input",
+                        imeAction = ImeAction.Search,
+                        onImeAction = {
+                            focusManager.clearFocus()
+                            onReanalyzeTitle()
+                        }
+                    )
+
+                    if (formState.category == CategoryType.NUTRITION && (formState.title.isNotBlank() || formState.imageBitmap != null)) {
+                        CrystalButton(
+                            text = when {
+                                formState.isAnalyzing -> tr(
+                                    "⏳ กำลังประมวลผลโภชนาการใหม่ตามชื่อเมนู...",
+                                    "⏳ Re-evaluating nutrition from title..."
+                                )
+                                formState.hasUnprocessedTitleChange -> tr(
+                                    "✨ ประมวลผลโภชนาการใหม่ตามชื่อ '${formState.title.take(24)}'",
+                                    "✨ Re-calculate Nutrition for '${formState.title.take(24)}'"
+                                )
+                                else -> tr(
+                                    "🔄 ประมวลผลโภชนาการใหม่จากชื่อเมนูด้วย AI",
+                                    "🔄 Re-evaluate Nutrition from Title with AI"
+                                )
+                            },
+                            icon = if (formState.isAnalyzing) null else Icons.Default.AutoAwesome,
+                            enabled = !formState.isAnalyzing,
+                            isPrimary = formState.hasUnprocessedTitleChange,
+                            onClick = {
+                                focusManager.clearFocus()
+                                onReanalyzeTitle()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "reanalyze_title_nutrition_button"
+                        )
+                    }
+
+                    when (formState.category) {
+                        CategoryType.NUTRITION -> NutritionFormSection(formState, onRecalculateMacros, onFieldChanged)
+                        CategoryType.WORKOUT -> WorkoutFormSection(formState, onFieldChanged)
+                        CategoryType.BODYCOMP -> BodyCompFormSection(formState, onFieldChanged)
+                        CategoryType.SLEEP -> SleepFormSection(formState, onFieldChanged)
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    CrystalButton(
+                        text = if (formState.category == CategoryType.NUTRITION) {
+                            tr("✅ ยืนยัน & บันทึกมื้ออาหาร", "✅ Confirm & Save Meal")
+                        } else {
+                            tr("💾 บันทึกข้อมูล & ซิงค์", "💾 Save to Room DB & Sync")
+                        },
+                        icon = Icons.Default.CloudUpload,
+                        onClick = onSaveAndSync,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "save_and_sync_button"
+                    )
+                }
+            }
+        }
+
+        item {
+            AiSnapQuickMealsCard(
+                activeDate = activeDate,
+                todayMealsCount = todayMeals.size,
+                onOpenCustomMealDialog = { showAddMealDialog = true },
+                onAddMeal = onAddMeal
+            )
+        }
+
+        if (todayMeals.isNotEmpty()) {
+            item {
+                CrystalCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = tr(
+                                "📋 รายการอาหารที่บันทึกแล้ว (${todayMeals.size} มื้อ • รวม ${todayMeals.sumOf { it.calories }} kcal)",
+                                "📋 Logged Meals (${todayMeals.size} items • ${todayMeals.sumOf { it.calories }} kcal)"
+                            ),
+                            color = CrystalIce,
+                            fontFamily = ChillaxRoundedDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                        SwipeableDailyMealsCarousel(meals = todayMeals, onDeleteMeal = onDeleteMeal)
+                    }
+                }
+            }
+        }
+
+        item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "CLASSIFICATION DOMAIN",
@@ -315,57 +493,6 @@ fun AiSnapScreen(
                             testTag = "cat_btn_${cat.name.lowercase()}"
                         )
                     }
-                }
-            }
-        }
-
-        item {
-            CrystalCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "PARSED TELEMETRY ATTRIBUTES",
-                            color = CrystalIce,
-                            fontFamily = ChillaxRoundedDisplayFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            letterSpacing = 0.5.sp
-                        )
-                        Text(text = "Edit values prior to saving", color = TextSecondary, fontSize = 10.sp)
-                    }
-
-                    TelemetryField(
-                        label = "Entry Title / Meal / Workout Name",
-                        value = formState.title,
-                        onValueChange = {
-                            onFieldChanged(it, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null)
-                        },
-                        testTag = "ai_title_input"
-                    )
-
-                    when (formState.category) {
-                        CategoryType.NUTRITION -> NutritionFormSection(formState, onRecalculateMacros, onFieldChanged)
-                        CategoryType.WORKOUT -> WorkoutFormSection(formState, onFieldChanged)
-                        CategoryType.BODYCOMP -> BodyCompFormSection(formState, onFieldChanged)
-                        CategoryType.SLEEP -> SleepFormSection(formState, onFieldChanged)
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    CrystalButton(
-                        text = "💾 Save to Room DB & Sync GAS v4.0",
-                        icon = Icons.Default.CloudUpload,
-                        onClick = onSaveAndSync,
-                        modifier = Modifier.fillMaxWidth(),
-                        testTag = "save_and_sync_button"
-                    )
                 }
             }
         }

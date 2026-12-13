@@ -230,6 +230,14 @@ fun MainScreen(
     val isSheetSyncing by viewModel.isSheetSyncing.collectAsState()
     val lastSheetSyncTime by viewModel.lastSheetSyncTime.collectAsState()
     val sheetSyncStatus by viewModel.sheetSyncStatus.collectAsState()
+    val googleSignedIn by viewModel.googleSignedIn.collectAsState()
+    val googleAccountEmail by viewModel.googleAccountEmail.collectAsState()
+    val googleAccountName by viewModel.googleAccountName.collectAsState()
+    val isGoogleAuthBusy by viewModel.isGoogleAuthBusy.collectAsState()
+    val geminiApiKey by viewModel.geminiApiKey.collectAsState()
+    val geminiModel by viewModel.geminiModel.collectAsState()
+    val isTestingAi by viewModel.isTestingAi.collectAsState()
+    val aiConnectionStatus by viewModel.aiConnectionStatus.collectAsState()
     val snackbarMessage by viewModel.snackbarMessage.collectAsState()
     val habitItems by viewModel.habitStreakItems.collectAsState()
     val waterIntakeMl by viewModel.waterIntakeMl.collectAsState()
@@ -489,6 +497,7 @@ fun MainScreen(
                             onClearImage = { viewModel.clearAiImage() },
                             onLoadPreset = { cat, bmp -> viewModel.loadPresetSample(cat, bmp) },
                             onAnalyze = { viewModel.analyzeImage() },
+                            onReanalyzeTitle = { viewModel.reanalyzeNutritionFromTitle() },
                             onRecalculateMacros = { viewModel.recalculateCaloriesFromMacros() },
                             onCategoryChanged = { viewModel.setAiCategory(it) },
                             onFieldChanged = { title, cal, p, c, f, na, wType, dist, dur, act, hr, elev, src, w, bf, smm, apt, sDur, sScore, sHrv ->
@@ -680,9 +689,29 @@ fun MainScreen(
                     isSyncing = isSheetSyncing,
                     lastSyncTime = lastSheetSyncTime,
                     syncStatus = sheetSyncStatus,
+                    activeYear = activeYear,
+                    googleSignedIn = googleSignedIn,
+                    googleAccountEmail = googleAccountEmail,
+                    googleAccountName = googleAccountName,
+                    isGoogleAuthBusy = isGoogleAuthBusy,
+                    currentGeminiApiKey = geminiApiKey,
+                    currentGeminiModel = geminiModel,
+                    hasBuiltInGeminiKey = viewModel.hasBuiltInGeminiKey,
+                    isTestingAi = isTestingAi,
+                    aiConnectionStatus = aiConnectionStatus,
+                    onSetGoogleAuthBusy = { viewModel.setGoogleAuthBusy(it) },
+                    onCompleteGoogleSignIn = { viewModel.completeGoogleSignIn(it) },
+                    onReportGoogleAuthError = { viewModel.reportGoogleAuthError(it) },
+                    onSignOutGoogle = { viewModel.signOutGoogle() },
                     onSyncNow = { viewModel.syncWithGoogleSheet() },
                     onSaveConfig = { sheetId, webhookUrl ->
                         viewModel.updateSpreadsheetConfig(sheetId, webhookUrl)
+                    },
+                    onSaveAiConfig = { apiKey, modelId ->
+                        viewModel.updateAiConfig(apiKey, modelId)
+                    },
+                    onTestAiConnection = { apiKey, modelId ->
+                        viewModel.testAiConnection(apiKey, modelId)
                     },
                     onResetToDefault = { viewModel.resetToDefaultSpreadsheet() },
                     onSaveUrl = { viewModel.updateGasUrl(it) },
@@ -807,6 +836,7 @@ fun AiLoggerScreen(
     onClearImage: () -> Unit = {},
     onLoadPreset: (CategoryType, android.graphics.Bitmap) -> Unit = { _, _ -> },
     onAnalyze: () -> Unit,
+    onReanalyzeTitle: () -> Unit = onAnalyze,
     onRecalculateMacros: () -> Unit = {},
     onCategoryChanged: (CategoryType) -> Unit,
     onFieldChanged: (
@@ -846,6 +876,7 @@ fun AiLoggerScreen(
         onClearImage = onClearImage,
         onLoadPreset = onLoadPreset,
         onAnalyze = onAnalyze,
+        onReanalyzeTitle = onReanalyzeTitle,
         onRecalculateMacros = onRecalculateMacros,
         onCategoryChanged = onCategoryChanged,
         onFieldChanged = onFieldChanged,

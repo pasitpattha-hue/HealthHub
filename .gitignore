@@ -8,7 +8,6 @@ app/build/
 # Local configuration & secrets (never commit live API keys)
 local.properties
 .env
-.github/workflows/
 
 # Android Studio / IntelliJ IDEA
 *.iml
@@ -36,6 +35,7 @@ release-artifacts/
 
 # Local secrets & IDE metadata
 debug.keystore
+*.keystore
 .antigravity/
 app/google-services.json
 .env.local

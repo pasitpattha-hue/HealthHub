@@ -59,6 +59,7 @@ import {
 } from './utils/constants';
 import {
   fetchSheetData,
+  type ParsedGvizTable,
   parseBodycompData,
   parseGymData,
   parseIceProfileData,
@@ -71,7 +72,23 @@ import {
   parseWorkoutData,
 } from './utils/parsers';
 import { extractAvailablePeriods, getActivePeriodContext } from './utils/telemetry';
+import { isPlaceholderGasUrl } from './utils/format';
 import { executeYearlyRollover } from './utils/yearlyRollover';
+import {
+  clearStoredGoogleAuth,
+  getActiveGoogleAccessToken,
+  getStoredGoogleAuthState,
+  getStoredGoogleClientId,
+  setStoredGoogleClientId,
+  signInWithGoogleDrive,
+  signOutGoogleDrive,
+  type GoogleDriveAuthState,
+} from './services/googleDriveAuth';
+import {
+  appendMealViaSheetsApi,
+  GoogleAuthExpiredError,
+  syncHealthHubViaDirectDrive,
+} from './services/googleSheetsDirectSync';
 
 interface StoredMedicalState {
   medicalVisits: MedicalVisitEntry[];
@@ -133,6 +150,8 @@ export function App() {
   );
   const [lastSyncLabel, setLastSyncLabel] = useState<string>('กำลังเชื่อมต่อฐานข้อมูล...');
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [googleAuth, setGoogleAuth] = useState<GoogleDriveAuthState>(() => getStoredGoogleAuthState());
+  const [isGoogleAuthBusy, setIsGoogleAuthBusy] = useState<boolean>(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     return localStorage.getItem('money-expense-theme') === 'dark' ? 'dark' : 'light';
   });
@@ -202,71 +221,180 @@ export function App() {
   }, []);
 
   const syncData = useCallback(
-    async (targetSheetId: string = spreadsheetId) => {
+    async (
+      targetSheetId: string = spreadsheetId,
+      opts?: {
+        accessToken?: string;
+        preferDriveRestore?: boolean;
+        targetGasUrl?: string;
+        targetYear?: number;
+      }
+    ) => {
       setIsSyncing(true);
       try {
-        const [
-          dashRes,
-          nutRes,
-          wkRes,
-          bodyRes,
-          sleepRes,
-          gymRes,
-          visitRes,
-          medRes,
-          vaxRes,
-          labRes,
-          iceRes,
-        ] = await Promise.all([
-          fetchSheetData(targetSheetId, SHEET_NAMES.dashboard),
-          fetchSheetData(targetSheetId, SHEET_NAMES.nutrition),
-          fetchSheetData(targetSheetId, SHEET_NAMES.workout),
-          fetchSheetData(targetSheetId, SHEET_NAMES.bodycomp),
-          fetchSheetData(targetSheetId, SHEET_NAMES.sleep),
-          fetchSheetData(targetSheetId, SHEET_NAMES.gym),
-          fetchSheetData(targetSheetId, SHEET_NAMES.medicalVisits),
-          fetchSheetData(targetSheetId, SHEET_NAMES.medications),
-          fetchSheetData(targetSheetId, SHEET_NAMES.vaccines),
-          fetchSheetData(targetSheetId, SHEET_NAMES.labResults),
-          fetchSheetData(targetSheetId, SHEET_NAMES.iceProfile),
-        ]);
+        const token = opts?.accessToken ?? getActiveGoogleAccessToken();
+        const resolvedYear = opts?.targetYear ?? activeYear;
+        const resolvedGas = opts?.targetGasUrl ?? gasUrl;
 
-        const parsedVisits = parseMedicalVisitsData(visitRes.rows);
-        const parsedMeds = parseMedicationsData(medRes.rows);
-        const parsedVax = parseVaccinesData(vaxRes.rows);
-        const parsedLabs = parseLabResultsData(labRes.rows);
-        const parsedIce = parseIceProfileData(iceRes.rows);
-        const storedMed = loadStoredMedicalState();
+        const applyTables = (
+          tables: {
+            dashRes: ParsedGvizTable;
+            nutRes: ParsedGvizTable;
+            wkRes: ParsedGvizTable;
+            bodyRes: ParsedGvizTable;
+            sleepRes: ParsedGvizTable;
+            gymRes: ParsedGvizTable;
+            visitRes: ParsedGvizTable;
+            medRes: ParsedGvizTable;
+            vaxRes: ParsedGvizTable;
+            labRes: ParsedGvizTable;
+            iceRes: ParsedGvizTable;
+          },
+          yearForState: number,
+          viaLabel: string
+        ) => {
+          const parsedVisits = parseMedicalVisitsData(tables.visitRes.rows);
+          const parsedMeds = parseMedicationsData(tables.medRes.rows);
+          const parsedVax = parseVaccinesData(tables.vaxRes.rows);
+          const parsedLabs = parseLabResultsData(tables.labRes.rows);
+          const parsedIce = parseIceProfileData(tables.iceRes.rows);
+          const storedMed = loadStoredMedicalState();
 
-        const nextTelemetry: AllTelemetryState = {
-          dashboardData: dashRes.rows,
-          nutritionHeaders: nutRes.cols,
-          nutritionData: parseNutritionData(nutRes.rows, nutRes.cols),
-          workoutData: parseWorkoutData(wkRes.rows),
-          bodycompData: parseBodycompData(bodyRes.rows),
-          sleepData: parseSleepData(sleepRes.rows),
-          gymData: parseGymData(gymRes.rows),
-          medicalVisits: parsedVisits.length > 0 ? parsedVisits : storedMed.medicalVisits,
-          medications: parsedMeds.length > 0 ? parsedMeds : storedMed.medications,
-          vaccines: parsedVax.length > 0 ? parsedVax : storedMed.vaccines,
-          labResults: parsedLabs.length > 0 ? parsedLabs : storedMed.labResults,
-          iceProfile: parsedIce || storedMed.iceProfile,
-          activeYear,
+          const nextTelemetry: AllTelemetryState = {
+            dashboardData: tables.dashRes.rows,
+            nutritionHeaders: tables.nutRes.cols,
+            nutritionData: parseNutritionData(tables.nutRes.rows, tables.nutRes.cols),
+            workoutData: parseWorkoutData(tables.wkRes.rows),
+            bodycompData: parseBodycompData(tables.bodyRes.rows),
+            sleepData: parseSleepData(tables.sleepRes.rows),
+            gymData: parseGymData(tables.gymRes.rows),
+            medicalVisits: parsedVisits.length > 0 ? parsedVisits : storedMed.medicalVisits,
+            medications: parsedMeds.length > 0 ? parsedMeds : storedMed.medications,
+            vaccines: parsedVax.length > 0 ? parsedVax : storedMed.vaccines,
+            labResults: parsedLabs.length > 0 ? parsedLabs : storedMed.labResults,
+            iceProfile: parsedIce || storedMed.iceProfile,
+            activeYear: yearForState,
+          };
+
+          applyTelemetryState(nextTelemetry);
+
+          const now = new Date();
+          const timeStr = `${now.toLocaleDateString('th-TH')} ${now.toLocaleTimeString('th-TH', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })}`;
+          setLastSyncLabel(`ซิงค์ล่าสุด (${viaLabel}): ${timeStr}`);
+          localStorage.setItem(STORAGE_KEYS.lastSync, timeStr);
+          showToast(
+            `ซิงค์ข้อมูลครบ via ${viaLabel} แล้ว (${nextTelemetry.nutritionData.length} มื้อ, ${nextTelemetry.workoutData.length} กิจกรรม, ${nextTelemetry.gymData.length} เซ็ตเวท)`,
+            'success'
+          );
         };
 
-        applyTelemetryState(nextTelemetry);
+        let shouldFallbackToGviz = !token;
+        let fallbackSheetId = targetSheetId;
 
-        const now = new Date();
-        const timeStr = `${now.toLocaleDateString('th-TH')} ${now.toLocaleTimeString('th-TH', {
-          hour: '2-digit',
-          minute: '2-digit',
-        })}`;
-        setLastSyncLabel(`ซิงค์ล่าสุด: ${timeStr}`);
-        localStorage.setItem(STORAGE_KEYS.lastSync, timeStr);
-        showToast(
-          `ซิงค์ข้อมูลครบ 6 แท็บแล้ว (${nextTelemetry.nutritionData.length} มื้อ, ${nextTelemetry.workoutData.length} กิจกรรม, ${nextTelemetry.gymData.length} เซ็ตเวท)`,
-          'success'
-        );
+        if (token) {
+          try {
+            const driveRes = await syncHealthHubViaDirectDrive({
+              accessToken: token,
+              spreadsheetId: targetSheetId,
+              gasUrl: resolvedGas,
+              activeYear: resolvedYear,
+              preferDriveRestore: opts?.preferDriveRestore,
+            });
+            if (driveRes.spreadsheetId && driveRes.spreadsheetId !== targetSheetId) {
+              setSpreadsheetId(driveRes.spreadsheetId);
+              localStorage.setItem(STORAGE_KEYS.sheetId, driveRes.spreadsheetId);
+            }
+            if (driveRes.discoveredGasUrl && !isPlaceholderGasUrl(driveRes.discoveredGasUrl)) {
+              setGasUrl(driveRes.discoveredGasUrl);
+              localStorage.setItem(STORAGE_KEYS.gasUrl, driveRes.discoveredGasUrl);
+            }
+            const nextYear = driveRes.restoredActiveYear ?? resolvedYear;
+            if (nextYear !== activeYear) {
+              setActiveYear(nextYear);
+              localStorage.setItem(STORAGE_KEYS.activeYear, String(nextYear));
+            }
+            const emptyTable: ParsedGvizTable = { cols: [], rows: [] };
+            applyTables(
+              {
+                dashRes: driveRes.tablesByTab[SHEET_NAMES.dashboard] ?? emptyTable,
+                nutRes: driveRes.tablesByTab[SHEET_NAMES.nutrition] ?? emptyTable,
+                wkRes: driveRes.tablesByTab[SHEET_NAMES.workout] ?? emptyTable,
+                bodyRes: driveRes.tablesByTab[SHEET_NAMES.bodycomp] ?? emptyTable,
+                sleepRes: driveRes.tablesByTab[SHEET_NAMES.sleep] ?? emptyTable,
+                gymRes: driveRes.tablesByTab[SHEET_NAMES.gym] ?? emptyTable,
+                visitRes: driveRes.tablesByTab[SHEET_NAMES.medicalVisits] ?? emptyTable,
+                medRes: driveRes.tablesByTab[SHEET_NAMES.medications] ?? emptyTable,
+                vaxRes: driveRes.tablesByTab[SHEET_NAMES.vaccines] ?? emptyTable,
+                labRes: driveRes.tablesByTab[SHEET_NAMES.labResults] ?? emptyTable,
+                iceRes: driveRes.tablesByTab[SHEET_NAMES.iceProfile] ?? emptyTable,
+              },
+              nextYear,
+              'Google Drive'
+            );
+            return;
+          } catch (driveErr) {
+            if (driveErr instanceof GoogleAuthExpiredError) {
+              clearStoredGoogleAuth();
+              setGoogleAuth(getStoredGoogleAuthState());
+              if (fallbackSheetId && fallbackSheetId !== DEFAULT_SPREADSHEET_ID) {
+                shouldFallbackToGviz = true;
+              } else {
+                throw driveErr;
+              }
+            } else {
+              throw driveErr;
+            }
+          }
+        }
+
+        if (shouldFallbackToGviz) {
+          const [
+            dashRes,
+            nutRes,
+            wkRes,
+            bodyRes,
+            sleepRes,
+            gymRes,
+            visitRes,
+            medRes,
+            vaxRes,
+            labRes,
+            iceRes,
+          ] = await Promise.all([
+            fetchSheetData(fallbackSheetId, SHEET_NAMES.dashboard),
+            fetchSheetData(fallbackSheetId, SHEET_NAMES.nutrition),
+            fetchSheetData(fallbackSheetId, SHEET_NAMES.workout),
+            fetchSheetData(fallbackSheetId, SHEET_NAMES.bodycomp),
+            fetchSheetData(fallbackSheetId, SHEET_NAMES.sleep),
+            fetchSheetData(fallbackSheetId, SHEET_NAMES.gym),
+            fetchSheetData(fallbackSheetId, SHEET_NAMES.medicalVisits),
+            fetchSheetData(fallbackSheetId, SHEET_NAMES.medications),
+            fetchSheetData(fallbackSheetId, SHEET_NAMES.vaccines),
+            fetchSheetData(fallbackSheetId, SHEET_NAMES.labResults),
+            fetchSheetData(fallbackSheetId, SHEET_NAMES.iceProfile),
+          ]);
+
+          applyTables(
+            {
+              dashRes,
+              nutRes,
+              wkRes,
+              bodyRes,
+              sleepRes,
+              gymRes,
+              visitRes,
+              medRes,
+              vaxRes,
+              labRes,
+              iceRes,
+            },
+            resolvedYear,
+            'Google Sheets'
+          );
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         showToast(`เกิดข้อผิดพลาดในการดึงข้อมูลจาก Google Sheets: ${msg}`, 'error');
@@ -274,8 +402,50 @@ export function App() {
         setIsSyncing(false);
       }
     },
-    [spreadsheetId, activeYear, showToast, applyTelemetryState]
+    [spreadsheetId, gasUrl, activeYear, showToast, applyTelemetryState]
   );
+
+  const handleGoogleSignIn = useCallback(
+    async (clientIdInput?: string) => {
+      setIsGoogleAuthBusy(true);
+      try {
+        const nextAuth = await signInWithGoogleDrive(clientIdInput);
+        setGoogleAuth(nextAuth);
+        if (nextAuth.accessToken) {
+          await syncData(spreadsheetId, {
+            accessToken: nextAuth.accessToken,
+            preferDriveRestore: true,
+          });
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        showToast(msg, 'error');
+      } finally {
+        setIsGoogleAuthBusy(false);
+      }
+    },
+    [syncData, spreadsheetId, showToast]
+  );
+
+  const handleGoogleSyncNow = useCallback(async () => {
+    const token = getActiveGoogleAccessToken();
+    if (!token) {
+      await handleGoogleSignIn();
+      return;
+    }
+    await syncData(spreadsheetId, { accessToken: token, preferDriveRestore: false });
+  }, [handleGoogleSignIn, syncData, spreadsheetId]);
+
+  const handleGoogleSignOut = useCallback(async () => {
+    setIsGoogleAuthBusy(true);
+    try {
+      const nextAuth = await signOutGoogleDrive();
+      setGoogleAuth(nextAuth);
+      showToast('ออกจากระบบบัญชี Gmail แล้ว (ยังใช้ GViz / GAS เดิมได้)', 'info');
+    } finally {
+      setIsGoogleAuthBusy(false);
+    }
+  }, [showToast]);
 
   const persistMedicalSlice = useCallback((next: AllTelemetryState) => {
     try {
@@ -346,23 +516,38 @@ export function App() {
     let cancelled = false;
     const bootstrapSync = async () => {
       let targetId = spreadsheetId;
-      if (!targetId || targetId === 'YOUR_GOOGLE_SPREADSHEET_ID') {
+      let targetGas = gasUrl;
+      const needsSheetId = !targetId || targetId === DEFAULT_SPREADSHEET_ID;
+      const needsGasUrl = isPlaceholderGasUrl(gasUrl);
+      const needsClientId = !getStoredGoogleClientId();
+      if (needsSheetId || needsGasUrl || needsClientId) {
         try {
           const res = await fetch('/healthhub-local-config.json', { cache: 'no-store' });
           if (res.ok) {
-            const cfg = (await res.json()) as { spreadsheetId?: string; gasUrl?: string };
+            const cfg = (await res.json()) as {
+              spreadsheetId?: string;
+              gasUrl?: string;
+              googleClientId?: string;
+            };
             const localId = typeof cfg.spreadsheetId === 'string' ? cfg.spreadsheetId.trim() : '';
             const localGas = typeof cfg.gasUrl === 'string' ? cfg.gasUrl.trim() : '';
-            if (localId && localId !== 'YOUR_GOOGLE_SPREADSHEET_ID') {
+            const localClientId =
+              typeof cfg.googleClientId === 'string' ? cfg.googleClientId.trim() : '';
+            if (needsSheetId && localId && localId !== DEFAULT_SPREADSHEET_ID) {
               targetId = localId;
               if (!cancelled) {
                 setSpreadsheetId(localId);
                 localStorage.setItem(STORAGE_KEYS.sheetId, localId);
-                if (localGas) {
-                  setGasUrl(localGas);
-                  localStorage.setItem(STORAGE_KEYS.gasUrl, localGas);
-                }
               }
+            }
+            if (needsGasUrl && localGas && !isPlaceholderGasUrl(localGas) && !cancelled) {
+              targetGas = localGas;
+              setGasUrl(localGas);
+              localStorage.setItem(STORAGE_KEYS.gasUrl, localGas);
+            }
+            if (needsClientId && localClientId && !cancelled) {
+              setStoredGoogleClientId(localClientId);
+              setGoogleAuth(getStoredGoogleAuthState());
             }
           }
         } catch {
@@ -370,7 +555,7 @@ export function App() {
         }
       }
       if (!cancelled) {
-        void syncData(targetId);
+        void syncData(targetId, { targetGasUrl: targetGas });
       }
     };
     void bootstrapSync();
@@ -437,12 +622,43 @@ export function App() {
     }));
     setIsAddMealOpen(false);
 
-    if (gasUrl && gasUrl.startsWith('https://script.google.com')) {
+    const token = getActiveGoogleAccessToken();
+    if (token && spreadsheetId && spreadsheetId !== DEFAULT_SPREADSHEET_ID) {
       try {
-        await fetch(gasUrl, {
+        const directOk = await appendMealViaSheetsApi(token, spreadsheetId, meal);
+        if (directOk) {
+          showToast('บันทึกมื้ออาหารเข้า Google Sheets (Direct API) เรียบร้อยแล้ว', 'success');
+          return;
+        }
+      } catch (err) {
+        if (err instanceof GoogleAuthExpiredError) {
+          clearStoredGoogleAuth();
+          setGoogleAuth(getStoredGoogleAuthState());
+        } else {
+          console.warn('Direct Sheets append failed, trying GAS fallback:', err);
+        }
+      }
+    }
+
+    if (!isPlaceholderGasUrl(gasUrl)) {
+      try {
+        const safeNote = (meal.note || '').trim() || '-';
+        const row = [
+          meal.date,
+          meal.mealType || 'มื้อหลัก',
+          meal.menu,
+          meal.calories || 0,
+          meal.protein || 0,
+          meal.carbs || 0,
+          meal.fat || 0,
+          meal.sugar || 0,
+          meal.fiber || 0,
+          meal.sodium || 0,
+          /^-?\d+(\.\d+)?$/.test(safeNote) && safeNote !== '-' ? `หมายเหตุ: ${safeNote}` : safeNote,
+        ];
+        const res = await fetch(gasUrl, {
           method: 'POST',
-          mode: 'no-cors',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({
             action: 'nutrition',
             date: meal.date,
@@ -452,17 +668,32 @@ export function App() {
             protein: meal.protein,
             carbs: meal.carbs,
             fat: meal.fat,
+            sugar: meal.sugar || 0,
+            fiber: meal.fiber || 0,
             sodium: meal.sodium,
-            note: meal.note,
+            note: row[10],
+            nutrition: [row],
           }),
         });
-        showToast('บันทึกข้อมูลเรียบร้อยและกำลังส่งเข้า Google Sheets', 'success');
+        const text = await res.text();
+        let ok = false;
+        try {
+          const parsed = JSON.parse(text) as { status?: string; ok?: boolean };
+          ok = parsed.status === 'ok' || parsed.ok === true;
+        } catch {
+          ok = false;
+        }
+        if (ok) {
+          showToast('บันทึกมื้ออาหารเข้า Google Sheets เรียบร้อยแล้ว', 'success');
+        } else {
+          showToast('บันทึกในหน้าจอแล้ว แต่ส่งเข้า Google Sheets ไม่สำเร็จ', 'error');
+        }
       } catch (e) {
         console.warn('Could not post to GAS endpoint:', e);
-        showToast('บันทึกมื้ออาหารในหน้าจอแล้ว', 'success');
+        showToast('บันทึกในหน้าจอแล้ว (ไม่สามารถเชื่อมต่อ GAS Web App ได้)', 'error');
       }
     } else {
-      showToast('บันทึกมื้ออาหารในหน้าจอแล้ว', 'success');
+      showToast('บันทึกมื้ออาหารในหน้าจอแล้ว (ตั้งค่า GAS Web App URL เพื่อส่งเข้าชีต)', 'info');
     }
   };
 
@@ -926,8 +1157,14 @@ export function App() {
         gasUrl={gasUrl}
         activeYear={activeYear}
         telemetry={telemetry}
+        googleAuth={googleAuth}
+        isGoogleAuthBusy={isGoogleAuthBusy}
+        isSyncing={isSyncing}
         onClose={() => setIsSettingsOpen(false)}
         onSave={handleSaveSettings}
+        onGoogleSignIn={(clientId) => void handleGoogleSignIn(clientId)}
+        onGoogleSyncNow={() => void handleGoogleSyncNow()}
+        onGoogleSignOut={() => void handleGoogleSignOut()}
         onImportBackup={handleImportBackup}
         onYearlyRollover={handleYearlyRollover}
         onToast={showToast}

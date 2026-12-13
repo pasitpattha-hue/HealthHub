@@ -39,6 +39,41 @@ object HealthConstants {
     const val DEFAULT_SPREADSHEET_URL = "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SPREADSHEET_ID/edit"
     const val TEMPLATE_COPY_URL = "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SPREADSHEET_ID/copy"
     const val DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbzHealthHubV4SyncEndpoint/exec"
+
+    private fun isRobolectricRuntime(): Boolean =
+        android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+
+    fun resolveDefaultSpreadsheetId(): String {
+        if (isRobolectricRuntime()) return DEFAULT_SPREADSHEET_ID
+        val fromBuildConfig = runCatching {
+            com.example.BuildConfig::class.java.getDeclaredField("HEALTHHUB_SPREADSHEET_ID").get(null) as? String
+        }.getOrNull()?.trim().orEmpty()
+        return if (
+            fromBuildConfig.isNotBlank() &&
+            fromBuildConfig != DEFAULT_SPREADSHEET_ID &&
+            !fromBuildConfig.startsWith("AKfycb") &&
+            !fromBuildConfig.contains("script.google.com")
+        ) {
+            fromBuildConfig
+        } else {
+            DEFAULT_SPREADSHEET_ID
+        }
+    }
+
+    fun resolveDefaultGasUrl(): String {
+        if (isRobolectricRuntime()) return DEFAULT_GAS_URL
+        val fromBuildConfig = runCatching {
+            com.example.BuildConfig::class.java.getDeclaredField("HEALTHHUB_GAS_URL").get(null) as? String
+        }.getOrNull()?.trim().orEmpty()
+        return if (
+            fromBuildConfig.startsWith("https://script.google.com/macros/s/") &&
+            !fromBuildConfig.contains("AKfycbzHealthHubV4SyncEndpoint")
+        ) {
+            fromBuildConfig
+        } else {
+            DEFAULT_GAS_URL
+        }
+    }
 }
 
 data class DailySummary(
@@ -58,16 +93,17 @@ data class DailySummary(
     val sleepHrvMs: Int,
     val sleepScore: Int = 85,
     val sugarG: Double = 0.0,
-    val fiberG: Double = 0.0
+    val fiberG: Double = 0.0,
+    val bmrKcal: Int = HealthConstants.BMR_KCAL
 ) {
-    // GAS v4.0 Energy Balance Engine:
+    // GAS v4.0 / v6.4 Energy Balance Engine:
     // TEF = round(Intake * 0.10)
     val tef: Int
         get() = (intakeKcal * HealthConstants.TEF_FACTOR).roundToInt()
 
-    // TDEE = BMR(1608) + NEAT(400) + TEF + ActiveBurn
+    // TDEE = BMR(dynamic from latest BodyComp, fallback 1608) + NEAT(400) + TEF + ActiveBurn
     val tdee: Int
-        get() = HealthConstants.BMR_KCAL + HealthConstants.NEAT_KCAL + tef + activeBurnKcal
+        get() = bmrKcal + HealthConstants.NEAT_KCAL + tef + activeBurnKcal
 
     // Net Energy Balance = Intake - TDEE
     val netBalance: Int

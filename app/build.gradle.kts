@@ -8,6 +8,13 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+val ciVersionName = System.getenv("APP_VERSION_NAME")
+  ?.trim()
+  ?.removePrefix("v")
+  ?.removePrefix("V")
+  ?.takeIf { it.isNotBlank() }
+val ciVersionCode = System.getenv("APP_VERSION_CODE")?.trim()?.toIntOrNull()
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -16,8 +23,8 @@ android {
     applicationId = "com.aistudio.healthhub.kxmpzq"
     minSdk = 26
     targetSdk = 36
-    versionCode = 700
-    versionName = "7.0.0"
+    versionCode = ciVersionCode ?: 701
+    versionName = ciVersionName ?: "7.1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -26,11 +33,22 @@ android {
   // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-      storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      val envKeystorePath = System.getenv("KEYSTORE_PATH")
+      val envStorePassword = System.getenv("STORE_PASSWORD")
+      val envKeyPassword = System.getenv("KEY_PASSWORD")
+      val uploadKeystore = envKeystorePath?.let { file(it) } ?: file("${rootDir}/my-upload-key.jks")
+      if (uploadKeystore.exists() && !envStorePassword.isNullOrBlank() && !envKeyPassword.isNullOrBlank()) {
+        storeFile = uploadKeystore
+        storePassword = envStorePassword
+        keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
+        keyPassword = envKeyPassword
+      } else {
+        // Fallback to debug.keystore so local assembleRelease & CI never fail when signing env vars are absent
+        storeFile = file("${rootDir}/debug.keystore")
+        storePassword = "android"
+        keyAlias = "androiddebugkey"
+        keyPassword = "android"
+      }
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
@@ -93,6 +111,7 @@ dependencies {
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.health.connect)
   implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.play.services.auth)
   implementation(libs.huawei.hms.health)
   implementation(libs.huawei.hms.hwid)
   implementation(libs.huawei.agconnect.core)

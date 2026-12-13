@@ -49,7 +49,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CategoryType
@@ -493,7 +496,9 @@ internal fun TelemetryField(
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
-    testTag: String
+    testTag: String,
+    imeAction: ImeAction = ImeAction.Default,
+    onImeAction: (() -> Unit)? = null
 ) {
     OutlinedTextField(
         value = value,
@@ -503,6 +508,12 @@ internal fun TelemetryField(
             .fillMaxWidth()
             .testTag(testTag),
         singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = imeAction),
+        keyboardActions = KeyboardActions(
+            onDone = { onImeAction?.invoke() },
+            onSearch = { onImeAction?.invoke() },
+            onGo = { onImeAction?.invoke() }
+        ),
         shape = RoundedCornerShape(14.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = TextPrimary,

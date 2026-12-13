@@ -2,6 +2,12 @@ package com.example.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,24 +23,36 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,11 +61,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.data.model.HealthConstants
+import com.example.data.remote.GeminiService
 import com.example.data.remote.GoogleAppsScriptService
+import com.example.data.remote.GoogleAuthRequestResult
+import com.example.data.remote.HealthHubGoogleAuthManager
+import com.example.data.remote.HealthHubOtaUpdater
+import com.example.data.remote.OtaReleaseInfo
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Locale
 import com.example.ui.theme.ChillaxRoundedDisplayFamily
 import com.example.ui.theme.CrystalGlassWell
 import com.example.ui.theme.CrystalIce
@@ -69,15 +98,77 @@ fun SettingsDialog(
     isSyncing: Boolean = false,
     lastSyncTime: String? = null,
     syncStatus: String? = null,
+    activeYear: Int = 2026,
+    googleSignedIn: Boolean = false,
+    googleAccountEmail: String = "",
+    googleAccountName: String = "",
+    isGoogleAuthBusy: Boolean = false,
+    currentGeminiApiKey: String = "",
+    currentGeminiModel: String = GeminiService.DEFAULT_GEMINI_MODEL,
+    hasBuiltInGeminiKey: Boolean = false,
+    isTestingAi: Boolean = false,
+    aiConnectionStatus: String? = null,
+    onSetGoogleAuthBusy: (Boolean) -> Unit = {},
+    onCompleteGoogleSignIn: (String) -> Unit = {},
+    onReportGoogleAuthError: (String) -> Unit = {},
+    onSignOutGoogle: () -> Unit = {},
     onSyncNow: () -> Unit = {},
     onSaveConfig: (String, String) -> Unit = { _, _ -> },
+    onSaveAiConfig: (String, String) -> Unit = { _, _ -> },
+    onTestAiConnection: (String, String) -> Unit = { _, _ -> },
     onResetToDefault: () -> Unit = {},
     onSaveUrl: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var sheetIdInput by remember { mutableStateOf(currentSpreadsheetId) }
-    var webhookUrlInput by remember { mutableStateOf(currentWebhookUrl) }
+    val scope = rememberCoroutineScope()
+    var sheetIdInput by remember(currentSpreadsheetId) { mutableStateOf(currentSpreadsheetId) }
+    var webhookUrlInput by remember(currentWebhookUrl) { mutableStateOf(currentWebhookUrl) }
+    var geminiKeyInput by remember(currentGeminiApiKey) { mutableStateOf(currentGeminiApiKey) }
+    var geminiModelInput by remember(currentGeminiModel) {
+        mutableStateOf(currentGeminiModel.ifBlank { GeminiService.DEFAULT_GEMINI_MODEL })
+    }
+    var showApiKey by remember { mutableStateOf(false) }
+
+    var isCheckingOta by remember { mutableStateOf(false) }
+    var otaReleaseInfo by remember { mutableStateOf<OtaReleaseInfo?>(null) }
+    var otaError by remember { mutableStateOf<String?>(null) }
+    var isDownloadingOta by remember { mutableStateOf(false) }
+    var otaDownloadBytes by remember { mutableStateOf(0L) }
+    var otaTotalBytes by remember { mutableStateOf(0L) }
+    var downloadedOtaApk by remember {
+        mutableStateOf<File?>(
+            HealthHubOtaUpdater.getCachedUpdateApkFile(context).takeIf { it.exists() && it.length() > 0L }
+        )
+    }
+
+    val googleAuthConsentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { activityResult ->
+        val parsed = HealthHubGoogleAuthManager.parseAuthorizationResult(context, activityResult.data)
+        parsed
+            .onSuccess { token -> onCompleteGoogleSignIn(token) }
+            .onFailure { err -> onReportGoogleAuthError(err.message ?: "ยกเลิกการเข้าสู่ระบบ Gmail") }
+    }
+
+    fun launchGoogleDriveSignIn() {
+        onSetGoogleAuthBusy(true)
+        scope.launch {
+            when (val res = HealthHubGoogleAuthManager.requestAuthorization(context)) {
+                is GoogleAuthRequestResult.Authorized -> onCompleteGoogleSignIn(res.accessToken)
+                is GoogleAuthRequestResult.NeedsConsent -> {
+                    runCatching {
+                        googleAuthConsentLauncher.launch(
+                            IntentSenderRequest.Builder(res.intentSender).build()
+                        )
+                    }.onFailure { err ->
+                        onReportGoogleAuthError("เปิดหน้ายืนยันบัญชี Google ไม่ได้: ${err.message}")
+                    }
+                }
+                is GoogleAuthRequestResult.Failed -> onReportGoogleAuthError(res.message)
+            }
+        }
+    }
 
     val isMasterSheet = sheetIdInput.trim() == HealthConstants.DEFAULT_SPREADSHEET_ID ||
         GoogleAppsScriptService.extractSpreadsheetId(sheetIdInput) == HealthConstants.DEFAULT_SPREADSHEET_ID
@@ -124,6 +215,120 @@ fun SettingsDialog(
                         )
                     }
                 )
+
+                // Google Account (Gmail / Google Drive Auto-Restore) Card
+                CrystalSurfaceWell(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 16.dp,
+                    accentColor = if (googleSignedIn) EmeraldMist else CrystalIce
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = if (googleSignedIn) Icons.Filled.CloudDone else Icons.Filled.AccountCircle,
+                                    contentDescription = null,
+                                    tint = if (googleSignedIn) EmeraldMist else CrystalIceLight,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = tr(
+                                        "บัญชี Google (Gmail / Google Drive Auto-Restore)",
+                                        "Google Account (Gmail / Drive Auto-Restore)"
+                                    ),
+                                    color = TextPrimary,
+                                    fontFamily = ChillaxRoundedDisplayFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                            CrystalPill(
+                                text = if (googleSignedIn) tr("เชื่อมต่อแล้ว", "Signed In") else tr("ยังไม่เชื่อมต่อ", "Offline"),
+                                accentColor = if (googleSignedIn) EmeraldMist else WarmChampagne
+                            )
+                        }
+
+                        if (googleSignedIn) {
+                            val displayAccount = buildString {
+                                if (googleAccountName.isNotBlank()) append(googleAccountName)
+                                if (googleAccountEmail.isNotBlank()) {
+                                    if (isNotEmpty()) append(" • ")
+                                    append(googleAccountEmail)
+                                }
+                            }.ifBlank { tr("เชื่อมต่อบัญชี Gmail แล้ว", "Gmail Connected") }
+
+                            Text(
+                                text = displayAccount,
+                                color = EmeraldMist,
+                                fontFamily = OutfitBodyFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                text = tr(
+                                    "ซิงค์ตรงผ่าน Google Drive & Sheets API v4 (ค้นหา ${activeYear}_HealthHub + กู้คืน/สำรองค่าตั้งอัตโนมัติ ไม่ต้องแชร์ชีตสาธารณะ)",
+                                    "Direct Google Drive & Sheets API v4 (${activeYear}_HealthHub auto-restore, no public sheet or GAS URL required)"
+                                ),
+                                color = TextSecondary,
+                                fontFamily = OutfitBodyFamily,
+                                fontSize = 11.sp
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CrystalButton(
+                                    text = if (isGoogleAuthBusy || isSyncing) tr("กำลังซิงค์...", "Syncing...") else tr("ซิงค์ & กู้คืน Drive", "Sync Drive"),
+                                    icon = Icons.Filled.Sync,
+                                    onClick = { launchGoogleDriveSignIn() },
+                                    enabled = !isGoogleAuthBusy && !isSyncing,
+                                    isPrimary = true,
+                                    modifier = Modifier.weight(1f),
+                                    testTag = "settings_google_sync_drive_button"
+                                )
+                                CrystalButton(
+                                    text = tr("ออกจากระบบ", "Sign Out"),
+                                    icon = Icons.AutoMirrored.Filled.Logout,
+                                    onClick = onSignOutGoogle,
+                                    enabled = !isGoogleAuthBusy && !isSyncing,
+                                    isPrimary = false,
+                                    modifier = Modifier.weight(1f),
+                                    testTag = "settings_google_sign_out_button"
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = tr(
+                                    "เข้าสู่ระบบด้วย Gmail ครั้งเดียว เพื่อดึงไฟล์ ${activeYear}_HealthHub และค่าตั้งจาก Google Drive อัตโนมัติ โดยไม่ต้องวาง Apps Script URL",
+                                    "Sign in with Gmail once to auto-restore ${activeYear}_HealthHub & config directly from Google Drive."
+                                ),
+                                color = TextSecondary,
+                                fontFamily = OutfitBodyFamily,
+                                fontSize = 11.sp
+                            )
+                            CrystalButton(
+                                text = if (isGoogleAuthBusy) tr("กำลังเชื่อมต่อ Gmail...", "Connecting Gmail...") else tr("เข้าสู่ระบบด้วย Gmail (Google Drive)", "Sign in with Gmail (Google Drive)"),
+                                icon = Icons.Filled.AccountCircle,
+                                onClick = { launchGoogleDriveSignIn() },
+                                enabled = !isGoogleAuthBusy && !isSyncing,
+                                isPrimary = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "settings_google_sign_in_button"
+                            )
+                        }
+                    }
+                }
 
                 // Active Sheet Card
                 CrystalSurfaceWell(
@@ -219,7 +424,14 @@ fun SettingsDialog(
                         )
                         OutlinedTextField(
                             value = sheetIdInput,
-                            onValueChange = { sheetIdInput = it },
+                            onValueChange = { pasted ->
+                                val trimmed = pasted.trim()
+                                if (trimmed.contains("script.google.com", ignoreCase = true) || trimmed.startsWith("AKfycb")) {
+                                    webhookUrlInput = trimmed
+                                } else {
+                                    sheetIdInput = pasted
+                                }
+                            },
                             placeholder = {
                                 Text("https://docs.google.com/spreadsheets/d/...", color = TextTertiary, fontSize = 12.sp)
                             },
@@ -324,6 +536,402 @@ fun SettingsDialog(
                     }
                 }
 
+                // Gemini AI API & Model Selection
+                val aiConfigured = geminiKeyInput.isNotBlank() || hasBuiltInGeminiKey
+                CrystalSurfaceWell(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 16.dp,
+                    accentColor = if (aiConfigured) EmeraldMist else WarmChampagne
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = EmeraldMist,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = tr("การเชื่อมต่อ AI (Gemini)", "Gemini AI Connection"),
+                                    color = TextPrimary,
+                                    fontFamily = ChillaxRoundedDisplayFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                            CrystalPill(
+                                text = when {
+                                    geminiKeyInput.isNotBlank() -> "Custom Key"
+                                    hasBuiltInGeminiKey -> tr(".env พร้อมใช้", ".env Active")
+                                    else -> tr("ไม่มี Key", "No Key")
+                                },
+                                accentColor = if (aiConfigured) EmeraldMist else WarmChampagne
+                            )
+                        }
+
+                        Text(
+                            text = tr("เลือก Model ที่ใช้ (สลับอัตโนมัติหากมีปัญหา)", "Select Model (auto-fallback enabled)"),
+                            color = TextSecondary,
+                            fontFamily = ChillaxRoundedDisplayFamily,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            GeminiService.SUPPORTED_MODELS.forEach { option ->
+                                val isSelected = geminiModelInput == option.id
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { geminiModelInput = option.id }
+                                        .testTag("settings_ai_model_${option.id}"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSelected) EmeraldMist.copy(alpha = 0.14f) else CrystalGlassWell,
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) EmeraldMist else SpecularBorder
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = option.label,
+                                                    color = if (isSelected) EmeraldMist else TextPrimary,
+                                                    fontFamily = OutfitBodyFamily,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 12.sp
+                                                )
+                                                CrystalPill(
+                                                    text = tr(option.badgeTh, option.badgeEn),
+                                                    accentColor = if (option.id == GeminiService.DEFAULT_GEMINI_MODEL) EmeraldMist else CrystalIce
+                                                )
+                                            }
+                                            Text(
+                                                text = tr(option.descTh, option.descEn),
+                                                color = TextTertiary,
+                                                fontFamily = OutfitBodyFamily,
+                                                fontSize = 10.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = null,
+                                                tint = EmeraldMist,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = tr(
+                                    "Gemini API Key (ไม่บังคับ: เว้นว่างเพื่อใช้ Key จาก .env)",
+                                    "Gemini API Key (Optional: blank uses built-in .env)"
+                                ),
+                                color = TextSecondary,
+                                fontFamily = ChillaxRoundedDisplayFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            OutlinedTextField(
+                                value = geminiKeyInput,
+                                onValueChange = { geminiKeyInput = it },
+                                placeholder = {
+                                    Text(
+                                        if (hasBuiltInGeminiKey) tr("ใช้ Key จาก .env อัตโนมัติ", "Using built-in .env key")
+                                        else "AIza...",
+                                        color = TextTertiary,
+                                        fontSize = 12.sp
+                                    )
+                                },
+                                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showApiKey = !showApiKey }) {
+                                        Icon(
+                                            imageVector = if (showApiKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                            contentDescription = null,
+                                            tint = TextSecondary
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_gemini_api_key_input"),
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = fieldColors
+                            )
+                        }
+
+                        if (!aiConnectionStatus.isNullOrBlank()) {
+                            Text(
+                                text = aiConnectionStatus,
+                                color = if (aiConnectionStatus.startsWith("⚠️")) WarmChampagne else EmeraldMist,
+                                fontFamily = OutfitBodyFamily,
+                                fontSize = 11.sp
+                            )
+                        }
+
+                        CrystalButton(
+                            text = if (isTestingAi) tr("กำลังทดสอบ AI...", "Testing AI...") else tr("ทดสอบเชื่อมต่อ AI", "Test AI Connection"),
+                            icon = Icons.Filled.AutoAwesome,
+                            onClick = {
+                                onSaveAiConfig(geminiKeyInput, geminiModelInput)
+                                onTestAiConnection(geminiKeyInput, geminiModelInput)
+                            },
+                            enabled = !isTestingAi,
+                            isPrimary = false,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "settings_test_ai_button"
+                        )
+                    }
+                }
+
+                // GitHub Releases OTA Updater Card
+                CrystalSurfaceWell(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 16.dp,
+                    accentColor = CrystalIce
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = CrystalIceLight,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = tr(
+                                        "อัปเดตแอป OTA (GitHub Releases)",
+                                        "App OTA Updater (GitHub Releases)"
+                                    ),
+                                    color = TextPrimary,
+                                    fontFamily = ChillaxRoundedDisplayFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                            CrystalPill(
+                                text = "v${BuildConfig.VERSION_NAME}",
+                                accentColor = EmeraldMist
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CrystalButton(
+                                text = if (isCheckingOta) tr("กำลังเช็ก...", "Checking...") else tr("เช็กอัปเดตล่าสุด", "Check Update"),
+                                icon = Icons.Filled.Sync,
+                                onClick = {
+                                    isCheckingOta = true
+                                    otaError = null
+                                    scope.launch {
+                                        val res = HealthHubOtaUpdater.checkLatestRelease(BuildConfig.VERSION_NAME)
+                                        isCheckingOta = false
+                                        res.onSuccess { otaReleaseInfo = it }
+                                            .onFailure { otaError = it.message ?: "เช็กอัปเดตไม่สำเร็จ" }
+                                    }
+                                },
+                                enabled = !isCheckingOta && !isDownloadingOta,
+                                isPrimary = false,
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_check_ota_button"
+                            )
+                            CrystalButton(
+                                text = tr("หน้า Releases", "Releases Page"),
+                                icon = Icons.AutoMirrored.Filled.OpenInNew,
+                                onClick = {
+                                    runCatching {
+                                        val url = otaReleaseInfo?.htmlUrl ?: HealthHubOtaUpdater.RELEASES_HTML_URL
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    }
+                                },
+                                isPrimary = false,
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_open_releases_button"
+                            )
+                        }
+
+                        if (!otaError.isNullOrBlank()) {
+                            Text(
+                                text = "⚠️ $otaError",
+                                color = WarmChampagne,
+                                fontFamily = OutfitBodyFamily,
+                                fontSize = 11.sp
+                            )
+                        }
+
+                        otaReleaseInfo?.let { info ->
+                            Text(
+                                text = when {
+                                    info.noReleasePublishedYet -> tr(
+                                        "ยังไม่มี Release ที่เผยแพร่บน GitHub (ปัจจุบัน v${info.currentVersionName})",
+                                        "No GitHub release published yet (current v${info.currentVersionName})"
+                                    )
+                                    info.isUpdateAvailable -> tr(
+                                        "พบเวอร์ชันใหม่ ${info.tagName}!",
+                                        "New version available: ${info.tagName}!"
+                                    )
+                                    else -> tr(
+                                        "แอปเป็นเวอร์ชันล่าสุดแล้ว (${info.tagName})",
+                                        "You are on the latest version (${info.tagName})"
+                                    )
+                                },
+                                color = if (info.isUpdateAvailable) EmeraldMist else TextPrimary,
+                                fontFamily = OutfitBodyFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                text = info.changelog,
+                                color = TextSecondary,
+                                fontFamily = OutfitBodyFamily,
+                                fontSize = 11.sp,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            val apkUrl = info.apkDownloadUrl
+                            if (!apkUrl.isNullOrBlank()) {
+                                val sizeMb = if (info.apkSizeBytes > 0L) {
+                                    String.format(Locale.US, " (%.1f MB)", info.apkSizeBytes / (1024.0 * 1024.0))
+                                } else {
+                                    ""
+                                }
+                                CrystalButton(
+                                    text = if (isDownloadingOta) {
+                                        tr("กำลังดาวน์โหลด APK...", "Downloading APK...")
+                                    } else {
+                                        tr("ดาวน์โหลด ${info.tagName}$sizeMb", "Download ${info.tagName}$sizeMb")
+                                    },
+                                    icon = Icons.Filled.Download,
+                                    onClick = {
+                                        isDownloadingOta = true
+                                        otaError = null
+                                        otaDownloadBytes = 0L
+                                        otaTotalBytes = info.apkSizeBytes
+                                        scope.launch {
+                                            val res = HealthHubOtaUpdater.downloadApkToCache(
+                                                context = context,
+                                                downloadUrl = apkUrl,
+                                                onProgress = { dl, total ->
+                                                    otaDownloadBytes = dl
+                                                    if (total > 0L) otaTotalBytes = total
+                                                },
+                                            )
+                                            isDownloadingOta = false
+                                            res.onSuccess { file ->
+                                                downloadedOtaApk = file
+                                                Toast.makeText(
+                                                    context,
+                                                    "ดาวน์โหลด ${info.apkFileName ?: "APK"} สำเร็จ",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }.onFailure { err ->
+                                                otaError = err.message ?: "ดาวน์โหลดไม่สำเร็จ"
+                                            }
+                                        }
+                                    },
+                                    enabled = !isDownloadingOta,
+                                    isPrimary = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    testTag = "settings_download_ota_button"
+                                )
+                            }
+                        }
+
+                        if (isDownloadingOta) {
+                            val progress = if (otaTotalBytes > 0L) {
+                                (otaDownloadBytes.toFloat() / otaTotalBytes.toFloat()).coerceIn(0f, 1f)
+                            } else {
+                                0f
+                            }
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp),
+                                color = CrystalIceLight,
+                                trackColor = CrystalGlassWell
+                            )
+                            Text(
+                                text = if (otaTotalBytes > 0L) {
+                                    String.format(
+                                        Locale.US,
+                                        "ดาวน์โหลดแล้ว %.1f / %.1f MB",
+                                        otaDownloadBytes / (1024.0 * 1024.0),
+                                        otaTotalBytes / (1024.0 * 1024.0),
+                                    )
+                                } else {
+                                    String.format(Locale.US, "ดาวน์โหลดแล้ว %.1f MB", otaDownloadBytes / (1024.0 * 1024.0))
+                                },
+                                color = CrystalIceLight,
+                                fontFamily = OutfitBodyFamily,
+                                fontSize = 11.sp
+                            )
+                        }
+
+                        downloadedOtaApk?.takeIf { it.exists() }?.let { apkFile ->
+                            CrystalButton(
+                                text = tr(
+                                    "ติดตั้งอัปเดตทันที (${String.format(Locale.US, "%.1f MB", apkFile.length() / (1024.0 * 1024.0))})",
+                                    "Install Downloaded Update (${String.format(Locale.US, "%.1f MB", apkFile.length() / (1024.0 * 1024.0))})"
+                                ),
+                                icon = Icons.Filled.SystemUpdate,
+                                onClick = {
+                                    HealthHubOtaUpdater.launchDirectSystemInstall(context, apkFile)
+                                        .onFailure { err -> otaError = err.message }
+                                },
+                                isPrimary = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "settings_install_ota_button"
+                            )
+                        }
+                    }
+                }
+
                 // Bottom Action Buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -343,6 +951,7 @@ fun SettingsDialog(
                         text = tr("บันทึก & ปิด", "Save & Close"),
                         onClick = {
                             onSaveConfig(sheetIdInput, webhookUrlInput)
+                            onSaveAiConfig(geminiKeyInput, geminiModelInput)
                             onSaveUrl?.invoke(webhookUrlInput)
                             onDismiss()
                         },

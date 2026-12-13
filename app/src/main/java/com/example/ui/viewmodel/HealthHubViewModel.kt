@@ -26,6 +26,7 @@ import com.example.data.model.HealthConstants
 import com.example.data.model.TomorrowPlanSummary
 import com.example.data.remote.GeminiService
 import com.example.data.remote.GoogleAppsScriptService
+import com.example.data.remote.HealthHubGoogleAuthManager
 import com.example.data.repository.HealthHubRepository
 import com.example.di.DatabaseModule
 import com.example.domain.HealthTelemetryFormatter
@@ -77,7 +78,7 @@ class HealthHubViewModel @JvmOverloads constructor(
     private val _showMedicalScreen = MutableStateFlow(false)
     val showMedicalScreen: StateFlow<Boolean> = _showMedicalScreen.asStateFlow()
 
-    private val _spreadsheetId = MutableStateFlow(HealthConstants.DEFAULT_SPREADSHEET_ID)
+    private val _spreadsheetId = MutableStateFlow(HealthConstants.resolveDefaultSpreadsheetId())
     val spreadsheetId: StateFlow<String> = _spreadsheetId.asStateFlow()
 
     private val _isSheetSyncing = MutableStateFlow(false)
@@ -89,8 +90,35 @@ class HealthHubViewModel @JvmOverloads constructor(
     private val _sheetSyncStatus = MutableStateFlow<String?>("พร้อมซิงค์ฐานข้อมูล Google Sheet")
     val sheetSyncStatus: StateFlow<String?> = _sheetSyncStatus.asStateFlow()
 
-    private val _gasWebhookUrl = MutableStateFlow(HealthConstants.DEFAULT_GAS_URL)
+    private val _gasWebhookUrl = MutableStateFlow(HealthConstants.resolveDefaultGasUrl())
     val gasWebhookUrl: StateFlow<String> = _gasWebhookUrl.asStateFlow()
+
+    private val _googleSignedIn = MutableStateFlow(false)
+    val googleSignedIn: StateFlow<Boolean> = _googleSignedIn.asStateFlow()
+
+    private val _googleAccountEmail = MutableStateFlow("")
+    val googleAccountEmail: StateFlow<String> = _googleAccountEmail.asStateFlow()
+
+    private val _googleAccountName = MutableStateFlow("")
+    val googleAccountName: StateFlow<String> = _googleAccountName.asStateFlow()
+
+    private val _isGoogleAuthBusy = MutableStateFlow(false)
+    val isGoogleAuthBusy: StateFlow<Boolean> = _isGoogleAuthBusy.asStateFlow()
+
+    private val _geminiApiKey = MutableStateFlow("")
+    val geminiApiKey: StateFlow<String> = _geminiApiKey.asStateFlow()
+
+    private val _geminiModel = MutableStateFlow(GeminiService.DEFAULT_GEMINI_MODEL)
+    val geminiModel: StateFlow<String> = _geminiModel.asStateFlow()
+
+    private val _isTestingAi = MutableStateFlow(false)
+    val isTestingAi: StateFlow<Boolean> = _isTestingAi.asStateFlow()
+
+    private val _aiConnectionStatus = MutableStateFlow<String?>(null)
+    val aiConnectionStatus: StateFlow<String?> = _aiConnectionStatus.asStateFlow()
+
+    val hasBuiltInGeminiKey: Boolean
+        get() = geminiService.hasBuiltInApiKey()
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
@@ -233,12 +261,30 @@ class HealthHubViewModel @JvmOverloads constructor(
             repository.ensureSeeded()
             _spreadsheetId.value = repository.getSpreadsheetId()
             _lastSheetSyncTime.value = repository.getLastSheetSyncTime()
-            _gasWebhookUrl.value = repository.getGasWebhookUrl(HealthConstants.DEFAULT_GAS_URL)
+            _gasWebhookUrl.value = repository.getGasWebhookUrl(HealthConstants.resolveDefaultGasUrl())
+            val savedGeminiKey = repository.getSetting("gemini_api_key").orEmpty()
+            val savedGeminiModel = repository.getSetting("gemini_model")
+                ?.takeIf { it.isNotBlank() }
+                ?: GeminiService.DEFAULT_GEMINI_MODEL
+            _geminiApiKey.value = savedGeminiKey
+            _geminiModel.value = savedGeminiModel
+            geminiService.setRuntimeConfig(savedGeminiKey, savedGeminiModel)
+            _aiConnectionStatus.value = when {
+                savedGeminiKey.isNotBlank() -> "ใช้ Custom API Key • $savedGeminiModel"
+                geminiService.hasBuiltInApiKey() -> "เชื่อมต่อ Key จาก .env แล้ว • $savedGeminiModel"
+                else -> "ยังไม่ได้ตั้งค่า API Key"
+            }
             repository.getSetting("water_intake_ml")?.toIntOrNull()?.let { _waterIntakeMl.value = it }
 
             val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
             healthSyncDelegate.initializeState(isRobolectric)
             medicalDelegate.initialize(isRobolectric)
+            if (!isRobolectric) {
+                val authState = HealthHubGoogleAuthManager.readAuthState(getApplication())
+                _googleSignedIn.value = authState.isSignedIn
+                _googleAccountEmail.value = authState.email
+                _googleAccountName.value = authState.name
+            }
 
             when (repository.getSetting("app_language")) {
                 "EN" -> _appLanguage.value = AppLanguage.EN
@@ -246,9 +292,12 @@ class HealthHubViewModel @JvmOverloads constructor(
             }
 
             if (!isRobolectric) {
+                val todayIso = java.time.LocalDate.now().toString()
                 val latestLocal = repository.getLatestSyncedDate()
-                if (!latestLocal.isNullOrBlank()) {
-                    _selectedDate.value = latestLocal
+                _selectedDate.value = if (latestLocal.isNullOrBlank() || todayIso >= latestLocal) {
+                    todayIso
+                } else {
+                    latestLocal
                 }
                 syncWithGoogleSheet(silentOnError = true)
             }
@@ -262,6 +311,13 @@ class HealthHubViewModel @JvmOverloads constructor(
     fun setAppLanguage(lang: AppLanguage) {
         _appLanguage.value = lang
         viewModelScope.launch { repository.saveSetting("app_language", lang.code) }
+    }
+
+    fun selectTodayForDirectCapture() {
+        val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+        if (!isRobolectric) {
+            selectDate(java.time.LocalDate.now().toString())
+        }
     }
 
     fun selectDate(date: String) {
@@ -338,49 +394,184 @@ class HealthHubViewModel @JvmOverloads constructor(
         }
     }
 
+    fun updateAiConfig(apiKey: String, modelId: String) {
+        val cleanKey = apiKey.trim()
+        val resolvedModel = modelId.trim().ifBlank { GeminiService.DEFAULT_GEMINI_MODEL }
+        viewModelScope.launch {
+            _geminiApiKey.value = cleanKey
+            _geminiModel.value = resolvedModel
+            geminiService.setRuntimeConfig(cleanKey, resolvedModel)
+            repository.saveSetting("gemini_api_key", cleanKey)
+            repository.saveSetting("gemini_model", resolvedModel)
+            _aiConnectionStatus.value = when {
+                cleanKey.isNotBlank() -> "ใช้ Custom API Key • $resolvedModel"
+                geminiService.hasBuiltInApiKey() -> "เชื่อมต่อ Key จาก .env แล้ว • $resolvedModel"
+                else -> "ยังไม่ได้ตั้งค่า API Key"
+            }
+            showSnackbar("🤖 บันทึกการตั้งค่า AI ($resolvedModel) เรียบร้อยแล้ว")
+        }
+    }
+
+    fun testAiConnection(apiKeyOverride: String, modelId: String) {
+        if (_isTestingAi.value) return
+        val resolvedModel = modelId.trim().ifBlank { GeminiService.DEFAULT_GEMINI_MODEL }
+        viewModelScope.launch {
+            _isTestingAi.value = true
+            _aiConnectionStatus.value = "กำลังทดสอบเชื่อมต่อ $resolvedModel..."
+            val res = geminiService.testConnection(
+                apiKeyOverride = apiKeyOverride.trim(),
+                modelOverride = resolvedModel
+            )
+            _isTestingAi.value = false
+            if (res.isSuccess) {
+                val msg = res.getOrNull() ?: "เชื่อมต่อสำเร็จ ($resolvedModel)"
+                _aiConnectionStatus.value = "✅ $msg"
+                showSnackbar("✅ $msg")
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "เชื่อมต่อไม่สำเร็จ"
+                _aiConnectionStatus.value = "⚠️ $err"
+                showSnackbar("⚠️ $err")
+            }
+        }
+    }
+
     fun resetToDefaultSpreadsheet() {
         viewModelScope.launch {
-            val defaultId = HealthConstants.DEFAULT_SPREADSHEET_ID
+            val defaultId = HealthConstants.resolveDefaultSpreadsheetId()
+            val defaultGas = HealthConstants.resolveDefaultGasUrl()
             _spreadsheetId.value = defaultId
+            _gasWebhookUrl.value = defaultGas
             repository.saveSpreadsheetId(defaultId)
+            repository.saveGasWebhookUrl(defaultGas)
             showSnackbar("🔄 รีเซ็ตเป็น Master HealthHub Sheet แล้ว กำลังดึงข้อมูล...")
             syncWithGoogleSheet()
+        }
+    }
+
+    fun setGoogleAuthBusy(busy: Boolean) {
+        _isGoogleAuthBusy.value = busy
+    }
+
+    fun reportGoogleAuthError(message: String) {
+        _isGoogleAuthBusy.value = false
+        showSnackbar("⚠️ $message")
+    }
+
+    fun completeGoogleSignIn(accessToken: String) {
+        viewModelScope.launch {
+            _isGoogleAuthBusy.value = true
+            try {
+                val profile = HealthHubGoogleAuthManager.fetchUserProfile(accessToken)
+                val email = profile?.email.orEmpty()
+                val name = profile?.name.orEmpty().ifBlank { email }
+                HealthHubGoogleAuthManager.saveGoogleAuth(
+                    context = getApplication(),
+                    email = email,
+                    name = name,
+                    accessToken = accessToken,
+                )
+                _googleSignedIn.value = true
+                _googleAccountEmail.value = email
+                _googleAccountName.value = name
+                syncWithGoogleSheetInternal(
+                    silentOnError = false,
+                    preferDriveRestore = true,
+                    accessTokenOverride = accessToken,
+                )
+            } finally {
+                _isGoogleAuthBusy.value = false
+            }
+        }
+    }
+
+    fun signOutGoogle() {
+        viewModelScope.launch {
+            _isGoogleAuthBusy.value = true
+            try {
+                HealthHubGoogleAuthManager.signOut(getApplication())
+                _googleSignedIn.value = false
+                _googleAccountEmail.value = ""
+                _googleAccountName.value = ""
+                _sheetSyncStatus.value = "ออกจากระบบ Google แล้ว (ใช้ GAS/GViz เดิมได้)"
+                showSnackbar("ออกจากระบบบัญชี Google แล้ว")
+            } finally {
+                _isGoogleAuthBusy.value = false
+            }
         }
     }
 
     fun syncWithGoogleSheet(silentOnError: Boolean = false) {
         if (_isSheetSyncing.value) return
         viewModelScope.launch {
-            _isSheetSyncing.value = true
-            _sheetSyncStatus.value = "กำลังดึงข้อมูลจาก Google Sheet..."
-            val result = repository.syncFromGoogleSheet(_spreadsheetId.value, _gasWebhookUrl.value)
-            _isSheetSyncing.value = false
-            if (result.isSuccess) {
-                val count = result.getOrNull() ?: 0
-                _lastSheetSyncTime.value = repository.getLastSheetSyncTime()
-                val latest = repository.getLatestSyncedDate()
-                if (!latest.isNullOrBlank()) _selectedDate.value = latest
-                _sheetSyncStatus.value = "ซิงค์สำเร็จ ($count รายการ • ล่าสุด ${latest ?: ""})"
-                showSnackbar("✅ ซิงค์สำเร็จ $count รายการจาก Google Sheet!")
+            syncWithGoogleSheetInternal(silentOnError = silentOnError)
+        }
+    }
 
-                val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
-                if (!isRobolectric &&
-                    autoSyncGoogleHealth.value &&
-                    !isGoogleHealthSyncing.value &&
-                    healthSyncDelegate.googleHealthSyncManager.hasNutritionWritePermission(getApplication())
-                ) {
-                    healthSyncDelegate.syncHistoryInternal(
-                        daysLimit = 14L,
-                        replaceExisting = false,
-                        silent = true,
-                        oneTimeBackfillFlagKey = GoogleHealthSyncManager.FULL_BACKFILL_FLAG_V3
-                    )
-                }
-            } else {
-                val err = result.exceptionOrNull()?.message ?: "ไม่สามารถเชื่อมต่อ Google Sheet ได้"
-                _sheetSyncStatus.value = "โหมดออฟไลน์ / รอซิงค์ ($err)"
-                if (!silentOnError) showSnackbar("⚠️ เกิดข้อผิดพลาดในการซิงค์: $err")
+    private suspend fun syncWithGoogleSheetInternal(
+        silentOnError: Boolean = false,
+        preferDriveRestore: Boolean = false,
+        accessTokenOverride: String? = null,
+    ) {
+        if (_isSheetSyncing.value) return
+        _isSheetSyncing.value = true
+        val isRobolectric = android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+        val token = when {
+            !accessTokenOverride.isNullOrBlank() -> accessTokenOverride
+            !isRobolectric && _googleSignedIn.value ->
+                HealthHubGoogleAuthManager.getValidAccessTokenSilently(getApplication())
+            else -> null
+        }
+        _sheetSyncStatus.value = if (!token.isNullOrBlank()) {
+            "กำลังซิงค์ผ่าน Google Drive & Sheets API..."
+        } else {
+            "กำลังดึงข้อมูลจาก Google Sheet..."
+        }
+        val result = repository.syncWithGoogleDriveOrGas(
+            spreadsheetId = _spreadsheetId.value,
+            webhookUrl = _gasWebhookUrl.value,
+            accessToken = token,
+            activeYear = activeYear.value,
+            preferDriveRestore = preferDriveRestore,
+        )
+        _isSheetSyncing.value = false
+        if (result.isSuccess) {
+            val outcome = result.getOrThrow()
+            val count = outcome.itemCount
+            _spreadsheetId.value = outcome.resolvedSpreadsheetId
+            if (!outcome.restoredGasUrl.isNullOrBlank()) {
+                _gasWebhookUrl.value = outcome.restoredGasUrl
             }
+            if (outcome.restoredActiveYear != null && outcome.restoredActiveYear != activeYear.value) {
+                medicalDelegate.switchActiveYear(outcome.restoredActiveYear)
+            }
+            _lastSheetSyncTime.value = repository.getLastSheetSyncTime()
+            val latest = repository.getLatestSyncedDate()
+            val todayIso = java.time.LocalDate.now().toString()
+            if (!isRobolectric && (latest.isNullOrBlank() || todayIso >= latest)) {
+                _selectedDate.value = todayIso
+            } else if (!latest.isNullOrBlank()) {
+                _selectedDate.value = latest
+            }
+            val viaLabel = if (outcome.usedDirectSheetsApi) "Google Drive" else "Google Sheet"
+            _sheetSyncStatus.value = "ซิงค์สำเร็จ via $viaLabel ($count รายการ • ล่าสุด ${latest ?: todayIso})"
+            showSnackbar("✅ ซิงค์สำเร็จ $count รายการจาก $viaLabel!")
+
+            if (!isRobolectric &&
+                autoSyncGoogleHealth.value &&
+                !isGoogleHealthSyncing.value &&
+                healthSyncDelegate.googleHealthSyncManager.hasNutritionWritePermission(getApplication())
+            ) {
+                healthSyncDelegate.syncHistoryInternal(
+                    daysLimit = 14L,
+                    replaceExisting = false,
+                    silent = true,
+                    oneTimeBackfillFlagKey = GoogleHealthSyncManager.FULL_BACKFILL_FLAG_V3
+                )
+            }
+        } else {
+            val err = result.exceptionOrNull()?.message ?: "ไม่สามารถเชื่อมต่อ Google Sheet ได้"
+            _sheetSyncStatus.value = "โหมดออฟไลน์ / รอซิงค์ ($err)"
+            if (!silentOnError) showSnackbar("⚠️ เกิดข้อผิดพลาดในการซิงค์: $err")
         }
     }
 
@@ -504,8 +695,12 @@ class HealthHubViewModel @JvmOverloads constructor(
     }
 
     fun onImageSelected(bitmap: Bitmap) = aiSnapDelegate.onImageSelected(bitmap)
+    fun onSharedImageReceived(bitmap: Bitmap, mealHint: String = "") =
+        aiSnapDelegate.onSharedImageReceived(bitmap, mealHint)
     fun captureMealPhotoAndEstimateWithGemini(bitmap: Bitmap, mealHint: String = "") =
         aiSnapDelegate.captureMealPhotoAndEstimateWithGemini(bitmap, mealHint)
+    fun reanalyzeNutritionFromTitle(preserveUserTitle: Boolean = true) =
+        aiSnapDelegate.reanalyzeNutritionFromTitle(preserveUserTitle)
     fun analyzeAndAutoLogMealFromCamera(bitmap: Bitmap, mealHint: String = "") =
         aiSnapDelegate.analyzeAndAutoLogMealFromCamera(bitmap, mealHint)
     fun recalculateCaloriesFromMacros() = aiSnapDelegate.recalculateCaloriesFromMacros()

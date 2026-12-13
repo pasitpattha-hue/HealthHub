@@ -1,5 +1,7 @@
 package com.example.data.repository
 
+import android.content.Context
+import android.os.Build
 import com.example.data.local.AppDatabase
 import com.example.data.local.BodyCompEntity
 import com.example.data.local.DailyLogDao
@@ -22,18 +24,35 @@ import com.example.data.model.DailySummary
 import com.example.data.model.DeviceSource
 import com.example.data.model.HealthConstants
 import com.example.data.remote.GoogleAppsScriptService
+import com.example.data.remote.GoogleAuthExpiredException
+import com.example.data.remote.HealthHubDriveAppConfig
+import com.example.data.remote.HealthHubGoogleAuthManager
+import com.example.data.remote.HealthHubGoogleDriveClient
+import com.example.data.remote.ParsedSheetData
 import com.example.domain.YearlyRolloverManager
 import com.example.domain.YearlyRolloverPlan
 import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlin.math.roundToInt
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.text.SimpleDateFormat
+import java.time.Instant
 import java.util.Date
 import java.util.Locale
+
+data class SheetSyncOutcome(
+    val itemCount: Int,
+    val resolvedSpreadsheetId: String,
+    val restoredGasUrl: String? = null,
+    val restoredActiveYear: Int? = null,
+    val usedDirectSheetsApi: Boolean = false,
+    val authExpiredCleared: Boolean = false,
+)
 
 class HealthHubRepository(
     private val database: AppDatabase,
@@ -42,7 +61,8 @@ class HealthHubRepository(
     private val workoutDao: WorkoutDao = database.workoutDao(),
     private val healthDao: HealthDao = database.healthDao(),
     private val medicalDao: MedicalDao = database.medicalDao(),
-    private val gasService: GoogleAppsScriptService = GoogleAppsScriptService()
+    private val gasService: GoogleAppsScriptService = GoogleAppsScriptService(),
+    private val appContext: Context? = null,
 ) {
 
     companion object {
@@ -69,7 +89,11 @@ class HealthHubRepository(
     }
 
     fun getRecentSummaries(): Flow<List<DailySummary>> {
-        return dailyLogDao.getRecentDailyLogs().map { entities ->
+        return combine(
+            dailyLogDao.getRecentDailyLogs(),
+            healthDao.getSettingFlow("active_bmr_kcal")
+        ) { entities, savedBmrStr ->
+            val resolvedBmr = savedBmrStr?.toIntOrNull()?.takeIf { it in 900..4000 } ?: HealthConstants.BMR_KCAL
             entities.map { entity ->
                 val source = when {
                     entity.weightSource.contains("Visbody", ignoreCase = true) -> DeviceSource.VISBODY_3D
@@ -93,7 +117,8 @@ class HealthHubRepository(
                     sleepHrvMs = entity.sleepHrvMs,
                     sleepScore = entity.sleepScore,
                     sugarG = entity.sugarG,
-                    fiberG = entity.fiberG
+                    fiberG = entity.fiberG,
+                    bmrKcal = resolvedBmr
                 )
             }
         }
@@ -214,13 +239,78 @@ class HealthHubRepository(
         return insertedId
     }
 
+    private suspend fun resolveSilentGoogleAccessToken(): String? {
+        val ctx = appContext ?: return null
+        if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) return null
+        return runCatching { HealthHubGoogleAuthManager.getValidAccessTokenSilently(ctx) }.getOrNull()
+    }
+
+    private suspend fun tryDirectSheetsAppend(
+        tabName: String,
+        rows: List<List<Any>>,
+        accessTokenOverride: String? = null,
+    ): Boolean {
+        val token = accessTokenOverride?.takeIf { it.isNotBlank() } ?: resolveSilentGoogleAccessToken()
+            ?: return false
+        val sheetId = getSpreadsheetId()
+        if (sheetId.isBlank() || sheetId == HealthConstants.DEFAULT_SPREADSHEET_ID) return false
+        return try {
+            HealthHubGoogleDriveClient.appendOrUpsertRowsViaSheetsApi(
+                accessToken = token,
+                spreadsheetId = sheetId,
+                tabName = tabName,
+                rows = rows,
+            )
+        } catch (_: GoogleAuthExpiredException) {
+            appContext?.let { HealthHubGoogleAuthManager.clearCachedAccessToken(it) }
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     suspend fun syncMealToGoogleSheet(webhookUrl: String, meal: MealEntity): Boolean {
-        if (webhookUrl.isBlank()) return false
-        val ok = gasService.syncMealToSheet(webhookUrl, meal)
+        if (tryDirectSheetsAppend("🥗 NUTRITION", listOf(GoogleAppsScriptService.buildMealSheetRow(meal)))) {
+            if (meal.id > 0) {
+                nutritionDao.markNutritionEntrySynced(meal.id)
+            }
+            return true
+        }
+        val resolvedUrl = webhookUrl.takeUnless { GoogleAppsScriptService.isPlaceholderGasUrl(it) }
+            ?: getGasWebhookUrl(HealthConstants.resolveDefaultGasUrl())
+        if (GoogleAppsScriptService.isPlaceholderGasUrl(resolvedUrl)) return false
+        val ok = gasService.syncMealToSheet(resolvedUrl, meal)
         if (ok && meal.id > 0) {
             nutritionDao.markNutritionEntrySynced(meal.id)
         }
         return ok
+    }
+
+    suspend fun syncWorkoutToGoogleSheet(webhookUrl: String, workout: WorkoutEntity): Boolean {
+        if (tryDirectSheetsAppend("🏃 WORKOUT", listOf(GoogleAppsScriptService.buildWorkoutSheetRow(workout)))) {
+            return true
+        }
+        val resolvedUrl = webhookUrl.takeUnless { GoogleAppsScriptService.isPlaceholderGasUrl(it) }
+            ?: getGasWebhookUrl(HealthConstants.resolveDefaultGasUrl())
+        return gasService.syncWorkoutToSheet(resolvedUrl, workout)
+    }
+
+    suspend fun syncBodyCompToGoogleSheet(webhookUrl: String, bodyComp: BodyCompEntity): Boolean {
+        if (tryDirectSheetsAppend("⚖️ BODYCOMP", listOf(GoogleAppsScriptService.buildBodyCompSheetRow(bodyComp)))) {
+            return true
+        }
+        val resolvedUrl = webhookUrl.takeUnless { GoogleAppsScriptService.isPlaceholderGasUrl(it) }
+            ?: getGasWebhookUrl(HealthConstants.resolveDefaultGasUrl())
+        return gasService.syncBodyCompToSheet(resolvedUrl, bodyComp)
+    }
+
+    suspend fun syncSleepToGoogleSheet(webhookUrl: String, sleep: SleepEntity): Boolean {
+        if (tryDirectSheetsAppend("😴 SLEEP", listOf(GoogleAppsScriptService.buildSleepSheetRow(sleep)))) {
+            return true
+        }
+        val resolvedUrl = webhookUrl.takeUnless { GoogleAppsScriptService.isPlaceholderGasUrl(it) }
+            ?: getGasWebhookUrl(HealthConstants.resolveDefaultGasUrl())
+        return gasService.syncSleepToSheet(resolvedUrl, sleep)
     }
 
     suspend fun deleteMealAndRecalculate(id: Long, date: String) {
@@ -282,7 +372,12 @@ class HealthHubRepository(
     }
 
     suspend fun getSpreadsheetId(): String {
-        return healthDao.getSetting("google_spreadsheet_id") ?: HealthConstants.DEFAULT_SPREADSHEET_ID
+        val saved = healthDao.getSetting("google_spreadsheet_id")?.trim()
+        return if (!saved.isNullOrBlank() && saved != HealthConstants.DEFAULT_SPREADSHEET_ID && !saved.startsWith("AKfycb")) {
+            saved
+        } else {
+            HealthConstants.resolveDefaultSpreadsheetId()
+        }
     }
 
     suspend fun saveSpreadsheetId(id: String) {
@@ -294,8 +389,13 @@ class HealthHubRepository(
         return healthDao.getSetting("last_sheet_sync_time")
     }
 
-    suspend fun getGasWebhookUrl(defaultUrl: String): String {
-        return healthDao.getSetting("gas_webhook_url") ?: defaultUrl
+    suspend fun getGasWebhookUrl(defaultUrl: String = HealthConstants.resolveDefaultGasUrl()): String {
+        val saved = healthDao.getSetting("gas_webhook_url")?.trim()
+        if (!saved.isNullOrBlank() && !GoogleAppsScriptService.isPlaceholderGasUrl(saved)) {
+            return saved
+        }
+        val builtIn = HealthConstants.resolveDefaultGasUrl()
+        return if (!GoogleAppsScriptService.isPlaceholderGasUrl(builtIn)) builtIn else defaultUrl
     }
 
     suspend fun saveGasWebhookUrl(url: String) {
@@ -319,100 +419,274 @@ class HealthHubRepository(
      * while preserving and pushing any unsynced local entries (preventing local data loss).
      */
     suspend fun syncFromGoogleSheet(spreadsheetId: String, webhookUrl: String? = null): Result<Int> =
-        sheetSyncMutex.withLock {
-            val resolvedId = GoogleAppsScriptService.extractSpreadsheetId(spreadsheetId)
+        syncWithGoogleDriveOrGas(
+            spreadsheetId = spreadsheetId,
+            webhookUrl = webhookUrl,
+            accessToken = resolveSilentGoogleAccessToken(),
+            activeYear = getSetting("active_year")?.toIntOrNull() ?: 2026,
+        ).map { it.itemCount }
 
-            // 1. Push any pending unsynced local meals to GAS Webhook before pulling
-            if (!webhookUrl.isNullOrBlank()) {
-                val pendingMeals = nutritionDao.getUnsyncedNutritionEntries()
-                for (pending in pendingMeals) {
-                    val pushed = gasService.syncMealToSheet(webhookUrl, pending)
-                    if (pushed && pending.id > 0) {
-                        nutritionDao.markNutritionEntrySynced(pending.id)
+    /**
+     * Priority 1: Direct Google Drive (appDataFolder auto-restore + Drive search/create) & Sheets API v4 when signed in.
+     * Priority 2: Existing GAS + GViz flow when signed out (or as fallback on 401 when GAS/public sheet is configured).
+     */
+    suspend fun syncWithGoogleDriveOrGas(
+        spreadsheetId: String,
+        webhookUrl: String? = null,
+        accessToken: String? = null,
+        activeYear: Int = 2026,
+        preferDriveRestore: Boolean = false,
+    ): Result<SheetSyncOutcome> = sheetSyncMutex.withLock {
+        var resolvedId = GoogleAppsScriptService.extractSpreadsheetId(spreadsheetId)
+        var resolvedGasUrl = webhookUrl?.trim().orEmpty()
+        var resolvedYear = activeYear
+        var authExpiredCleared = false
+
+        val token = accessToken?.takeIf { it.isNotBlank() }
+        if (token != null) {
+            try {
+                // 1a. Auto-restore healthhub-config.json from appDataFolder if needed or requested
+                val appConfig = HealthHubGoogleDriveClient.readAppDataConfig(token)?.second
+                if (appConfig != null) {
+                    val cfgSheet = GoogleAppsScriptService.extractSpreadsheetId(appConfig.spreadsheetId)
+                    if (cfgSheet != HealthConstants.DEFAULT_SPREADSHEET_ID &&
+                        (preferDriveRestore || resolvedId == HealthConstants.DEFAULT_SPREADSHEET_ID)
+                    ) {
+                        resolvedId = cfgSheet
+                    }
+                    if (!GoogleAppsScriptService.isPlaceholderGasUrl(appConfig.gasUrl) &&
+                        (preferDriveRestore || GoogleAppsScriptService.isPlaceholderGasUrl(resolvedGasUrl))
+                    ) {
+                        resolvedGasUrl = appConfig.gasUrl
+                    }
+                    if (appConfig.activeYear >= 2026 && preferDriveRestore) {
+                        resolvedYear = appConfig.activeYear
                     }
                 }
-            }
 
-            val pullResult = gasService.pullAllFromGoogleSheet(resolvedId)
-
-            if (pullResult.isSuccess) {
-                val data = pullResult.getOrThrow()
-                var count = 0
-
-                database.withTransaction {
-                    if (data.nutritionEntries.isNotEmpty()) {
-                        // Only delete already-synced entries so offline/unsynced local meals are never lost!
-                        nutritionDao.deleteSyncedNutritionEntries()
-                        nutritionDao.insertNutritionEntries(data.nutritionEntries)
-                        count += data.nutritionEntries.size
+                // 1b. Search Drive for ${year}_HealthHub (or create inside /HealthHub folder) if still placeholder
+                if (resolvedId == HealthConstants.DEFAULT_SPREADSHEET_ID) {
+                    val foundId = HealthHubGoogleDriveClient.findWorkbookSpreadsheetId(token, resolvedYear)
+                        ?: HealthHubGoogleDriveClient.createWorkbookSpreadsheet(token, resolvedYear)
+                    if (!foundId.isNullOrBlank()) {
+                        resolvedId = foundId
                     }
-                    if (data.workouts.isNotEmpty()) {
-                        workoutDao.deleteAllWorkouts()
-                        workoutDao.insertWorkouts(data.workouts)
-                        count += data.workouts.size
-                    }
-                    if (data.bodyComps.isNotEmpty()) {
-                        healthDao.deleteAllBodyComp()
-                        healthDao.insertBodyComps(data.bodyComps)
-                        count += data.bodyComps.size
-                    }
-                    if (data.sleeps.isNotEmpty()) {
-                        healthDao.deleteAllSleep()
-                        healthDao.insertSleeps(data.sleeps)
-                        count += data.sleeps.size
-                    }
-                    if (data.gymExercises.isNotEmpty()) {
-                        workoutDao.deleteAllMicrocycleWorkouts()
-                        val syncedDayCodes = data.gymExercises.map { it.dayCode }.toSet()
-                        val fallbackDays = SeedData.initialGymExercises.filter { it.dayCode !in syncedDayCodes }
-                        workoutDao.insertMicrocycleWorkouts(data.gymExercises + fallbackDays)
-                        count += data.gymExercises.size
-                    }
-                    if (data.dailyLogs.isNotEmpty()) {
-                        dailyLogDao.deleteAllDailyLogs()
-                        dailyLogDao.upsertDailyLogs(data.dailyLogs)
-                        count += data.dailyLogs.size
-                    }
-                    if (data.medicalVisits.isNotEmpty()) {
-                        medicalDao.deleteAllMedicalVisits()
-                        medicalDao.insertMedicalVisits(data.medicalVisits)
-                        count += data.medicalVisits.size
-                    }
-                    if (data.medications.isNotEmpty()) {
-                        medicalDao.deleteAllMedications()
-                        medicalDao.insertMedications(data.medications)
-                        count += data.medications.size
-                    }
-                    if (data.vaccines.isNotEmpty()) {
-                        medicalDao.deleteAllVaccines()
-                        medicalDao.insertVaccines(data.vaccines)
-                        count += data.vaccines.size
-                    }
-                    if (data.labResults.isNotEmpty()) {
-                        medicalDao.deleteAllLabResults()
-                        medicalDao.insertLabResults(data.labResults)
-                        count += data.labResults.size
-                    }
-                    data.iceProfile?.let { profile ->
-                        medicalDao.upsertIceProfile(profile)
-                    }
-
-                    // Re-merge any remaining unsynced local meals into daily_logs
-                    val remainingUnsyncedDates = nutritionDao.getUnsyncedNutritionEntries().map { it.date }.distinct()
-                    for (d in remainingUnsyncedDates) {
-                        recalculateDailySummary(d)
-                    }
-
-                    val timestamp = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
-                    healthDao.setSetting(SettingEntity("last_sheet_sync_time", timestamp))
-                    healthDao.setSetting(SettingEntity("google_spreadsheet_id", resolvedId))
                 }
 
-                Result.success(count)
-            } else {
-                Result.failure(pullResult.exceptionOrNull() ?: Exception("Unknown error pulling Google Sheets data"))
+                if (resolvedId != HealthConstants.DEFAULT_SPREADSHEET_ID) {
+                    // 1c. Push pending unsynced local meals via Direct Sheets API v4
+                    val pendingMeals = nutritionDao.getUnsyncedNutritionEntries()
+                    if (pendingMeals.isNotEmpty()) {
+                        val rows = pendingMeals.map { GoogleAppsScriptService.buildMealSheetRow(it) }
+                        val pushed = HealthHubGoogleDriveClient.appendOrUpsertRowsViaSheetsApi(
+                            accessToken = token,
+                            spreadsheetId = resolvedId,
+                            tabName = "🥗 NUTRITION",
+                            rows = rows,
+                        )
+                        if (pushed) {
+                            pendingMeals.forEach { if (it.id > 0) nutritionDao.markNutritionEntrySynced(it.id) }
+                        }
+                    }
+
+                    // 1d. Pull all tabs via Sheets API v4 batchGet -> RFC-4180 CSV -> existing parsers
+                    val pullResult = HealthHubGoogleDriveClient.pullTabsAsCsvMapViaSheetsApi(token, resolvedId)
+                    if (pullResult != null) {
+                        val data = gasService.parseCsvMapToSheetData(pullResult.csvByTab)
+                        val count = applyParsedSheetDataTransaction(
+                            data = data,
+                            resolvedId = resolvedId,
+                            resolvedGasUrl = resolvedGasUrl.takeUnless { GoogleAppsScriptService.isPlaceholderGasUrl(it) },
+                            resolvedYear = resolvedYear,
+                        )
+
+                        // 1e. Backup healthhub-config.json to appDataFolder after sync
+                        runCatching {
+                            HealthHubGoogleDriveClient.saveAppDataConfig(
+                                accessToken = token,
+                                config = HealthHubDriveAppConfig(
+                                    schemaVersion = 1,
+                                    spreadsheetId = resolvedId,
+                                    gasUrl = resolvedGasUrl,
+                                    activeYear = resolvedYear,
+                                    updatedAt = Instant.now().toString(),
+                                    updatedBy = "android",
+                                ),
+                            )
+                        }
+
+                        return@withLock Result.success(
+                            SheetSyncOutcome(
+                                itemCount = count,
+                                resolvedSpreadsheetId = resolvedId,
+                                restoredGasUrl = resolvedGasUrl.takeUnless { GoogleAppsScriptService.isPlaceholderGasUrl(it) },
+                                restoredActiveYear = resolvedYear,
+                                usedDirectSheetsApi = true,
+                            )
+                        )
+                    }
+                }
+            } catch (expired: GoogleAuthExpiredException) {
+                appContext?.let { HealthHubGoogleAuthManager.clearCachedAccessToken(it) }
+                authExpiredCleared = true
+                // Fall through cleanly to GAS/GViz if configured
+                if (resolvedId == HealthConstants.DEFAULT_SPREADSHEET_ID &&
+                    GoogleAppsScriptService.isPlaceholderGasUrl(resolvedGasUrl)
+                ) {
+                    return@withLock Result.failure(expired)
+                }
+            } catch (e: Exception) {
+                // If user has no public sheet / GAS fallback configured, surface Drive error cleanly
+                if (resolvedId == HealthConstants.DEFAULT_SPREADSHEET_ID) {
+                    return@withLock Result.failure(e)
+                }
             }
         }
+
+        // Priority 2: Existing GAS + GViz flow
+        if (resolvedGasUrl.isNotBlank() && !GoogleAppsScriptService.isPlaceholderGasUrl(resolvedGasUrl)) {
+            val pendingMeals = nutritionDao.getUnsyncedNutritionEntries()
+            for (pending in pendingMeals) {
+                val pushed = gasService.syncMealToSheet(resolvedGasUrl, pending)
+                if (pushed && pending.id > 0) {
+                    nutritionDao.markNutritionEntrySynced(pending.id)
+                }
+            }
+        }
+
+        val pullResult = gasService.pullAllFromGoogleSheet(resolvedId)
+        if (pullResult.isSuccess) {
+            val count = applyParsedSheetDataTransaction(
+                data = pullResult.getOrThrow(),
+                resolvedId = resolvedId,
+                resolvedGasUrl = resolvedGasUrl.takeUnless { GoogleAppsScriptService.isPlaceholderGasUrl(it) },
+                resolvedYear = resolvedYear,
+            )
+            Result.success(
+                SheetSyncOutcome(
+                    itemCount = count,
+                    resolvedSpreadsheetId = resolvedId,
+                    restoredGasUrl = resolvedGasUrl.takeUnless { GoogleAppsScriptService.isPlaceholderGasUrl(it) },
+                    restoredActiveYear = resolvedYear,
+                    usedDirectSheetsApi = false,
+                    authExpiredCleared = authExpiredCleared,
+                )
+            )
+        } else {
+            Result.failure(pullResult.exceptionOrNull() ?: Exception("Unknown error pulling Google Sheets data"))
+        }
+    }
+
+    private suspend fun applyParsedSheetDataTransaction(
+        data: ParsedSheetData,
+        resolvedId: String,
+        resolvedGasUrl: String?,
+        resolvedYear: Int,
+    ): Int {
+        var count = 0
+        database.withTransaction {
+            if (data.nutritionEntries.isNotEmpty()) {
+                // Only delete already-synced entries so offline/unsynced local meals are never lost!
+                nutritionDao.deleteSyncedNutritionEntries()
+                nutritionDao.insertNutritionEntries(data.nutritionEntries)
+                count += data.nutritionEntries.size
+            }
+            if (data.workouts.isNotEmpty()) {
+                workoutDao.deleteAllWorkouts()
+                workoutDao.insertWorkouts(data.workouts)
+                count += data.workouts.size
+            }
+            if (data.bodyComps.isNotEmpty()) {
+                healthDao.deleteAllBodyComp()
+                healthDao.insertBodyComps(data.bodyComps)
+                count += data.bodyComps.size
+            }
+            if (data.sleeps.isNotEmpty()) {
+                healthDao.deleteAllSleep()
+                healthDao.insertSleeps(data.sleeps)
+                count += data.sleeps.size
+            }
+            if (data.gymExercises.isNotEmpty()) {
+                workoutDao.deleteAllMicrocycleWorkouts()
+                val syncedDayCodes = data.gymExercises.map { it.dayCode }.toSet()
+                val fallbackDays = SeedData.initialGymExercises.filter { it.dayCode !in syncedDayCodes }
+                workoutDao.insertMicrocycleWorkouts(data.gymExercises + fallbackDays)
+                count += data.gymExercises.size
+            }
+            if (data.dailyLogs.isNotEmpty()) {
+                dailyLogDao.deleteAllDailyLogs()
+                dailyLogDao.upsertDailyLogs(data.dailyLogs)
+                count += data.dailyLogs.size
+            }
+            if (data.medicalVisits.isNotEmpty()) {
+                medicalDao.deleteAllMedicalVisits()
+                medicalDao.insertMedicalVisits(data.medicalVisits)
+                count += data.medicalVisits.size
+            }
+            if (data.medications.isNotEmpty()) {
+                medicalDao.deleteAllMedications()
+                medicalDao.insertMedications(data.medications)
+                count += data.medications.size
+            }
+            if (data.vaccines.isNotEmpty()) {
+                medicalDao.deleteAllVaccines()
+                medicalDao.insertVaccines(data.vaccines)
+                count += data.vaccines.size
+            } else {
+                // Remove demo placeholder vaccine when syncing against a real workbook without a VACCINES tab
+                medicalDao.deleteDemoVaccines()
+            }
+            if (data.labResults.isNotEmpty()) {
+                medicalDao.deleteAllLabResults()
+                medicalDao.insertLabResults(data.labResults)
+                count += data.labResults.size
+            }
+            if (data.iceProfile != null) {
+                medicalDao.upsertIceProfile(data.iceProfile)
+            } else {
+                // Recover ICE profile if previously polluted by Google gviz DASHBOARD fallback
+                val currentIce = medicalDao.getIceProfileOnce()
+                if (currentIce != null && (
+                        currentIce.drugAllergies.matches(Regex(".*\\d{1,2}/\\d{1,2}/20\\d{2}.*")) ||
+                            currentIce.foodAllergies.trim().toDoubleOrNull() != null ||
+                            currentIce.emergencyContactName.contains("น้ำตาล") ||
+                            currentIce.emergencyContactName.contains("Na ")
+                        )
+                ) {
+                    val primaryHospital = data.medicalVisits
+                        .firstOrNull { it.hospital.contains("สมิติเวช") || it.hospital.contains("รพ.") }
+                        ?.hospital
+                        ?: data.medicalVisits.firstOrNull()?.hospital
+                        ?: SeedData.initialIceProfile.socialSecurityHospital
+                    medicalDao.upsertIceProfile(
+                        SeedData.initialIceProfile.copy(
+                            drugAllergies = "ไม่มีประวัติแพ้ยา (No known drug allergy)",
+                            foodAllergies = "ไม่มีประวัติแพ้อาหาร (No known food allergy)",
+                            socialSecurityHospital = primaryHospital
+                        )
+                    )
+                }
+            }
+            if (data.activeBmrKcal != null && data.activeBmrKcal in 900..4000) {
+                healthDao.setSetting(SettingEntity("active_bmr_kcal", data.activeBmrKcal.toString()))
+            }
+
+            // Re-merge any remaining unsynced local meals into daily_logs
+            val remainingUnsyncedDates = nutritionDao.getUnsyncedNutritionEntries().map { it.date }.distinct()
+            for (d in remainingUnsyncedDates) {
+                recalculateDailySummary(d)
+            }
+
+            val timestamp = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
+            healthDao.setSetting(SettingEntity("last_sheet_sync_time", timestamp))
+            healthDao.setSetting(SettingEntity("google_spreadsheet_id", resolvedId))
+            if (!resolvedGasUrl.isNullOrBlank()) {
+                healthDao.setSetting(SettingEntity("gas_webhook_url", resolvedGasUrl))
+            }
+            healthDao.setSetting(SettingEntity("active_year", resolvedYear.toString()))
+        }
+        return count
+    }
 
     suspend fun syncToGoogleSheets(webhookUrl: String, category: String, title: String, details: Map<String, Any>): Boolean {
         val json = JSONObject().apply {
@@ -454,9 +728,9 @@ class HealthHubRepository(
         val existing = dailyLogDao.getDailyLogByDate(date) ?: SeedData.initialDailySummaries.first().copy(date = date)
 
         val totalCal = meals.sumOf { it.calories }
-        val totalP = meals.sumOf { it.proteinG }.toInt()
-        val totalC = meals.sumOf { it.carbsG }.toInt()
-        val totalF = meals.sumOf { it.fatG }.toInt()
+        val totalP = meals.sumOf { it.proteinG }.roundToInt()
+        val totalC = meals.sumOf { it.carbsG }.roundToInt()
+        val totalF = meals.sumOf { it.fatG }.roundToInt()
         val totalSug = meals.sumOf { it.sugarG }
         val totalFib = meals.sumOf { it.fiberG }
         val totalNa = meals.sumOf { it.sodiumMg }

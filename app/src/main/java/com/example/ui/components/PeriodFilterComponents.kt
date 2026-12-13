@@ -210,7 +210,8 @@ fun computePeriodEnergyNutritionSummary(
     val uniqueDates = targetDates.distinct()
     val summaryMap = summaries.associateBy { it.date }
     val mealsByDate = allMeals.groupBy { it.date }
-    val baseMetabolic = HealthConstants.BMR_KCAL + HealthConstants.NEAT_KCAL
+    val activeBmr = summaries.firstOrNull()?.bmrKcal ?: HealthConstants.BMR_KCAL
+    val baseMetabolic = activeBmr + HealthConstants.NEAT_KCAL
 
     var totalCalIn = 0
     var totalCalOut = 0

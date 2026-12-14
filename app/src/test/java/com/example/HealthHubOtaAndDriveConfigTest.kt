@@ -150,4 +150,32 @@ class HealthHubOtaAndDriveConfigTest {
         assertFalse(HealthHubGoogleAuthManager.isGoogleSignedIn(context))
         assertEquals("", HealthHubGoogleAuthManager.getGoogleAccountEmail(context))
     }
+
+    @Test
+    fun settingsProgressiveDisclosureAutoCollapsesOnlyWhenConnected() {
+        assertFalse(
+            com.example.ui.components.shouldAutoCollapseAdvancedSettings(
+                googleSignedIn = false,
+                spreadsheetId = com.example.data.model.HealthConstants.DEFAULT_SPREADSHEET_ID
+            )
+        )
+        assertFalse(
+            com.example.ui.components.shouldAutoCollapseAdvancedSettings(
+                googleSignedIn = false,
+                spreadsheetId = "   "
+            )
+        )
+        assertTrue(
+            com.example.ui.components.shouldAutoCollapseAdvancedSettings(
+                googleSignedIn = true,
+                spreadsheetId = com.example.data.model.HealthConstants.DEFAULT_SPREADSHEET_ID
+            )
+        )
+        assertTrue(
+            com.example.ui.components.shouldAutoCollapseAdvancedSettings(
+                googleSignedIn = false,
+                spreadsheetId = "1ConfiguredDemoHealthHubSheetId"
+            )
+        )
+    }
 }

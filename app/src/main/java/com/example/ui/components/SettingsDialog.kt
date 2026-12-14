@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -32,6 +33,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.EventRepeat
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TableChart
@@ -90,6 +95,18 @@ import com.example.ui.theme.TextTertiary
 import com.example.ui.theme.WarmChampagne
 import com.example.ui.theme.tr
 
+internal fun shouldAutoCollapseAdvancedSettings(
+    googleSignedIn: Boolean,
+    spreadsheetId: String
+): Boolean {
+    val trimmed = spreadsheetId.trim()
+    val extracted = GoogleAppsScriptService.extractSpreadsheetId(trimmed)
+    val isSheetConfigured = trimmed.isNotBlank() &&
+        trimmed != HealthConstants.DEFAULT_SPREADSHEET_ID &&
+        extracted != HealthConstants.DEFAULT_SPREADSHEET_ID
+    return googleSignedIn || isSheetConfigured
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsDialog(
@@ -117,6 +134,7 @@ fun SettingsDialog(
     onSaveAiConfig: (String, String) -> Unit = { _, _ -> },
     onTestAiConnection: (String, String) -> Unit = { _, _ -> },
     onResetToDefault: () -> Unit = {},
+    onExecuteRollover: ((Int) -> Unit)? = null,
     onSaveUrl: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
@@ -129,6 +147,10 @@ fun SettingsDialog(
         mutableStateOf(currentGeminiModel.ifBlank { GeminiService.DEFAULT_GEMINI_MODEL })
     }
     var showApiKey by remember { mutableStateOf(false) }
+    val autoCollapse = shouldAutoCollapseAdvancedSettings(googleSignedIn, currentSpreadsheetId)
+    var showAdvanced by remember(googleSignedIn, currentSpreadsheetId) {
+        mutableStateOf(!autoCollapse)
+    }
 
     var isCheckingOta by remember { mutableStateOf(false) }
     var otaReleaseInfo by remember { mutableStateOf<OtaReleaseInfo?>(null) }
@@ -201,8 +223,8 @@ fun SettingsDialog(
             ) {
                 // Header
                 CrystalSectionHeader(
-                    title = tr("การตั้งค่า Google Sheets", "Google Sheets Settings"),
-                    subtitle = tr("ซิงค์ฐานข้อมูลเรียลไทม์และ Apps Script", "Live spreadsheet & webhook bridge"),
+                    title = tr("การตั้งค่า & ซิงค์ข้อมูล", "Settings & Cloud Sync"),
+                    subtitle = tr("ฐานข้อมูล ${activeYear}_HealthHub • Google Drive & OTA", "${activeYear}_HealthHub • Google Drive & OTA"),
                     icon = Icons.Filled.Tune,
                     accentColor = CrystalIce,
                     trailing = {
@@ -216,7 +238,7 @@ fun SettingsDialog(
                     }
                 )
 
-                // Google Account (Gmail / Google Drive Auto-Restore) Card
+                // PRIMARY CONTROL 1: Gmail OAuth & 1-Tap Google Drive Sync
                 CrystalSurfaceWell(
                     modifier = Modifier.fillMaxWidth(),
                     cornerRadius = 16.dp,
@@ -244,8 +266,8 @@ fun SettingsDialog(
                                 )
                                 Text(
                                     text = tr(
-                                        "บัญชี Google (Gmail / Google Drive Auto-Restore)",
-                                        "Google Account (Gmail / Drive Auto-Restore)"
+                                        "บัญชี Gmail & ซิงค์ Google Drive (1-Tap Sync)",
+                                        "Gmail & Google Drive (1-Tap Sync)"
                                     ),
                                     color = TextPrimary,
                                     fontFamily = ChillaxRoundedDisplayFamily,
@@ -254,8 +276,12 @@ fun SettingsDialog(
                                 )
                             }
                             CrystalPill(
-                                text = if (googleSignedIn) tr("เชื่อมต่อแล้ว", "Signed In") else tr("ยังไม่เชื่อมต่อ", "Offline"),
-                                accentColor = if (googleSignedIn) EmeraldMist else WarmChampagne
+                                text = when {
+                                    googleSignedIn -> tr("เชื่อมต่อแล้ว", "Signed In")
+                                    !isMasterSheet -> tr("โหมดชีตสำรอง", "Sheet Mode")
+                                    else -> tr("ยังไม่เชื่อมต่อ", "Offline")
+                                },
+                                accentColor = if (googleSignedIn || !isMasterSheet) EmeraldMist else WarmChampagne
                             )
                         }
 
@@ -277,8 +303,8 @@ fun SettingsDialog(
                             )
                             Text(
                                 text = tr(
-                                    "ซิงค์ตรงผ่าน Google Drive & Sheets API v4 (ค้นหา ${activeYear}_HealthHub + กู้คืน/สำรองค่าตั้งอัตโนมัติ ไม่ต้องแชร์ชีตสาธารณะ)",
-                                    "Direct Google Drive & Sheets API v4 (${activeYear}_HealthHub auto-restore, no public sheet or GAS URL required)"
+                                    "กู้คืนและซิงค์ ${activeYear}_HealthHub ผ่าน Google Drive & Sheets v4 อัตโนมัติ",
+                                    "Auto-syncs ${activeYear}_HealthHub via Google Drive & Sheets API v4"
                                 ),
                                 color = TextSecondary,
                                 fontFamily = OutfitBodyFamily,
@@ -289,9 +315,12 @@ fun SettingsDialog(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 CrystalButton(
-                                    text = if (isGoogleAuthBusy || isSyncing) tr("กำลังซิงค์...", "Syncing...") else tr("ซิงค์ & กู้คืน Drive", "Sync Drive"),
+                                    text = if (isGoogleAuthBusy || isSyncing) tr("กำลังซิงค์...", "Syncing...") else tr("ซิงค์ Google Drive", "Sync Drive"),
                                     icon = Icons.Filled.Sync,
-                                    onClick = { launchGoogleDriveSignIn() },
+                                    onClick = {
+                                        onSaveConfig(sheetIdInput, webhookUrlInput)
+                                        onSyncNow()
+                                    },
                                     enabled = !isGoogleAuthBusy && !isSyncing,
                                     isPrimary = true,
                                     modifier = Modifier.weight(1f),
@@ -310,7 +339,7 @@ fun SettingsDialog(
                         } else {
                             Text(
                                 text = tr(
-                                    "เข้าสู่ระบบด้วย Gmail ครั้งเดียว เพื่อดึงไฟล์ ${activeYear}_HealthHub และค่าตั้งจาก Google Drive อัตโนมัติ โดยไม่ต้องวาง Apps Script URL",
+                                    "เข้าสู่ระบบด้วย Gmail ครั้งเดียว เพื่อดึงไฟล์ ${activeYear}_HealthHub และค่าตั้งจาก Google Drive อัตโนมัติ ไม่ต้องวางลิงก์ชีตเอง",
                                     "Sign in with Gmail once to auto-restore ${activeYear}_HealthHub & config directly from Google Drive."
                                 ),
                                 color = TextSecondary,
@@ -318,7 +347,7 @@ fun SettingsDialog(
                                 fontSize = 11.sp
                             )
                             CrystalButton(
-                                text = if (isGoogleAuthBusy) tr("กำลังเชื่อมต่อ Gmail...", "Connecting Gmail...") else tr("เข้าสู่ระบบด้วย Gmail (Google Drive)", "Sign in with Gmail (Google Drive)"),
+                                text = if (isGoogleAuthBusy) tr("กำลังเชื่อมต่อ Gmail...", "Connecting Gmail...") else tr("เข้าสู่ระบบด้วย Gmail (1-Tap Sync)", "Sign in with Gmail (1-Tap Sync)"),
                                 icon = Icons.Filled.AccountCircle,
                                 onClick = { launchGoogleDriveSignIn() },
                                 enabled = !isGoogleAuthBusy && !isSyncing,
@@ -327,19 +356,8 @@ fun SettingsDialog(
                                 testTag = "settings_google_sign_in_button"
                             )
                         }
-                    }
-                }
 
-                // Active Sheet Card
-                CrystalSurfaceWell(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 16.dp,
-                    accentColor = if (isMasterSheet) EmeraldMist else WarmChampagne
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                        // Compact Live Sync Status Row
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -347,374 +365,65 @@ fun SettingsDialog(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.TableChart,
-                                    contentDescription = null,
-                                    tint = CrystalIceLight,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = tr("ฐานข้อมูลที่ใช้งานอยู่", "Active Database"),
-                                    color = TextPrimary,
-                                    fontFamily = ChillaxRoundedDisplayFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
-                            }
-                            CrystalPill(
-                                text = if (isMasterSheet) "Master Hub" else "Custom Sheet",
-                                accentColor = if (isMasterSheet) EmeraldMist else WarmChampagne
-                            )
-                        }
-
-                        Text(
-                            text = sheetIdInput.ifBlank { HealthConstants.DEFAULT_SPREADSHEET_ID },
-                            color = CrystalIceLight,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            CrystalButton(
-                                text = tr("เปิดชีต", "Open Sheet"),
-                                icon = Icons.AutoMirrored.Filled.OpenInNew,
-                                onClick = {
-                                    try {
-                                        val resolved = GoogleAppsScriptService.extractSpreadsheetId(sheetIdInput)
-                                        val url = "https://docs.google.com/spreadsheets/d/$resolved/edit"
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                    } catch (_: Exception) {}
-                                },
-                                isPrimary = false,
-                                modifier = Modifier.weight(1f),
-                                testTag = "settings_open_sheet_browser"
-                            )
-                            CrystalButton(
-                                text = tr("สร้างชีตใหม่", "Make Copy"),
-                                icon = Icons.Filled.ContentCopy,
-                                onClick = {
-                                    try {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(HealthConstants.TEMPLATE_COPY_URL)))
-                                    } catch (_: Exception) {}
-                                },
-                                isPrimary = false,
-                                modifier = Modifier.weight(1f),
-                                testTag = "settings_make_copy_button"
-                            )
-                        }
-                    }
-                }
-
-                // Configuration Inputs
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = tr("Google Sheet URL หรือ ID", "Google Sheet URL or ID"),
-                            color = TextSecondary,
-                            fontFamily = ChillaxRoundedDisplayFamily,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        OutlinedTextField(
-                            value = sheetIdInput,
-                            onValueChange = { pasted ->
-                                val trimmed = pasted.trim()
-                                if (trimmed.contains("script.google.com", ignoreCase = true) || trimmed.startsWith("AKfycb")) {
-                                    webhookUrlInput = trimmed
+                                if (isSyncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = CrystalIceLight
+                                    )
                                 } else {
-                                    sheetIdInput = pasted
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        tint = EmeraldMist,
+                                        modifier = Modifier.size(14.dp)
+                                    )
                                 }
-                            },
-                            placeholder = {
-                                Text("https://docs.google.com/spreadsheets/d/...", color = TextTertiary, fontSize = 12.sp)
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_sheet_id_input"),
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = fieldColors
-                        )
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = tr("GAS Web App URL (สำหรับส่งข้อมูล)", "GAS Web App URL (Optional Write Bridge)"),
-                            color = TextSecondary,
-                            fontFamily = ChillaxRoundedDisplayFamily,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        OutlinedTextField(
-                            value = webhookUrlInput,
-                            onValueChange = { webhookUrlInput = it },
-                            placeholder = {
-                                Text("https://script.google.com/macros/s/.../exec", color = TextTertiary, fontSize = 12.sp)
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("gas_webhook_url_input"),
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = fieldColors
-                        )
-                    }
-                }
-
-                // Live Sync Control
-                CrystalSurfaceWell(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 16.dp,
-                    accentColor = CrystalIce
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (isSyncing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = CrystalIceLight
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = null,
-                                    tint = EmeraldMist,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (isSyncing) {
-                                        tr("กำลังดึงข้อมูลจาก Google Sheet...", "Syncing Google Sheet...")
-                                    } else {
-                                        syncStatus ?: tr("พร้อมเชื่อมต่อ", "Ready to sync")
-                                    },
-                                    color = if (isSyncing) CrystalIceLight else TextPrimary,
-                                    fontFamily = OutfitBodyFamily,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (!lastSyncTime.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Column {
                                     Text(
-                                        text = tr("ซิงค์ล่าสุด: $lastSyncTime", "Last synced: $lastSyncTime"),
-                                        color = TextTertiary,
+                                        text = if (isSyncing) {
+                                            tr("กำลังซิงค์ข้อมูล...", "Syncing...")
+                                        } else {
+                                            syncStatus ?: tr("พร้อมซิงค์ข้อมูล", "Ready to sync")
+                                        },
+                                        color = if (isSyncing) CrystalIceLight else TextSecondary,
                                         fontFamily = OutfitBodyFamily,
-                                        fontSize = 10.sp
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                }
-                            }
-                        }
-
-                        CrystalButton(
-                            text = if (isSyncing) tr("กำลังซิงค์...", "Syncing...") else tr("ซิงค์ข้อมูลเดี๋ยวนี้", "Sync Now"),
-                            icon = Icons.Filled.Sync,
-                            onClick = {
-                                onSaveConfig(sheetIdInput, webhookUrlInput)
-                                onSyncNow()
-                            },
-                            enabled = !isSyncing,
-                            isPrimary = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            testTag = "settings_sync_now_button"
-                        )
-                    }
-                }
-
-                // Gemini AI API & Model Selection
-                val aiConfigured = geminiKeyInput.isNotBlank() || hasBuiltInGeminiKey
-                CrystalSurfaceWell(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 16.dp,
-                    accentColor = if (aiConfigured) EmeraldMist else WarmChampagne
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = EmeraldMist,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = tr("การเชื่อมต่อ AI (Gemini)", "Gemini AI Connection"),
-                                    color = TextPrimary,
-                                    fontFamily = ChillaxRoundedDisplayFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
-                            }
-                            CrystalPill(
-                                text = when {
-                                    geminiKeyInput.isNotBlank() -> "Custom Key"
-                                    hasBuiltInGeminiKey -> tr(".env พร้อมใช้", ".env Active")
-                                    else -> tr("ไม่มี Key", "No Key")
-                                },
-                                accentColor = if (aiConfigured) EmeraldMist else WarmChampagne
-                            )
-                        }
-
-                        Text(
-                            text = tr("เลือก Model ที่ใช้ (สลับอัตโนมัติหากมีปัญหา)", "Select Model (auto-fallback enabled)"),
-                            color = TextSecondary,
-                            fontFamily = ChillaxRoundedDisplayFamily,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            GeminiService.SUPPORTED_MODELS.forEach { option ->
-                                val isSelected = geminiModelInput == option.id
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { geminiModelInput = option.id }
-                                        .testTag("settings_ai_model_${option.id}"),
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (isSelected) EmeraldMist.copy(alpha = 0.14f) else CrystalGlassWell,
-                                    border = BorderStroke(
-                                        width = if (isSelected) 1.5.dp else 1.dp,
-                                        color = if (isSelected) EmeraldMist else SpecularBorder
-                                    )
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Text(
-                                                    text = option.label,
-                                                    color = if (isSelected) EmeraldMist else TextPrimary,
-                                                    fontFamily = OutfitBodyFamily,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    fontSize = 12.sp
-                                                )
-                                                CrystalPill(
-                                                    text = tr(option.badgeTh, option.badgeEn),
-                                                    accentColor = if (option.id == GeminiService.DEFAULT_GEMINI_MODEL) EmeraldMist else CrystalIce
-                                                )
-                                            }
-                                            Text(
-                                                text = tr(option.descTh, option.descEn),
-                                                color = TextTertiary,
-                                                fontFamily = OutfitBodyFamily,
-                                                fontSize = 10.sp,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        if (isSelected) {
-                                            Icon(
-                                                imageVector = Icons.Filled.CheckCircle,
-                                                contentDescription = null,
-                                                tint = EmeraldMist,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = tr(
-                                    "Gemini API Key (ไม่บังคับ: เว้นว่างเพื่อใช้ Key จาก .env)",
-                                    "Gemini API Key (Optional: blank uses built-in .env)"
-                                ),
-                                color = TextSecondary,
-                                fontFamily = ChillaxRoundedDisplayFamily,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            OutlinedTextField(
-                                value = geminiKeyInput,
-                                onValueChange = { geminiKeyInput = it },
-                                placeholder = {
-                                    Text(
-                                        if (hasBuiltInGeminiKey) tr("ใช้ Key จาก .env อัตโนมัติ", "Using built-in .env key")
-                                        else "AIza...",
-                                        color = TextTertiary,
-                                        fontSize = 12.sp
-                                    )
-                                },
-                                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                                trailingIcon = {
-                                    IconButton(onClick = { showApiKey = !showApiKey }) {
-                                        Icon(
-                                            imageVector = if (showApiKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                            contentDescription = null,
-                                            tint = TextSecondary
+                                    if (!lastSyncTime.isNullOrBlank()) {
+                                        Text(
+                                            text = tr("ล่าสุด: $lastSyncTime", "Last: $lastSyncTime"),
+                                            color = TextTertiary,
+                                            fontFamily = OutfitBodyFamily,
+                                            fontSize = 10.sp
                                         )
                                     }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("settings_gemini_api_key_input"),
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = fieldColors
-                            )
+                                }
+                            }
+                            if (!googleSignedIn && !isMasterSheet) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                CrystalButton(
+                                    text = if (isSyncing) tr("กำลังซิงค์...", "Syncing...") else tr("ซิงค์ชีต", "Sync Now"),
+                                    icon = Icons.Filled.Sync,
+                                    onClick = {
+                                        onSaveConfig(sheetIdInput, webhookUrlInput)
+                                        onSyncNow()
+                                    },
+                                    enabled = !isSyncing,
+                                    isPrimary = false,
+                                    testTag = "settings_sync_now_button"
+                                )
+                            }
                         }
-
-                        if (!aiConnectionStatus.isNullOrBlank()) {
-                            Text(
-                                text = aiConnectionStatus,
-                                color = if (aiConnectionStatus.startsWith("⚠️")) WarmChampagne else EmeraldMist,
-                                fontFamily = OutfitBodyFamily,
-                                fontSize = 11.sp
-                            )
-                        }
-
-                        CrystalButton(
-                            text = if (isTestingAi) tr("กำลังทดสอบ AI...", "Testing AI...") else tr("ทดสอบเชื่อมต่อ AI", "Test AI Connection"),
-                            icon = Icons.Filled.AutoAwesome,
-                            onClick = {
-                                onSaveAiConfig(geminiKeyInput, geminiModelInput)
-                                onTestAiConnection(geminiKeyInput, geminiModelInput)
-                            },
-                            enabled = !isTestingAi,
-                            isPrimary = false,
-                            modifier = Modifier.fillMaxWidth(),
-                            testTag = "settings_test_ai_button"
-                        )
                     }
                 }
 
-                // GitHub Releases OTA Updater Card
+                // PRIMARY CONTROL 2: GitHub Releases OTA Updater Card
                 CrystalSurfaceWell(
                     modifier = Modifier.fillMaxWidth(),
                     cornerRadius = 16.dp,
@@ -742,8 +451,8 @@ fun SettingsDialog(
                                 )
                                 Text(
                                     text = tr(
-                                        "อัปเดตแอป OTA (GitHub Releases)",
-                                        "App OTA Updater (GitHub Releases)"
+                                        "อัปเดตแอป OTA",
+                                        "App OTA Updater"
                                     ),
                                     color = TextPrimary,
                                     fontFamily = ChillaxRoundedDisplayFamily,
@@ -932,20 +641,410 @@ fun SettingsDialog(
                     }
                 }
 
+                // PRIMARY CONTROL 3: AI Coach / Gemini Model Status
+                val aiConfigured = geminiKeyInput.isNotBlank() || hasBuiltInGeminiKey
+                CrystalSurfaceWell(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 16.dp,
+                    accentColor = if (aiConfigured) EmeraldMist else CrystalIce
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = EmeraldMist,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = tr("AI Coach / สถานะโมเดล Gemini", "AI Coach / Gemini Model Status"),
+                                    color = TextPrimary,
+                                    fontFamily = ChillaxRoundedDisplayFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                            CrystalPill(
+                                text = when {
+                                    geminiKeyInput.isNotBlank() -> tr("คีย์กำหนดเอง", "Custom Key")
+                                    hasBuiltInGeminiKey -> tr("พร้อมใช้ (.env)", ".env Active")
+                                    else -> tr("โค้ชออฟไลน์", "Offline Coach")
+                                },
+                                accentColor = if (aiConfigured) EmeraldMist else CrystalIce
+                            )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            GeminiService.SUPPORTED_MODELS.forEach { option ->
+                                val isSelected = geminiModelInput == option.id
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .clickable { geminiModelInput = option.id }
+                                        .testTag("settings_ai_model_${option.id}"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSelected) EmeraldMist.copy(alpha = 0.14f) else CrystalGlassWell,
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) EmeraldMist else SpecularBorder
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                text = option.label,
+                                                color = if (isSelected) EmeraldMist else TextPrimary,
+                                                fontFamily = OutfitBodyFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 12.sp
+                                            )
+                                            CrystalPill(
+                                                text = tr(option.badgeTh, option.badgeEn),
+                                                accentColor = if (option.id == GeminiService.DEFAULT_GEMINI_MODEL) EmeraldMist else CrystalIce
+                                            )
+                                        }
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = null,
+                                                tint = EmeraldMist,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!aiConnectionStatus.isNullOrBlank()) {
+                            Text(
+                                text = aiConnectionStatus,
+                                color = if (aiConnectionStatus.startsWith("⚠️")) WarmChampagne else EmeraldMist,
+                                fontFamily = OutfitBodyFamily,
+                                fontSize = 11.sp
+                            )
+                        }
+
+                        CrystalButton(
+                            text = if (isTestingAi) tr("กำลังทดสอบ AI...", "Testing AI...") else tr("ทดสอบเชื่อมต่อ AI", "Test AI Connection"),
+                            icon = Icons.Filled.AutoAwesome,
+                            onClick = {
+                                onSaveAiConfig(geminiKeyInput, geminiModelInput)
+                                onTestAiConnection(geminiKeyInput, geminiModelInput)
+                            },
+                            enabled = !isTestingAi,
+                            isPrimary = false,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "settings_test_ai_button"
+                        )
+                    }
+                }
+
+                // PROGRESSIVE DISCLOSURE: Advanced Manual Fallback, API Key & Yearly Rollover
+                CrystalSurfaceWell(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 16.dp
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 52.dp)
+                                .clickable { showAdvanced = !showAdvanced }
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                .testTag("settings_advanced_toggle"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = tr(
+                                        "ตั้งค่าขั้นสูง & สำรองข้อมูล (Advanced)",
+                                        "Advanced Settings & Rollover"
+                                    ),
+                                    color = TextPrimary,
+                                    fontFamily = ChillaxRoundedDisplayFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    text = tr(
+                                        "Spreadsheet ID, Apps Script URL, API Key & Rollover ข้ามปี",
+                                        "Spreadsheet ID, GAS URL, Custom API Key & Year Rollover"
+                                    ),
+                                    color = TextTertiary,
+                                    fontFamily = OutfitBodyFamily,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = if (showAdvanced) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = if (showAdvanced) tr("ซ่อน", "Collapse") else tr("แสดง", "Expand"),
+                                tint = TextSecondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        if (showAdvanced) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                // Manual Sheet & GAS Fallback
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.TableChart,
+                                            contentDescription = null,
+                                            tint = CrystalIceLight,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = tr("Spreadsheet ID & Apps Script สำรอง", "Manual Spreadsheet & GAS Bridge"),
+                                            color = TextPrimary,
+                                            fontFamily = ChillaxRoundedDisplayFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    CrystalPill(
+                                        text = if (isMasterSheet) tr("ค่าเริ่มต้น", "Default") else tr("ชีตส่วนตัว", "Custom"),
+                                        accentColor = if (isMasterSheet) WarmChampagne else EmeraldMist
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CrystalButton(
+                                        text = tr("เปิดชีต", "Open Sheet"),
+                                        icon = Icons.AutoMirrored.Filled.OpenInNew,
+                                        onClick = {
+                                            try {
+                                                val resolved = GoogleAppsScriptService.extractSpreadsheetId(sheetIdInput)
+                                                val url = "https://docs.google.com/spreadsheets/d/$resolved/edit"
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                            } catch (_: Exception) {}
+                                        },
+                                        isPrimary = false,
+                                        modifier = Modifier.weight(1f),
+                                        testTag = "settings_open_sheet_browser"
+                                    )
+                                    CrystalButton(
+                                        text = tr("สร้างชีตใหม่", "Make Copy"),
+                                        icon = Icons.Filled.ContentCopy,
+                                        onClick = {
+                                            try {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(HealthConstants.TEMPLATE_COPY_URL)))
+                                            } catch (_: Exception) {}
+                                        },
+                                        isPrimary = false,
+                                        modifier = Modifier.weight(1f),
+                                        testTag = "settings_make_copy_button"
+                                    )
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = tr("Google Sheet URL หรือ ID", "Google Sheet URL or ID"),
+                                        color = TextSecondary,
+                                        fontFamily = ChillaxRoundedDisplayFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    OutlinedTextField(
+                                        value = sheetIdInput,
+                                        onValueChange = { pasted ->
+                                            val trimmed = pasted.trim()
+                                            if (trimmed.contains("script.google.com", ignoreCase = true) || trimmed.startsWith("AKfycb")) {
+                                                webhookUrlInput = trimmed
+                                            } else {
+                                                sheetIdInput = pasted
+                                            }
+                                        },
+                                        placeholder = {
+                                            Text("https://docs.google.com/spreadsheets/d/...", color = TextTertiary, fontSize = 12.sp)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("settings_sheet_id_input"),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = fieldColors
+                                    )
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = tr("GAS Web App URL (สำหรับส่งข้อมูลสำรอง)", "GAS Web App URL (Optional Write Bridge)"),
+                                        color = TextSecondary,
+                                        fontFamily = ChillaxRoundedDisplayFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    OutlinedTextField(
+                                        value = webhookUrlInput,
+                                        onValueChange = { webhookUrlInput = it },
+                                        placeholder = {
+                                            Text("https://script.google.com/macros/s/.../exec", color = TextTertiary, fontSize = 12.sp)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("gas_webhook_url_input"),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = fieldColors
+                                    )
+                                }
+
+                                // Custom Gemini API Key Override
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Key,
+                                            contentDescription = null,
+                                            tint = EmeraldMist,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = tr(
+                                                "ตั้งค่า Gemini API Key ขั้นสูง (เว้นว่างเพื่อใช้ .env)",
+                                                "Custom Gemini API Key (Blank uses built-in .env)"
+                                            ),
+                                            color = TextSecondary,
+                                            fontFamily = ChillaxRoundedDisplayFamily,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    OutlinedTextField(
+                                        value = geminiKeyInput,
+                                        onValueChange = { geminiKeyInput = it },
+                                        placeholder = {
+                                            Text(
+                                                if (hasBuiltInGeminiKey) tr("ใช้ Key จาก .env อัตโนมัติ", "Using built-in .env key")
+                                                else "AIza...",
+                                                color = TextTertiary,
+                                                fontSize = 12.sp
+                                            )
+                                        },
+                                        visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                        trailingIcon = {
+                                            IconButton(
+                                                onClick = { showApiKey = !showApiKey },
+                                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (showApiKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                                    contentDescription = tr("สลับการแสดงคีย์", "Toggle key visibility"),
+                                                    tint = TextSecondary
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("settings_gemini_api_key_input"),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = fieldColors
+                                    )
+                                }
+
+                                // Backup & Yearly Rollover
+                                val nextYear = activeYear + 1
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = tr(
+                                            "สำรองข้อมูลอัตโนมัติบน Drive appDataFolder • Rollover ข้ามปีสู่ ${nextYear}_HealthHub",
+                                            "Auto-backed up to Drive appDataFolder • Rollover to ${nextYear}_HealthHub"
+                                        ),
+                                        color = TextTertiary,
+                                        fontFamily = OutfitBodyFamily,
+                                        fontSize = 11.sp
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        CrystalButton(
+                                            text = tr("รีเซ็ตค่าเริ่มต้น", "Reset Default"),
+                                            onClick = {
+                                                sheetIdInput = HealthConstants.DEFAULT_SPREADSHEET_ID
+                                                onResetToDefault()
+                                            },
+                                            isPrimary = false,
+                                            modifier = Modifier.weight(1f),
+                                            testTag = "settings_reset_button"
+                                        )
+                                        if (onExecuteRollover != null) {
+                                            CrystalButton(
+                                                text = tr("Rollover ปี $nextYear", "Rollover $nextYear"),
+                                                icon = Icons.Filled.EventRepeat,
+                                                onClick = {
+                                                    onExecuteRollover(nextYear)
+                                                    onDismiss()
+                                                },
+                                                isPrimary = false,
+                                                modifier = Modifier.weight(1f),
+                                                testTag = "settings_rollover_button"
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Bottom Action Buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     CrystalButton(
-                        text = tr("รีเซ็ต Master", "Reset Master"),
-                        onClick = {
-                            sheetIdInput = HealthConstants.DEFAULT_SPREADSHEET_ID
-                            onResetToDefault()
-                        },
+                        text = tr("ปิดหน้าต่าง", "Close"),
+                        onClick = onDismiss,
                         isPrimary = false,
                         modifier = Modifier.weight(1f),
-                        testTag = "settings_reset_button"
+                        testTag = "settings_cancel_button"
                     )
                     CrystalButton(
                         text = tr("บันทึก & ปิด", "Save & Close"),
@@ -960,14 +1059,6 @@ fun SettingsDialog(
                         testTag = "settings_save_button"
                     )
                 }
-
-                CrystalButton(
-                    text = tr("ปิดหน้าต่าง", "Close"),
-                    onClick = onDismiss,
-                    isPrimary = false,
-                    modifier = Modifier.fillMaxWidth(),
-                    testTag = "settings_cancel_button"
-                )
             }
         }
     }

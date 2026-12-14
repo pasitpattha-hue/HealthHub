@@ -4,6 +4,7 @@ import {
   Dumbbell,
   ExternalLink,
   Footprints,
+  HeartPulse,
   LayoutDashboard,
   Moon,
   Plus,
@@ -13,7 +14,6 @@ import {
   SlidersHorizontal,
   Stethoscope,
   Utensils,
-  Zap,
 } from 'lucide-react';
 import type { MonthMeta, PeriodMode, WeekMeta, WorkspaceView } from '../types/health';
 import { DEFAULT_SPREADSHEET_ID, SUPPORTED_YEARS } from '../utils/constants';
@@ -76,7 +76,7 @@ export function Header({
   onOpenEcosystem,
   onOpenSettings,
 }: HeaderProps) {
-  const isMaster = spreadsheetId === DEFAULT_SPREADSHEET_ID;
+  const isUnconfigured = !spreadsheetId || spreadsheetId === DEFAULT_SPREADSHEET_ID;
   const sheetUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
 
   const navItems: Array<{
@@ -85,13 +85,13 @@ export function Header({
     icon: typeof LayoutDashboard;
     count?: number;
   }> = [
-    { id: 'overview', label: 'ภาพรวม', icon: LayoutDashboard },
-    { id: 'nutrition', label: 'โภชนาการ & 55 สารอาหาร', icon: Utensils, count: counts.nutrition },
-    { id: 'workout', label: 'วิ่งเทรล & ชีวกลศาสตร์', icon: Footprints, count: counts.workout },
-    { id: 'bodycomp', label: 'สรีระ 3D & APT', icon: ScanLine, count: counts.bodycomp },
+    { id: 'overview', label: 'ภาพรวมสุขภาพ', icon: LayoutDashboard },
+    { id: 'nutrition', label: 'โภชนาการ & โปรตีน', icon: Utensils, count: counts.nutrition },
+    { id: 'workout', label: 'วิ่ง & คาร์ดิโอ', icon: Footprints, count: counts.workout },
+    { id: 'bodycomp', label: 'สรีระ & มวลกล้ามเนื้อ', icon: ScanLine, count: counts.bodycomp },
     { id: 'sleep', label: 'การนอน & HRV', icon: Moon, count: counts.sleep },
     { id: 'gym', label: 'เวทเทรนนิ่ง & PRs', icon: Dumbbell, count: counts.gym },
-    { id: 'medical', label: 'การแพทย์ & ICE', icon: Stethoscope, count: counts.medical },
+    { id: 'medical', label: 'การแพทย์ & บัตร ICE', icon: Stethoscope, count: counts.medical },
   ];
 
   return (
@@ -99,28 +99,26 @@ export function Header({
       <div className="max-w-7xl mx-auto flex flex-col gap-3">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-sky-300/25 via-sky-500/20 to-emerald-400/15 border border-sky-300/40 flex items-center justify-center shadow-lg shadow-sky-500/15">
-              <Zap className="w-5 h-5 text-sky-300" />
+            <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm">
+              <HeartPulse className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-base sm:text-lg font-bold tracking-tight text-white">HealthHub Crystal</h1>
+                <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                  HealthHub
+                </h1>
                 <span
                   className={
-                    isMaster
-                      ? 'text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-400/15 text-emerald-300 border border-emerald-400/30'
-                      : 'text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/30'
+                    isUnconfigured
+                      ? 'text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
+                      : 'text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
                   }
                 >
-                  {isMaster ? 'Master Hub' : 'Custom Sheet'}
+                  {isUnconfigured ? 'ยังไม่ผูกชีต' : 'เชื่อมต่อแล้ว'}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 flex items-center gap-2 flex-wrap">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2 flex-wrap">
                 <span>{lastSyncLabel}</span>
-                <span className="text-slate-600 hidden sm:inline">&bull;</span>
-                <span className="font-mono text-[10px] text-slate-500 hidden sm:inline">
-                  ID: {spreadsheetId.slice(0, 8)}...{spreadsheetId.slice(-4)}
-                </span>
               </p>
             </div>
           </div>
@@ -130,16 +128,20 @@ export function Header({
               value={activeYear}
               onChange={(e) => onChangeYear(Number(e.target.value))}
               aria-label="เลือกปีฐานข้อมูล"
-              className="crystal-well rounded-xl px-2.5 py-1.5 text-xs font-mono font-bold text-sky-300 bg-obsidian-card focus:outline-none cursor-pointer"
+              className="h-9 rounded-xl px-2.5 text-xs font-semibold tabular-nums bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
             >
               {SUPPORTED_YEARS.map((yr) => (
-                <option key={yr} value={yr} className="bg-obsidian-card text-white">
+                <option key={yr} value={yr}>
                   {yr}_HealthHub
                 </option>
               ))}
             </select>
 
-            <div className="crystal-well inline-flex items-center rounded-xl p-0.5 text-[11px]" role="group" aria-label="เลือกช่วงเวลา">
+            <div
+              className="inline-flex items-center rounded-xl bg-slate-100 dark:bg-slate-800 p-0.5 border border-slate-200 dark:border-slate-700 text-xs"
+              role="group"
+              aria-label="เลือกช่วงเวลา"
+            >
               {PERIOD_MODES.map((m) => (
                 <button
                   key={m.id}
@@ -147,8 +149,8 @@ export function Header({
                   onClick={() => onChangePeriodMode(m.id)}
                   className={
                     periodMode === m.id
-                      ? 'px-2.5 py-1.5 rounded-lg font-bold bg-sky-400/20 text-sky-300 border border-sky-400/40 cursor-pointer transition'
-                      : 'px-2.5 py-1.5 rounded-lg font-semibold text-slate-400 hover:text-white border border-transparent cursor-pointer transition'
+                      ? 'px-2.5 py-1 rounded-lg font-semibold bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-xs cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500'
+                      : 'px-2.5 py-1 rounded-lg font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500'
                   }
                 >
                   {m.label}
@@ -156,37 +158,35 @@ export function Header({
               ))}
             </div>
 
-            <div className="crystal-well flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs text-slate-300">
-              <Calendar className="w-3.5 h-3.5 text-sky-400" />
+            <div className="flex items-center gap-1.5 h-9 rounded-xl px-3 text-xs bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700">
+              <Calendar className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
               <select
                 value={selectedPeriodValue}
                 onChange={(e) => onChangePeriodValue(e.target.value)}
                 aria-label="เลือกช่วงวันที่"
-                className="bg-transparent text-white font-semibold focus:outline-none cursor-pointer pr-1 max-w-[210px]"
+                className="bg-transparent font-semibold tabular-nums cursor-pointer pr-1 max-w-[210px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
               >
                 {periodMode === 'week' &&
                   weeks.map((w) => (
-                    <option key={w.key} value={w.key} className="bg-obsidian-card text-white">
+                    <option key={w.key} value={w.key}>
                       {w.label} ({w.dates.length} วัน)
                     </option>
                   ))}
                 {periodMode === 'month' &&
                   months.map((m) => (
-                    <option key={m.key} value={m.key} className="bg-obsidian-card text-white">
+                    <option key={m.key} value={m.key}>
                       {m.label} ({m.dates.length} วัน)
                     </option>
                   ))}
                 {periodMode === 'day' &&
                   (dates.length > 0 ? (
                     dates.map((d) => (
-                      <option key={d} value={d} className="bg-obsidian-card text-white">
+                      <option key={d} value={d}>
                         {d}
                       </option>
                     ))
                   ) : (
-                    <option value="" className="bg-obsidian-card text-white">
-                      กำลังโหลด...
-                    </option>
+                    <option value="">กำลังโหลด...</option>
                   ))}
               </select>
             </div>
@@ -195,58 +195,63 @@ export function Header({
               type="button"
               disabled={isSyncing}
               onClick={onSync}
-              className="crystal-btn-primary flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-70"
+              className="crystal-btn-primary flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>{isSyncing ? 'กำลังซิงค์...' : 'ซิงค์ชีต'}</span>
+              <span>{isSyncing ? 'กำลังซิงค์...' : 'ซิงค์ Google Drive'}</span>
             </button>
 
             <button
               type="button"
               onClick={onOpenAddMeal}
-              className="crystal-btn-ghost flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer text-emerald-300 border-emerald-400/30"
-              title="เพิ่มมื้ออาหาร"
+              className="crystal-btn-ghost flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+              title="บันทึกมื้ออาหาร"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">เพิ่มอาหาร</span>
+              <Plus className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span className="hidden sm:inline">+ บันทึกมื้ออาหาร</span>
             </button>
 
             <button
               type="button"
               onClick={onOpenReel}
-              className="crystal-btn-ghost flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+              className="crystal-btn-ghost flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
               title="สร้างภาพสรุปรายเดือน IG Reel"
             >
-              <Clapperboard className="w-3.5 h-3.5 text-amber-300" />
-              <span className="hidden lg:inline">Reel</span>
+              <Clapperboard className="w-3.5 h-3.5 text-amber-500" />
+              <span className="hidden lg:inline">สรุป Reel</span>
             </button>
 
             <button
               type="button"
               onClick={onOpenEcosystem}
-              className="crystal-btn-ghost flex items-center justify-center w-9 h-9 rounded-xl cursor-pointer"
+              aria-label="เชื่อมต่อแอปสุขภาพ"
+              className="crystal-btn-ghost flex items-center justify-center w-9 h-9 rounded-xl cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
               title="เชื่อมต่อ Samsung Health, MFP, Huawei"
             >
-              <Share2 className="w-4 h-4 text-sky-300" />
+              <Share2 className="w-4 h-4" />
             </button>
 
-            <a
-              href={sheetUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="crystal-btn-ghost flex items-center justify-center w-9 h-9 rounded-xl"
-              title="เปิด Google Sheets"
-            >
-              <ExternalLink className="w-4 h-4 text-slate-300" />
-            </a>
+            {!isUnconfigured && (
+              <a
+                href={sheetUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="เปิด Google Sheets"
+                className="crystal-btn-ghost flex items-center justify-center w-9 h-9 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                title="เปิด Google Sheets"
+              >
+                <ExternalLink className="w-4 h-4" />
+              </a>
+            )}
 
             <button
               type="button"
               onClick={onOpenSettings}
-              className="crystal-btn-ghost flex items-center justify-center w-9 h-9 rounded-xl cursor-pointer"
-              title="ตั้งค่าฐานข้อมูล"
+              aria-label="การตั้งค่า"
+              className="crystal-btn-ghost flex items-center justify-center w-9 h-9 rounded-xl cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+              title="ตั้งค่าฐานข้อมูล & Google Drive"
             >
-              <SlidersHorizontal className="w-4 h-4 text-slate-300" />
+              <SlidersHorizontal className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -262,14 +267,14 @@ export function Header({
                 onClick={() => onSwitchWorkspace(item.id)}
                 className={
                   active
-                    ? 'px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 shrink-0 cursor-pointer transition bg-sky-400/20 text-sky-300 border border-sky-400/40'
-                    : 'px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 shrink-0 cursor-pointer transition text-slate-400 hover:text-white hover:bg-white/5 border border-transparent'
+                    ? 'px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 shrink-0 cursor-pointer transition bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500'
+                    : 'px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 shrink-0 cursor-pointer transition text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 border border-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500'
                 }
               >
                 <Icon className="w-3.5 h-3.5" />
                 <span>{item.label}</span>
                 {item.count !== undefined && (
-                  <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/10 text-slate-300 font-mono">
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold tabular-nums">
                     {item.count}
                   </span>
                 )}

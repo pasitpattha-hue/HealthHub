@@ -62,6 +62,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -197,6 +198,7 @@ fun MainScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showInsightsModal by remember { mutableStateOf(false) }
+    var medicalInitialSubTab by remember { mutableIntStateOf(0) }
 
     val selectedTabIndex by viewModel.selectedTabIndex.collectAsState()
     val appLanguage by viewModel.appLanguage.collectAsState()
@@ -426,6 +428,7 @@ fun MainScreen(
                         iceProfile = iceProfile,
                         hubOutbox = hubOutboxEvents,
                         upcomingObligations = upcomingObligations,
+                        initialSubTab = medicalInitialSubTab,
                         onBack = { viewModel.closeMedicalScreen() },
                         onSwitchYear = { viewModel.switchActiveYear(it) },
                         onExecuteRollover = { viewModel.executeYearlyRollover(it) },
@@ -476,7 +479,14 @@ fun MainScreen(
                             onOpenEcosystemGuide = { viewModel.openEcosystemDialog() },
                             onOpenReelShowcase = { viewModel.openReelShowcaseDialog() },
                             onNavigateToNutrition = { viewModel.selectTab(MainScreenTab.NUTRITION.index) },
-                            onOpenMedical = { viewModel.openMedicalScreen() },
+                            onOpenMedical = {
+                                medicalInitialSubTab = 0
+                                viewModel.openMedicalScreen()
+                            },
+                            onOpenIceCard = {
+                                medicalInitialSubTab = 4
+                                viewModel.openMedicalScreen()
+                            },
                             isSheetSyncing = isSheetSyncing,
                             sheetSyncStatus = sheetSyncStatus,
                             lastSheetSyncTime = lastSheetSyncTime,
@@ -721,6 +731,7 @@ fun MainScreen(
                         viewModel.testAiConnection(apiKey, modelId)
                     },
                     onResetToDefault = { viewModel.resetToDefaultSpreadsheet() },
+                    onExecuteRollover = { viewModel.executeYearlyRollover(it) },
                     onSaveUrl = { viewModel.updateGasUrl(it) },
                     onDismiss = { viewModel.closeSettingsDialog() }
                 )
@@ -787,6 +798,7 @@ fun DashboardScreen(
     onOpenReelShowcase: () -> Unit = {},
     onNavigateToNutrition: () -> Unit = {},
     onOpenMedical: () -> Unit = {},
+    onOpenIceCard: () -> Unit = onOpenMedical,
     isSheetSyncing: Boolean = false,
     sheetSyncStatus: String? = null,
     lastSheetSyncTime: String? = null,
@@ -824,6 +836,7 @@ fun DashboardScreen(
         onOpenReelShowcase = onOpenReelShowcase,
         onNavigateToNutrition = onNavigateToNutrition,
         onOpenMedical = onOpenMedical,
+        onOpenIceCard = onOpenIceCard,
         isSheetSyncing = isSheetSyncing,
         sheetSyncStatus = sheetSyncStatus,
         lastSheetSyncTime = lastSheetSyncTime,

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -20,7 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoGraph
-import androidx.compose.material.icons.filled.LocalHospital
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -65,6 +66,7 @@ import com.example.ui.theme.TextTertiary
 import com.example.ui.theme.WarmChampagne
 import com.example.ui.theme.tr
 import java.util.Locale
+import kotlin.math.abs
 
 @Composable
 internal fun HeroEnergyBalanceCard(
@@ -72,6 +74,8 @@ internal fun HeroEnergyBalanceCard(
     currentSummary: DailySummary,
     isMultiPeriod: Boolean,
     exactIntake: Int,
+    exactProtein: Double,
+    proteinRemaining: Double,
     exactCarbs: Double,
     exactFat: Double,
     exactSugar: Double,
@@ -82,6 +86,9 @@ internal fun HeroEnergyBalanceCard(
     exactStatus: EnergyStatus,
     statusAccent: Color
 ) {
+    val remainingBudget = exactTdee - exactIntake
+    val tabularStyle = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+
     CrystalCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -93,7 +100,7 @@ internal fun HeroEnergyBalanceCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -103,14 +110,14 @@ internal fun HeroEnergyBalanceCard(
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
                         text = tr(
-                            "CAL DEFICIT / สุทธิ • ${activePeriodSummary.periodTitleTh}",
-                            "CAL DEFICIT / NET • ${activePeriodSummary.periodTitleEn}"
+                            "งบแคลอรี่ & สุทธิ • ${activePeriodSummary.periodTitleTh}",
+                            "CALORIE BUDGET & NET • ${activePeriodSummary.periodTitleEn}"
                         ),
                         color = TextSecondary,
                         fontFamily = OutfitBodyFamily,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
-                        letterSpacing = 0.4.sp,
+                        letterSpacing = 0.3.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -120,34 +127,48 @@ internal fun HeroEnergyBalanceCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = if (exactNetBalance > 0) "+$exactNetBalance" else "$exactNetBalance",
+                            text = if (remainingBudget >= 0) {
+                                tr("เหลือ $remainingBudget", "$remainingBudget left")
+                            } else {
+                                tr("เกิน +${abs(remainingBudget)}", "+${abs(remainingBudget)} over")
+                            },
                             color = statusAccent,
                             fontFamily = ChillaxRoundedDisplayFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 36.sp,
-                            lineHeight = 38.sp
+                            fontSize = 32.sp,
+                            lineHeight = 36.sp,
+                            style = tabularStyle
                         )
                         Text(
                             text = "kcal",
                             color = TextSecondary,
                             fontFamily = OutfitBodyFamily,
                             fontSize = 14.sp,
-                            modifier = Modifier.padding(bottom = 5.dp)
+                            modifier = Modifier.padding(bottom = 4.dp)
                         )
                     }
-                    if (isMultiPeriod) {
-                        val fatStr = String.format(Locale.US, "%+.2f kg", activePeriodSummary.estFatKg)
-                        Text(
-                            text = tr(
-                                "เฉลี่ย ${if (activePeriodSummary.avgCalDeficit > 0) "+" else ""}${activePeriodSummary.avgCalDeficit} kcal/วัน • Est. Fat $fatStr",
-                                "Avg ${if (activePeriodSummary.avgCalDeficit > 0) "+" else ""}${activePeriodSummary.avgCalDeficit} kcal/d • Est. Fat $fatStr"
-                            ),
-                            color = statusAccent.copy(alpha = 0.9f),
-                            fontFamily = OutfitBodyFamily,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                    val netText = if (exactNetBalance > 0) "+$exactNetBalance" else "$exactNetBalance"
+                    val fatStr = String.format(Locale.US, "%+.2f kg", activePeriodSummary.estFatKg)
+                    Text(
+                        text = if (isMultiPeriod) {
+                            tr(
+                                "สุทธิ $netText kcal (เฉลี่ย ${if (activePeriodSummary.avgCalDeficit > 0) "+" else ""}${activePeriodSummary.avgCalDeficit}/วัน) • ไขมัน $fatStr",
+                                "Net $netText kcal (Avg ${activePeriodSummary.avgCalDeficit}/d) • Est. Fat $fatStr"
+                            )
+                        } else {
+                            tr(
+                                "แคลอรี่สุทธิ $netText kcal • คาดการณ์ไขมัน $fatStr",
+                                "Net balance $netText kcal • Est. Fat $fatStr"
+                            )
+                        },
+                        color = TextSecondary,
+                        fontFamily = OutfitBodyFamily,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        style = tabularStyle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 CrystalBadge(status = exactStatus)
             }
@@ -162,40 +183,42 @@ internal fun HeroEnergyBalanceCard(
                 Text(
                     text = if (isMultiPeriod) {
                         tr(
-                            "รวม ${activePeriodSummary.daysCount} วัน • Active ${activePeriodSummary.activeBurn} + TEF $exactTef kcal • ${activePeriodSummary.mealsCount} มื้อ",
-                            "${activePeriodSummary.daysCount} days • Active ${activePeriodSummary.activeBurn} + TEF $exactTef kcal • ${activePeriodSummary.mealsCount} meals"
+                            "TDEE รวม ${activePeriodSummary.daysCount} วัน = BMR + NEAT + TEF $exactTef + Active ${activePeriodSummary.activeBurn} kcal (${activePeriodSummary.mealsCount} มื้อ)",
+                            "TDEE (${activePeriodSummary.daysCount}d) = BMR + NEAT + TEF $exactTef + Active ${activePeriodSummary.activeBurn} kcal (${activePeriodSummary.mealsCount} meals)"
                         )
                     } else {
                         tr(
-                            "BMR ${currentSummary.bmrKcal} + NEAT ${HealthConstants.NEAT_KCAL} + TEF $exactTef + Active ${currentSummary.activeBurnKcal} kcal",
-                            "BMR ${currentSummary.bmrKcal} + NEAT ${HealthConstants.NEAT_KCAL} + TEF $exactTef + Active ${currentSummary.activeBurnKcal} kcal"
+                            "TDEE = BMR ${currentSummary.bmrKcal} + NEAT ${HealthConstants.NEAT_KCAL} + TEF $exactTef + Active ${currentSummary.activeBurnKcal} kcal",
+                            "TDEE = BMR ${currentSummary.bmrKcal} + NEAT ${HealthConstants.NEAT_KCAL} + TEF $exactTef + Active ${currentSummary.activeBurnKcal} kcal"
                         )
                     },
                     color = TextTertiary,
                     fontFamily = OutfitBodyFamily,
                     fontSize = 10.sp,
+                    style = tabularStyle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
+            // Primary Priority Trio: Cal In, Cal Out (TDEE), and Protein Target
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 HeroMetricWell(
-                    label = tr("Cal In (รับเข้า)", "Cal In"),
+                    label = tr("รับเข้า (Cal In)", "Cal In"),
                     value = "$exactIntake",
                     sub = if (isMultiPeriod) {
                         tr("เฉลี่ย ${activePeriodSummary.avgCalIn}/วัน", "avg ${activePeriodSummary.avgCalIn}/d")
                     } else {
-                        "C ${formatNutrientNumber(exactCarbs)} • F ${formatNutrientNumber(exactFat)}"
+                        tr("${activePeriodSummary.mealsCount} มื้อวันนี้", "${activePeriodSummary.mealsCount} meals")
                     },
                     accent = CrystalIceLight,
                     modifier = Modifier.weight(1f)
                 )
                 HeroMetricWell(
-                    label = tr("Cal Out (เผาผลาญ)", "Cal Out"),
+                    label = tr("เผาผลาญ (TDEE)", "TDEE Out"),
                     value = "$exactTdee",
                     sub = if (isMultiPeriod) {
                         tr("เฉลี่ย ${activePeriodSummary.avgCalOut}/วัน", "avg ${activePeriodSummary.avgCalOut}/d")
@@ -206,13 +229,31 @@ internal fun HeroEnergyBalanceCard(
                     modifier = Modifier.weight(1f)
                 )
                 HeroMetricWell(
-                    label = if (isMultiPeriod) tr("โซเดียม/วัน", "Na / day") else tr("โซเดียม", "Sodium"),
-                    value = "$exactSodium",
-                    sub = "mg • ${tr("น้ำตาล", "Sug")} ${formatNutrientNumber(exactSugar)}g",
-                    accent = if (exactSodium > HealthConstants.MAX_SODIUM_MG) SoftCoralRose else EmeraldMist,
+                    label = tr("โปรตีนหลัก", "Protein"),
+                    value = "${formatNutrientNumber(exactProtein)}g",
+                    sub = if (proteinRemaining <= 0.5) {
+                        tr("ครบ ${HealthConstants.TARGET_PROTEIN_G}g แล้ว", "Goal met")
+                    } else {
+                        tr("ขาดอีก ${formatNutrientNumber(proteinRemaining)}g", "${formatNutrientNumber(proteinRemaining)}g left")
+                    },
+                    accent = EmeraldMist,
                     modifier = Modifier.weight(1f)
                 )
             }
+
+            // Quiet Demoted Secondary Macros & Micronutrients
+            Text(
+                text = tr(
+                    "สารอาหารรอง: คาร์บ ${formatNutrientNumber(exactCarbs)}g • ไขมัน ${formatNutrientNumber(exactFat)}g • น้ำตาล ${formatNutrientNumber(exactSugar)}g • โซเดียม $exactSodium mg",
+                    "Secondary: Carbs ${formatNutrientNumber(exactCarbs)}g • Fat ${formatNutrientNumber(exactFat)}g • Sugar ${formatNutrientNumber(exactSugar)}g • Na $exactSodium mg"
+                ),
+                color = TextTertiary,
+                fontFamily = OutfitBodyFamily,
+                fontSize = 11.sp,
+                style = tabularStyle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -229,14 +270,18 @@ internal fun BentoMetricsRow(
     onNavigateToNutrition: () -> Unit,
     onOpenInsights: () -> Unit
 ) {
+    val tabularStyle = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         CrystalCard(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .defaultMinSize(minHeight = 48.dp),
             cornerRadius = 22.dp,
-            accentGlow = if (exactProtein >= proteinTarget) EmeraldMist else CrystalIce,
+            accentGlow = EmeraldMist,
             onClick = onNavigateToNutrition
         ) {
             Column(
@@ -251,7 +296,7 @@ internal fun BentoMetricsRow(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isMultiPeriod) tr("โปรตีนเฉลี่ย/วัน", "Avg Protein/d") else tr("โปรตีนวันนี้", "Protein"),
+                        text = if (isMultiPeriod) tr("โปรตีนเฉลี่ย/วัน", "Avg Protein/d") else tr("เป้าหมายโปรตีน", "Protein Target"),
                         color = TextSecondary,
                         fontFamily = OutfitBodyFamily,
                         fontSize = 11.sp
@@ -267,23 +312,25 @@ internal fun BentoMetricsRow(
                 ) {
                     Text(
                         text = formatNutrientNumber(exactProtein),
-                        color = if (exactProtein >= proteinTarget) EmeraldMist else CrystalIceLight,
+                        color = EmeraldMist,
                         fontFamily = ChillaxRoundedDisplayFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 24.sp
+                        fontSize = 26.sp,
+                        style = tabularStyle
                     )
                     Text(
-                        text = "/ ${HealthConstants.TARGET_PROTEIN_G}g",
+                        text = "/ ${HealthConstants.TARGET_PROTEIN_G} g",
                         color = TextTertiary,
                         fontFamily = OutfitBodyFamily,
                         fontSize = 12.sp,
+                        style = tabularStyle,
                         modifier = Modifier.padding(bottom = 3.dp)
                     )
                 }
                 CrystalProgressBar(
                     progress = proteinPct,
-                    accentColor = if (exactProtein >= proteinTarget) EmeraldMist else CrystalIce,
-                    height = 7.dp
+                    accentColor = EmeraldMist,
+                    height = 8.dp
                 )
                 Text(
                     text = if (isMultiPeriod) {
@@ -292,13 +339,14 @@ internal fun BentoMetricsRow(
                             "Goal ${activePeriodSummary.proteinGoalDays}/${activePeriodSummary.daysCount}d • Total ${formatNutrientNumber(activePeriodSummary.proteinG)}g"
                         )
                     } else if (proteinRemaining <= 0.5) {
-                        tr("ถึงเป้ากล้ามเนื้อแล้ว", "Daily target achieved")
+                        tr("ครบเป้ากล้ามเนื้อวันนี้แล้ว", "Daily target achieved")
                     } else {
-                        tr("ขาดอีก ${formatNutrientNumber(proteinRemaining)}g", "${formatNutrientNumber(proteinRemaining)}g remaining")
+                        tr("ขาดอีก ${formatNutrientNumber(proteinRemaining)} g", "${formatNutrientNumber(proteinRemaining)}g remaining")
                     },
                     color = if (proteinRemaining <= 0.5) EmeraldMist else TextSecondary,
                     fontFamily = OutfitBodyFamily,
                     fontSize = 11.sp,
+                    style = tabularStyle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -308,6 +356,7 @@ internal fun BentoMetricsRow(
         CrystalCard(
             modifier = Modifier
                 .weight(1f)
+                .defaultMinSize(minHeight = 48.dp)
                 .testTag("weight_kpi_card"),
             cornerRadius = 22.dp,
             accentGlow = CrystalViolet,
@@ -346,7 +395,8 @@ internal fun BentoMetricsRow(
                         color = TextPrimary,
                         fontFamily = ChillaxRoundedDisplayFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 24.sp
+                        fontSize = 24.sp,
+                        style = tabularStyle
                     )
                     Text(
                         text = "kg",
@@ -361,6 +411,7 @@ internal fun BentoMetricsRow(
                     color = TextSecondary,
                     fontFamily = OutfitBodyFamily,
                     fontSize = 11.sp,
+                    style = tabularStyle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -370,59 +421,11 @@ internal fun BentoMetricsRow(
                     fontFamily = OutfitBodyFamily,
                     fontWeight = FontWeight.Medium,
                     fontSize = 11.sp,
+                    style = tabularStyle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-        }
-    }
-}
-
-@Composable
-internal fun MedicalQuickAccessBanner(
-    onOpenMedical: () -> Unit
-) {
-    CrystalCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("medical_quick_access_card"),
-        cornerRadius = 20.dp,
-        accentGlow = SoftCoralRose,
-        onClick = onOpenMedical
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.weight(1f).padding(end = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = tr("🏥 ประวัติแพทย์ ยา วัคซีน แล็บ & บัตรฉุกเฉิน ICE", "🏥 Medical, Meds, Vaccines, Labs & 2-Sec ICE"),
-                    color = TextPrimary,
-                    fontFamily = ChillaxRoundedDisplayFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = tr("แตะเพื่อดูประวัติรักษา เคลมประกัน & ข้อมูลฉุกเฉินออฟไลน์", "Tap for clinical visits, insurance claims & offline ICE card"),
-                    color = TextSecondary,
-                    fontFamily = OutfitBodyFamily,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            CrystalPill(
-                text = tr("เปิดดู", "Open"),
-                accentColor = SoftCoralRose
-            )
         }
     }
 }
@@ -432,7 +435,6 @@ internal fun WorkoutCurveQuickBanner(
     latestSummary: CurveSummary?,
     onOpenWorkoutCurve: () -> Unit
 ) {
-    // Shown only once at least one curve has been synced/cached, so the dashboard stays uncluttered.
     if (latestSummary == null) return
     CrystalCard(
         modifier = Modifier
@@ -455,7 +457,7 @@ internal fun WorkoutCurveQuickBanner(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = tr("📈 วิเคราะห์กราฟวิ่งล่าสุด", "📈 Latest Workout Curve"),
+                    text = tr("📈 วิเคราะห์กราฟวิ่งล่าสุดในแคช", "📈 Latest Workout Curve"),
                     color = TextPrimary,
                     fontFamily = ChillaxRoundedDisplayFamily,
                     fontWeight = FontWeight.Bold,
@@ -468,6 +470,7 @@ internal fun WorkoutCurveQuickBanner(
                     color = TextSecondary,
                     fontFamily = OutfitBodyFamily,
                     fontSize = 11.sp,
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -529,6 +532,7 @@ internal fun AnalyticsHubSection(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(bg)
                             .clickable { onSelectChartTab(idx) }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -31,6 +31,8 @@ import { buildHubOutbox, buildUpcomingObligations, computeNetOutOfPocket, roundM
 interface MedicalViewProps {
   telemetry: AllTelemetryState;
   activeYear: number;
+  initialSubTab?: MedicalSubTab;
+  subTabNonce?: number;
   onAddVisit: (visit: MedicalVisitEntry) => void;
   onDeleteVisit: (visitId: string) => void;
   onAddMedication: (med: MedicationEntry) => void;
@@ -70,6 +72,8 @@ function fmtMoney(n: number): string {
 export function MedicalView({
   telemetry,
   activeYear,
+  initialSubTab = 'visits',
+  subTabNonce = 0,
   onAddVisit,
   onDeleteVisit,
   onAddMedication,
@@ -80,7 +84,11 @@ export function MedicalView({
   onDeleteLabResult,
   onSaveIceProfile,
 }: MedicalViewProps) {
-  const [subTab, setSubTab] = useState<MedicalSubTab>('visits');
+  const [subTab, setSubTab] = useState<MedicalSubTab>(initialSubTab);
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab, subTabNonce]);
 
   const visits = telemetry.medicalVisits || [];
   const medications = telemetry.medications || [];

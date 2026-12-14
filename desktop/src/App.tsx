@@ -36,6 +36,7 @@ import type {
   IceProfile,
   LabResultEntry,
   MealEntry,
+  MedicalSubTab,
   MedicalVisitEntry,
   MedicationEntry,
   MonthMeta,
@@ -178,6 +179,8 @@ export function App() {
     return Number.isFinite(saved) && saved >= 2026 ? saved : DEFAULT_ACTIVE_YEAR;
   });
   const [activeView, setActiveView] = useState<WorkspaceView>('overview');
+  const [medicalInitialTab, setMedicalInitialTab] = useState<MedicalSubTab>('visits');
+  const [medicalTabNonce, setMedicalTabNonce] = useState<number>(0);
   const [periodMode, setPeriodMode] = useState<PeriodMode>('day');
   const [nutritionScope, setNutritionScope] = useState<NutritionScope>('period');
   const [workoutFilter, setWorkoutFilter] = useState<WorkoutFilter>('all');
@@ -454,6 +457,24 @@ export function App() {
     }
     await syncData(spreadsheetId, { accessToken: token, preferDriveRestore: false });
   }, [handleGoogleSignIn, syncData, spreadsheetId]);
+
+  const handleQuickDriveSync = useCallback(async () => {
+    const token = getActiveGoogleAccessToken();
+    const hasConfiguredSheet = Boolean(
+      spreadsheetId && spreadsheetId.trim() !== '' && spreadsheetId.trim() !== DEFAULT_SPREADSHEET_ID
+    );
+    if (!token && !hasConfiguredSheet) {
+      await handleGoogleSignIn();
+      return;
+    }
+    await syncData(spreadsheetId, token ? { accessToken: token, preferDriveRestore: false } : undefined);
+  }, [handleGoogleSignIn, syncData, spreadsheetId]);
+
+  const handleOpenIceCard = useCallback(() => {
+    setMedicalInitialTab('ice');
+    setMedicalTabNonce((n) => n + 1);
+    setActiveView('medical');
+  }, []);
 
   const handleGoogleSignOut = useCallback(async () => {
     setIsGoogleAuthBusy(true);
@@ -815,7 +836,7 @@ export function App() {
             <p className="text-lg font-bold mt-0.5 tabular-nums">
               {heroKcal.toLocaleString()} kcal
             </p>
-            <div className="flex justify-between text-[11px] text-emerald-100 mt-1.5 pt-1.5 border-t border-white/15">
+            <div className="flex justify-between text-[11px] text-emerald-100 mt-1.5 pt-1.5 border-t border-white/15 tabular-nums">
               <span>โปรตีน {heroProtein} g</span>
               <span>ปี {activeYear}</span>
             </div>
@@ -1022,7 +1043,14 @@ export function App() {
             dates={dates}
             selectedDate={selectedDate}
             telemetry={telemetry}
-            onSwitchWorkspace={setActiveView}
+            onSwitchWorkspace={(view) => {
+              if (view === 'medical') setMedicalInitialTab('visits');
+              setActiveView(view);
+            }}
+            onOpenAddMeal={() => setIsAddMealOpen(true)}
+            onSyncDrive={() => void handleQuickDriveSync()}
+            isSyncing={isSyncing}
+            onOpenIceCard={handleOpenIceCard}
           />
         )}
         {activeView === 'nutrition' && (
@@ -1063,6 +1091,8 @@ export function App() {
           <MedicalView
             telemetry={telemetry}
             activeYear={activeYear}
+            initialSubTab={medicalInitialTab}
+            subTabNonce={medicalTabNonce}
             onAddVisit={(visit) =>
               updateMedicalTelemetry(
                 (prev) => ({ ...prev, medicalVisits: [visit, ...(prev.medicalVisits || [])] }),

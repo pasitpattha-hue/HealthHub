@@ -72,6 +72,7 @@ fun MedicalScreen(
     iceProfile: IceProfileEntity?,
     hubOutbox: List<HubLedgerEvent>,
     upcomingObligations: List<UpcomingObligation>,
+    initialSubTab: Int = 0,
     onBack: () -> Unit,
     onSwitchYear: (Int) -> Unit,
     onExecuteRollover: (Int) -> Unit,
@@ -85,7 +86,9 @@ fun MedicalScreen(
     onDeleteLabResult: (Long) -> Unit,
     onSaveIceProfile: (IceProfileEntity) -> Unit
 ) {
-    var selectedSubTab by remember { mutableIntStateOf(0) }
+    var selectedSubTab by remember(initialSubTab) {
+        mutableIntStateOf(initialSubTab.coerceIn(0, 4))
+    }
     val subTabs = listOf(
         tr("พบแพทย์", "Visits"),
         tr("ยาต่อเนื่อง", "Meds"),

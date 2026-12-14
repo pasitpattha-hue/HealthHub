@@ -307,7 +307,7 @@ fun CrystalSectionHeader(
 }
 
 /**
- * Optical Crystal Glass icon button with accessible 42dp touch footprint.
+ * Optical Crystal Glass icon button with accessible 48dp minimum touch footprint.
  */
 @Composable
 fun CrystalIconButton(
@@ -323,31 +323,37 @@ fun CrystalIconButton(
     Box(
         modifier = modifier
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-            .size(sizeDp)
-            .clip(CircleShape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(CrystalGlassElevated, CrystalGlassWell)
-                )
-            )
-            .border(
-                width = 1.dp,
-                brush = Brush.linearGradient(listOf(accentBorder.copy(alpha = 0.45f), CrystalRimBottom)),
-                shape = CircleShape
-            )
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(color = tint),
+                indication = ripple(bounded = false, radius = 24.dp, color = tint),
                 onClick = onClick
             ),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.size(19.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(sizeDp)
+                .clip(CircleShape)
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(CrystalGlassElevated, CrystalGlassWell)
+                    )
+                )
+                .border(
+                    width = 1.dp,
+                    brush = Brush.linearGradient(listOf(accentBorder.copy(alpha = 0.45f), CrystalRimBottom)),
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(19.dp)
+            )
+        }
     }
 }
 
@@ -516,7 +522,7 @@ fun CrystalButton(
     Box(
         modifier = modifier
             .testTag(testTag)
-            .defaultMinSize(minHeight = 46.dp)
+            .defaultMinSize(minHeight = 48.dp)
             .shadow(
                 elevation = if (isPrimary && enabled) 12.dp else 4.dp,
                 shape = shape,

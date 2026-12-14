@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   CalendarPlus,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Database,
   ExternalLink,
@@ -14,6 +15,7 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -83,9 +85,15 @@ export function SettingsModal({
   onYearlyRollover,
   onToast,
 }: SettingsModalProps) {
+  const isSheetConfigured = Boolean(
+    spreadsheetId && spreadsheetId.trim() !== '' && spreadsheetId.trim() !== DEFAULT_SPREADSHEET_ID
+  );
+  const isConnected = Boolean(googleAuth.isSignedIn || isSheetConfigured);
+
   const [sheetInput, setSheetInput] = useState(spreadsheetId);
   const [gasInput, setGasInput] = useState(gasUrl);
   const [googleClientIdInput, setGoogleClientIdInput] = useState(googleAuth.clientId);
+  const [showAdvanced, setShowAdvanced] = useState<boolean>(() => !isConnected);
   const [checkingOta, setCheckingOta] = useState(false);
   const [otaInfo, setOtaInfo] = useState<DesktopOtaReleaseInfo | null>(null);
   const [otaError, setOtaError] = useState<string | null>(null);
@@ -96,8 +104,13 @@ export function SettingsModal({
       setSheetInput(spreadsheetId);
       setGasInput(gasUrl);
       setGoogleClientIdInput(googleAuth.clientId);
+      const configured = Boolean(
+        googleAuth.isSignedIn ||
+          (spreadsheetId && spreadsheetId.trim() !== '' && spreadsheetId.trim() !== DEFAULT_SPREADSHEET_ID)
+      );
+      setShowAdvanced(!configured);
     }
-  }, [isOpen, spreadsheetId, gasUrl, googleAuth.clientId]);
+  }, [isOpen, spreadsheetId, gasUrl, googleAuth.clientId, googleAuth.isSignedIn]);
 
   if (!isOpen) return null;
 
@@ -150,68 +163,87 @@ export function SettingsModal({
     }
   };
 
+  const handleOpenAdvancedAndFocusKey = () => {
+    setShowAdvanced(true);
+    window.setTimeout(() => {
+      document.getElementById('settingGeminiApiKey')?.focus();
+    }, 60);
+  };
+
   return (
     <div
       role="dialog"
       aria-modal="true"
+      aria-labelledby="settings-modal-title"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 bg-black/75 backdrop-blur-md z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4"
     >
-      <div className="crystal-card rounded-3xl max-w-lg w-full p-6 space-y-5 max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between">
+      <div className="crystal-card rounded-3xl max-w-lg w-full p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <span className="w-9 h-9 rounded-xl bg-sky-400/15 border border-sky-400/30 flex items-center justify-center text-sky-300">
+            <span className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
               <SlidersHorizontal className="w-4 h-4" />
             </span>
             <div>
-              <h3 className="text-base font-bold text-white">ตั้งค่าฐานข้อมูล &amp; Google Drive</h3>
-              <p className="text-[11px] text-slate-400">
-                Primary Sheet: <span className="font-mono text-sky-300">{activeWorkbookName}</span> &bull; Drive{' '}
-                <span className="font-mono text-emerald-300">{GOOGLE_DRIVE_FOLDER}</span>
+              <h3 id="settings-modal-title" className="text-base font-bold text-slate-900 dark:text-slate-100">
+                การตั้งค่า &amp; ซิงค์ข้อมูล
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                ฐานข้อมูล: <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">{activeWorkbookName}</span>
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="ปิด"
-            className="w-8 h-8 rounded-full crystal-btn-ghost flex items-center justify-center cursor-pointer"
+            aria-label="ปิดหน้าต่างตั้งค่า"
+            className="w-9 h-9 rounded-xl crystal-btn-ghost flex items-center justify-center cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Gmail OAuth + Google Drive Direct Sync */}
-        <div className="crystal-well rounded-2xl p-4 border border-emerald-400/25 space-y-3">
+        {/* PRIMARY CONTROL 1: Gmail OAuth + 1-Tap Google Drive Sync */}
+        <div className="crystal-well rounded-2xl p-4 border border-emerald-200 dark:border-emerald-800/70 space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2 text-emerald-300 text-xs font-bold">
+            <div className="flex items-center gap-2 text-slate-900 dark:text-slate-100 text-xs font-bold">
               {googleAuth.isSignedIn ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               ) : (
-                <LogIn className="w-4 h-4 text-emerald-400" />
+                <LogIn className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               )}
-              <span>เข้าสู่ระบบด้วย Gmail (Google Drive Auto-Restore &amp; Sheets v4)</span>
+              <span>บัญชี Gmail &amp; ซิงค์ Google Drive (1-Tap Sync)</span>
             </div>
-            {googleAuth.isSignedIn && (
-              <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-medium">
-                เชื่อมต่อแล้ว
-              </span>
-            )}
+            <span
+              className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold border ${
+                googleAuth.isSignedIn
+                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                  : isSheetConfigured
+                    ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+              }`}
+            >
+              {googleAuth.isSignedIn
+                ? 'เชื่อมต่อ Gmail แล้ว'
+                : isSheetConfigured
+                  ? 'โหมดชีตสำรอง'
+                  : 'ยังไม่เชื่อมต่อ'}
+            </span>
           </div>
 
           {googleAuth.isSignedIn ? (
             <div className="space-y-2.5">
-              <div className="rounded-xl bg-white/5 border border-white/10 p-3 text-xs space-y-1">
-                <div className="font-semibold text-white">
+              <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 text-xs space-y-0.5">
+                <div className="font-semibold text-slate-900 dark:text-slate-100">
                   {googleAuth.user?.name || googleAuth.user?.email || 'บัญชี Gmail'}
                 </div>
                 {googleAuth.user?.email && (
-                  <div className="text-slate-300 font-mono text-[11px]">{googleAuth.user.email}</div>
+                  <div className="text-slate-600 dark:text-slate-300 font-mono text-[11px]">{googleAuth.user.email}</div>
                 )}
-                <div className="text-[11px] text-slate-400">
-                  ค้นหาไฟล์ {activeWorkbookName} และกู้คืน/สำรองค่าตั้งจาก Google Drive อัตโนมัติ ไม่ต้องวาง Apps Script URL
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  กู้คืนและซิงค์ {activeWorkbookName} ผ่าน Google Drive &amp; Sheets v4 อัตโนมัติ
                 </div>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -219,7 +251,7 @@ export function SettingsModal({
                   type="button"
                   disabled={isGoogleAuthBusy || isSyncing}
                   onClick={() => onGoogleSyncNow?.()}
-                  className="crystal-btn-primary rounded-xl px-4 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  className="crystal-btn-primary rounded-xl px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-emerald-500"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
                   <span>{isSyncing ? 'กำลังซิงค์ Drive...' : 'ซิงค์ Google Drive ทันที'}</span>
@@ -228,7 +260,7 @@ export function SettingsModal({
                   type="button"
                   disabled={isGoogleAuthBusy || isSyncing}
                   onClick={() => onGoogleSignOut?.()}
-                  className="crystal-btn-ghost rounded-xl px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  className="crystal-btn-ghost rounded-xl px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-emerald-500"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>ออกจากระบบ</span>
@@ -237,13 +269,13 @@ export function SettingsModal({
             </div>
           ) : (
             <div className="space-y-2.5">
-              <p className="text-[11px] text-slate-300 leading-relaxed">
-                เข้าสู่ระบบด้วย Gmail เพื่อดึงไฟล์ <span className="font-mono text-sky-300">{activeWorkbookName}</span>{' '}
-                และค่าตั้งเดิมจาก <span className="font-mono text-sky-300">drive.google.com</span>{' '}
-                กลับมาทันทีโดยไม่ต้องวาง Apps Script URL เอง
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                เข้าสู่ระบบด้วย Gmail ครั้งเดียวเพื่อดึงไฟล์{' '}
+                <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">{activeWorkbookName}</span>{' '}
+                และค่าตั้งจาก Google Drive อัตโนมัติ ไม่ต้องวางลิงก์ชีตหรือ Apps Script URL เอง
               </p>
               <div>
-                <label htmlFor="settingGoogleClientId" className="block text-[11px] text-slate-400 mb-1">
+                <label htmlFor="settingGoogleClientId" className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
                   Google OAuth Web Client ID (ใช้ร่วมกับ healthhub-local.json ได้)
                 </label>
                 <input
@@ -255,18 +287,17 @@ export function SettingsModal({
                     setStoredGoogleClientId(e.target.value);
                   }}
                   placeholder="xxxxxxxxxxxx-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.apps.googleusercontent.com"
-                  className="crystal-input rounded-xl px-3 py-2 text-xs w-full font-mono"
+                  className="crystal-input rounded-xl px-3 py-2 text-xs w-full font-mono focus-visible:ring-2 focus-visible:ring-emerald-500"
                 />
-              </div>
-              <div className="text-[10px] text-slate-400 leading-relaxed">
-                Authorized Redirect URI (สำหรับ Electron/PC):{' '}
-                <span className="font-mono text-sky-300 select-all">{HEALTHHUB_ELECTRON_REDIRECT_URI}</span>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+                  Redirect URI: <span className="font-mono select-all">{HEALTHHUB_ELECTRON_REDIRECT_URI}</span>
+                </div>
               </div>
               <button
                 type="button"
                 disabled={isGoogleAuthBusy || isSyncing}
                 onClick={() => onGoogleSignIn?.(googleClientIdInput)}
-                className="crystal-btn-primary rounded-xl px-4 py-2 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                className="crystal-btn-primary rounded-xl px-4 py-2 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-emerald-500"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 <span>
@@ -277,145 +308,17 @@ export function SettingsModal({
           )}
         </div>
 
-        <GeminiCoachSettingsCard onToast={onToast} />
-
-        <div className="crystal-well rounded-2xl p-4 border border-amber-400/25 space-y-2.5">
-          <div className="flex items-center gap-2 text-amber-300 text-xs font-bold">
-            <Sparkles className="w-4 h-4" />
-            <span>สำหรับผู้ใช้ใหม่: คัดลอก Template ชีตส่วนตัว ({activeWorkbookName})</span>
-          </div>
-          <p className="text-[11px] text-slate-400 leading-relaxed">
-            เก็บ Google Sheet หลักไว้ในโฟลเดอร์ Google Drive <span className="font-mono text-slate-200">{GOOGLE_DRIVE_FOLDER}</span>{' '}
-            พร้อมแท็บ DASHBOARD, NUTRITION, WORKOUT, BODYCOMP, SLEEP และ GYM_CHECKLIST แล้วนำลิงก์มาวางด้านล่าง
-          </p>
-          <a
-            href={TEMPLATE_COPY_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 text-amber-300 border border-amber-400/35 text-xs font-bold transition"
-          >
-            <Copy className="w-3.5 h-3.5" />
-            <span>สร้าง Google Sheet ใหม่ (Make a Copy)</span>
-          </a>
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="settingSheetId" className="text-xs font-semibold text-slate-300">
-            Google Sheet URL หรือ Spreadsheet ID
-          </label>
-          <input
-            id="settingSheetId"
-            type="text"
-            value={sheetInput}
-            onChange={(e) => {
-              const val = e.target.value;
-              const trimmed = val.trim();
-              if (trimmed.includes('script.google.com') || trimmed.startsWith('AKfycb')) {
-                setGasInput(trimmed);
-              } else {
-                setSheetInput(val);
-              }
-            }}
-            placeholder="วาง URL ชีต 2026_HealthHub หรือ ID ที่นี่..."
-            className="crystal-input w-full rounded-xl px-3.5 py-2.5 text-xs font-mono"
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="settingGasUrl" className="text-xs font-semibold text-slate-300">
-            GAS Web App URL (สำหรับส่งข้อมูลเข้าชีต)
-          </label>
-          <input
-            id="settingGasUrl"
-            type="text"
-            value={gasInput}
-            onChange={(e) => setGasInput(e.target.value)}
-            placeholder="https://script.google.com/macros/s/.../exec"
-            className="crystal-input w-full rounded-xl px-3.5 py-2.5 text-xs font-mono"
-          />
-        </div>
-
-        <div className="crystal-well rounded-2xl p-4 border border-sky-400/25 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-sky-300 text-xs font-bold">
-              <Database className="w-4 h-4" />
-              <span>Export Excel / CSV &amp; JSON Backup ({GOOGLE_DRIVE_FOLDER})</span>
-            </div>
-            <span className="text-[10px] font-mono text-slate-400">{totalRecords} records</span>
-          </div>
-          <p className="text-[11px] text-slate-400 leading-relaxed">
-            ส่งออกไฟล์เปิดใน Microsoft Excel ได้ทันที (ครบ 6 แท็บ) หรือสำรอง/กู้คืนไฟล์ JSON สำหรับเก็บในโฟลเดอร์ Google Drive{' '}
-            <span className="font-mono text-slate-200">{GOOGLE_DRIVE_FOLDER}</span>
-          </p>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={handleExportExcel}
-              className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-400/15 hover:bg-emerald-400/25 text-emerald-300 border border-emerald-400/35 text-xs font-bold cursor-pointer transition"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>Export Excel (.xls)</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-sky-400/15 hover:bg-sky-400/25 text-sky-300 border border-sky-400/35 text-xs font-bold cursor-pointer transition"
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Export Multi-Tab CSV</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportJson}
-              className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl crystal-btn-ghost text-xs font-semibold cursor-pointer"
-            >
-              <HardDriveDownload className="w-3.5 h-3.5 text-amber-300" />
-              <span>Export JSON Backup</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl crystal-btn-ghost text-xs font-semibold cursor-pointer"
-            >
-              <HardDriveUpload className="w-3.5 h-3.5 text-violet-300" />
-              <span>Import JSON Backup</span>
-            </button>
-          </div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            onChange={(e) => void handleJsonFileSelected(e)}
-            className="hidden"
-          />
-        </div>
-
-        <div className="crystal-well rounded-2xl p-4 border border-violet-400/25 space-y-2.5">
-          <div className="flex items-center gap-2 text-violet-300 text-xs font-bold">
-            <CalendarPlus className="w-4 h-4" />
-            <span>Yearly Rollover ({activeWorkbookName} &rarr; {getWorkbookNameForYear(nextYear)})</span>
-          </div>
-          <p className="text-[11px] text-slate-400 leading-relaxed">
-            ยกยอด Profile/Goals, WeeklyPlan, ยาต่อเนื่อง (Ongoing), ประวัติวัคซีน, บัตรฉุกเฉิน ICE และผลแล็บล่าสุด (Lab Baselines) ไปยังปี {nextYear} พร้อมเริ่ม Log รายวันใหม่
-          </p>
-          <button
-            type="button"
-            onClick={() => onYearlyRollover(nextYear)}
-            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-violet-400/15 hover:bg-violet-400/25 text-violet-200 border border-violet-400/35 text-xs font-bold cursor-pointer transition"
-          >
-            <CalendarPlus className="w-3.5 h-3.5" />
-            <span>Rollover สู่ {getWorkbookNameForYear(nextYear)}</span>
-          </button>
-        </div>
-
-        {/* GitHub Releases OTA Version Check */}
-        <div className="crystal-well rounded-2xl p-4 border border-emerald-400/20 space-y-2.5">
+        {/* PRIMARY CONTROL 2: App OTA Update */}
+        <div className="crystal-well rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-2.5">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
-              <RefreshCw className={`w-4 h-4 ${checkingOta ? 'animate-spin' : ''}`} />
-              <span>อัปเดตแอป OTA (GitHub Releases) &bull; ปัจจุบัน v{HEALTHHUB_DESKTOP_VERSION}</span>
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
+              <RefreshCw className={`w-4 h-4 text-emerald-600 dark:text-emerald-400 ${checkingOta ? 'animate-spin' : ''}`} />
+              <span>อัปเดตแอป OTA</span>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                v{HEALTHHUB_DESKTOP_VERSION}
+              </span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
                 disabled={checkingOta}
@@ -431,7 +334,7 @@ export function SettingsModal({
                     setCheckingOta(false);
                   }
                 }}
-                className="crystal-btn-ghost rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                className="crystal-btn-ghost rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-emerald-500"
               >
                 {checkingOta ? 'กำลังเช็ก...' : 'เช็กอัปเดตล่าสุด'}
               </button>
@@ -444,22 +347,22 @@ export function SettingsModal({
                     'noopener,noreferrer'
                   );
                 }}
-                className="crystal-btn-primary rounded-xl px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                className="crystal-btn-primary rounded-xl px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
-                <span>เปิดหน้า GitHub Release</span>
+                <span>GitHub Release</span>
               </button>
             </div>
           </div>
 
-          {otaError && <div className="text-xs text-rose-400">{otaError}</div>}
+          {otaError && <div className="text-xs text-rose-600 dark:text-rose-400">{otaError}</div>}
 
           {otaInfo && (
             <div
               className={`rounded-xl p-3 text-xs space-y-1 border ${
                 otaInfo.isUpdateAvailable
-                  ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-200'
-                  : 'bg-white/5 border-white/10 text-slate-300'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
               }`}
             >
               <div className="font-semibold">
@@ -474,10 +377,8 @@ export function SettingsModal({
                 {otaInfo.apkDownloadUrl && (
                   <button
                     type="button"
-                    onClick={() =>
-                      window.open(otaInfo.apkDownloadUrl, '_blank', 'noopener,noreferrer')
-                    }
-                    className="text-[11px] font-semibold text-sky-300 hover:underline cursor-pointer"
+                    onClick={() => window.open(otaInfo.apkDownloadUrl, '_blank', 'noopener,noreferrer')}
+                    className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer"
                   >
                     ดาวน์โหลด Android OTA APK ({otaInfo.apkFileName || 'HealthHub.apk'})
                   </button>
@@ -485,10 +386,8 @@ export function SettingsModal({
                 {otaInfo.pcZipDownloadUrl && (
                   <button
                     type="button"
-                    onClick={() =>
-                      window.open(otaInfo.pcZipDownloadUrl, '_blank', 'noopener,noreferrer')
-                    }
-                    className="text-[11px] font-semibold text-emerald-300 hover:underline cursor-pointer"
+                    onClick={() => window.open(otaInfo.pcZipDownloadUrl, '_blank', 'noopener,noreferrer')}
+                    className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer"
                   >
                     ดาวน์โหลด PC Portable ({otaInfo.pcZipFileName || 'HealthHub-pc.zip'})
                   </button>
@@ -498,21 +397,185 @@ export function SettingsModal({
           )}
         </div>
 
-        <div className="flex gap-2.5 pt-1">
+        {/* PRIMARY CONTROL 3: AI Coach / Gemini Model Status */}
+        <GeminiCoachSettingsCard
+          mode="primary"
+          onToast={onToast}
+          onOpenAdvanced={handleOpenAdvancedAndFocusKey}
+        />
+
+        {/* PROGRESSIVE DISCLOSURE: Advanced Manual Fallback, API Key & Backups */}
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
           <button
             type="button"
-            onClick={() => onSave(DEFAULT_SPREADSHEET_ID, DEFAULT_GAS_URL)}
-            className="flex-1 py-2.5 px-3 rounded-xl crystal-btn-ghost text-xs font-semibold cursor-pointer"
+            aria-expanded={showAdvanced}
+            data-testid="settings-advanced-toggle"
+            onClick={() => setShowAdvanced((prev) => !prev)}
+            className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-900/80 hover:bg-slate-100 dark:hover:bg-slate-800/80 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
           >
-            รีเซ็ต Master Sheet
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Wrench className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                  ตั้งค่าขั้นสูง &amp; สำรองข้อมูล (Advanced)
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  Spreadsheet ID, Apps Script URL, API Key ขั้นสูง, สำรองไฟล์ &amp; Rollover ข้ามปี
+                </div>
+              </div>
+            </div>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-500 shrink-0 transition-transform duration-200 ${
+                showAdvanced ? 'rotate-180' : ''
+              }`}
+            />
           </button>
-          <button
-            type="button"
-            onClick={() => onSave(extractSpreadsheetId(sheetInput), gasInput.trim())}
-            className="flex-1 py-2.5 px-3 rounded-xl crystal-btn-primary text-xs font-bold cursor-pointer"
-          >
-            บันทึกการตั้งค่า
-          </button>
+
+          {showAdvanced && (
+            <div className="p-4 space-y-4 bg-white dark:bg-slate-950/60 border-t border-slate-200 dark:border-slate-800">
+              {/* Manual Fallback: Spreadsheet ID & GAS URL */}
+              <div className="crystal-well rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-100">
+                    <Sparkles className="w-4 h-4 text-amber-500" />
+                    <span>เชื่อมต่อชีตแบบกำหนดเอง (Spreadsheet ID &amp; Apps Script)</span>
+                  </div>
+                  <a
+                    href={TEMPLATE_COPY_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-950/70 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[11px] font-semibold transition focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  >
+                    <Copy className="w-3 h-3" />
+                    <span>คัดลอก Template ชีตใหม่</span>
+                  </a>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="settingSheetId" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Google Sheet URL หรือ Spreadsheet ID
+                  </label>
+                  <input
+                    id="settingSheetId"
+                    type="text"
+                    value={sheetInput}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const trimmed = val.trim();
+                      if (trimmed.includes('script.google.com') || trimmed.startsWith('AKfycb')) {
+                        setGasInput(trimmed);
+                      } else {
+                        setSheetInput(val);
+                      }
+                    }}
+                    placeholder="วาง URL ชีต 2026_HealthHub หรือ ID ที่นี่..."
+                    className="crystal-input w-full rounded-xl px-3.5 py-2 text-xs font-mono focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="settingGasUrl" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    GAS Web App URL (Fallback สำหรับส่งข้อมูลเมื่อไม่ได้ใช้ Gmail OAuth)
+                  </label>
+                  <input
+                    id="settingGasUrl"
+                    type="text"
+                    value={gasInput}
+                    onChange={(e) => setGasInput(e.target.value)}
+                    placeholder="https://script.google.com/macros/s/.../exec"
+                    className="crystal-input w-full rounded-xl px-3.5 py-2 text-xs font-mono focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  />
+                </div>
+
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => onSave(DEFAULT_SPREADSHEET_ID, DEFAULT_GAS_URL)}
+                    className="flex-1 py-2 px-3 rounded-xl crystal-btn-ghost text-xs font-semibold cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  >
+                    รีเซ็ตค่าเริ่มต้น
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSave(extractSpreadsheetId(sheetInput), gasInput.trim())}
+                    className="flex-1 py-2 px-3 rounded-xl crystal-btn-primary text-xs font-bold cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  >
+                    บันทึกชีต &amp; GAS URL
+                  </button>
+                </div>
+              </div>
+
+              {/* Advanced Gemini API Key & Drive Folder */}
+              <GeminiCoachSettingsCard mode="advanced" onToast={onToast} />
+
+              {/* Export / Backup & Yearly Rollover */}
+              <div className="crystal-well rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-slate-900 dark:text-slate-100 text-xs font-bold">
+                    <Database className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>สำรองไฟล์ 13 แท็บ &amp; Rollover ข้ามปี</span>
+                  </div>
+                  <span className="text-[10px] font-mono text-slate-500 tabular-nums">{totalRecords} รายการ</span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExportExcel}
+                    className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl crystal-btn-ghost text-xs font-semibold cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Export Excel (.xls)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl crystal-btn-ghost text-xs font-semibold cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Export Multi-Tab CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportJson}
+                    className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl crystal-btn-ghost text-xs font-semibold cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  >
+                    <HardDriveDownload className="w-3.5 h-3.5 text-amber-500" />
+                    <span>Export JSON Backup</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl crystal-btn-ghost text-xs font-semibold cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  >
+                    <HardDriveUpload className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
+                    <span>Import JSON Backup</span>
+                  </button>
+                </div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={(e) => void handleJsonFileSelected(e)}
+                  className="hidden"
+                />
+
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    ยกยอดเป้าหมาย, ตารางเวท, ยาต่อเนื่อง, ประวัติวัคซีน, บัตรฉุกเฉิน ICE และผลแล็บล่าสุดไปยังปี {nextYear}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onYearlyRollover(nextYear)}
+                    className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl crystal-btn-ghost text-xs font-bold cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  >
+                    <CalendarPlus className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Rollover ข้ามปี ({activeWorkbookName} &rarr; {getWorkbookNameForYear(nextYear)})</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

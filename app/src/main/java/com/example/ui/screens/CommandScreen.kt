@@ -23,6 +23,7 @@ import com.example.data.model.EnergyStatus
 import com.example.data.model.GeminiChatMessage
 import com.example.data.model.HealthConstants
 import com.example.data.model.TomorrowPlanSummary
+import com.example.ui.components.AddCustomMealDialog
 import com.example.ui.components.HabitStreakItem
 import com.example.ui.components.HydrationCircularWidget
 import com.example.ui.components.TelemetryPeriodMode
@@ -65,6 +66,7 @@ fun CommandScreen(
     onOpenReelShowcase: () -> Unit = {},
     onNavigateToNutrition: () -> Unit = {},
     onOpenMedical: () -> Unit = {},
+    onOpenIceCard: () -> Unit = onOpenMedical,
     isSheetSyncing: Boolean = false,
     sheetSyncStatus: String? = null,
     lastSheetSyncTime: String? = null,
@@ -98,6 +100,7 @@ fun CommandScreen(
     var chatInput by remember { mutableStateOf("") }
     var selectedChartTab by remember { mutableIntStateOf(0) }
     var periodMode by remember { mutableStateOf(TelemetryPeriodMode.DAILY) }
+    var showQuickAddMealDialog by remember { mutableStateOf(false) }
 
     val weeklyPeriods = remember(dailySummaries, allMeals) { buildWeeklyPeriods(dailySummaries, allMeals) }
     val monthlyPeriods = remember(dailySummaries, allMeals) { buildMonthlyPeriods(dailySummaries, allMeals) }
@@ -172,6 +175,17 @@ fun CommandScreen(
     val proteinPct = (exactProtein / proteinTarget).toFloat().coerceIn(0f, 1f)
     val proteinRemaining = (proteinTarget - exactProtein).coerceAtLeast(0.0)
 
+    if (showQuickAddMealDialog) {
+        AddCustomMealDialog(
+            selectedDate = currentSummary.date,
+            onDismiss = { showQuickAddMealDialog = false },
+            onSaveMeal = { name, calories, protein, carbs, fat, sodium, mealType ->
+                onAddMeal(name, calories, protein, carbs, fat, sodium, mealType)
+                showQuickAddMealDialog = false
+            }
+        )
+    }
+
     PullToRefreshBox(
         isRefreshing = isSheetSyncing,
         onRefresh = onSyncGoogleSheet,
@@ -190,6 +204,15 @@ fun CommandScreen(
                     onOpenReelShowcase = onOpenReelShowcase,
                     onOpenInsights = onOpenInsights,
                     onOpenSettings = onOpenSettings
+                )
+            }
+
+            item {
+                CommandQuickActionStrip(
+                    onOpenAiSnap = onOpenAiSnap,
+                    onOpenQuickAddMeal = { showQuickAddMealDialog = true },
+                    onOpenWorkoutCurve = onOpenWorkoutCurve,
+                    onOpenIceCard = onOpenIceCard
                 )
             }
 
@@ -217,6 +240,8 @@ fun CommandScreen(
                     currentSummary = currentSummary,
                     isMultiPeriod = isMultiPeriod,
                     exactIntake = exactIntake,
+                    exactProtein = exactProtein,
+                    proteinRemaining = proteinRemaining,
                     exactCarbs = exactCarbs,
                     exactFat = exactFat,
                     exactSugar = exactSugar,
@@ -241,10 +266,6 @@ fun CommandScreen(
                     onNavigateToNutrition = onNavigateToNutrition,
                     onOpenInsights = onOpenInsights
                 )
-            }
-
-            item {
-                MedicalQuickAccessBanner(onOpenMedical = onOpenMedical)
             }
 
             if (latestCurveSummary != null) {

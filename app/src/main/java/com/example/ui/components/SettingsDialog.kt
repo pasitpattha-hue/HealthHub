@@ -315,7 +315,7 @@ fun SettingsDialog(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 CrystalButton(
-                                    text = if (isGoogleAuthBusy || isSyncing) tr("กำลังซิงค์...", "Syncing...") else tr("ซิงค์ Google Drive", "Sync Drive"),
+                                    text = if (isGoogleAuthBusy || isSyncing) tr("กำลังซิงค์...", "Syncing...") else tr("ซิงค์ Drive", "Sync"),
                                     icon = Icons.Filled.Sync,
                                     onClick = {
                                         onSaveConfig(sheetIdInput, webhookUrlInput)
@@ -471,7 +471,7 @@ fun SettingsDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             CrystalButton(
-                                text = if (isCheckingOta) tr("กำลังเช็ก...", "Checking...") else tr("เช็กอัปเดตล่าสุด", "Check Update"),
+                                text = if (isCheckingOta) tr("กำลังเช็ก...", "Checking...") else tr("เช็กอัปเดต", "Check OTA"),
                                 icon = Icons.Filled.Sync,
                                 onClick = {
                                     isCheckingOta = true
@@ -489,7 +489,7 @@ fun SettingsDialog(
                                 testTag = "settings_check_ota_button"
                             )
                             CrystalButton(
-                                text = tr("หน้า Releases", "Releases Page"),
+                                text = "GitHub",
                                 icon = Icons.AutoMirrored.Filled.OpenInNew,
                                 onClick = {
                                     runCatching {

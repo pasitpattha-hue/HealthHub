@@ -538,7 +538,7 @@ fun CrystalButton(
                 indication = ripple(color = if (isPrimary) Color.White else CrystalIce),
                 onClick = onClick
             )
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(

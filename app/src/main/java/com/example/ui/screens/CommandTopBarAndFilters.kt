@@ -103,20 +103,20 @@ internal fun CommandTopBar(
             }
             Column {
                 Text(
-                    text = "HEALTHHUB",
-                    color = CrystalIce,
-                    fontFamily = ChillaxRoundedDisplayFamily,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.0.sp,
-                    maxLines = 1
-                )
-                Text(
-                    text = tr("แคลอรี่ • โปรตีน • สุขภาพ", "Command Center"),
+                    text = "HealthHub",
                     color = TextPrimary,
                     fontFamily = ChillaxRoundedDisplayFamily,
-                    fontSize = 15.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = tr("แคลอรี่ & โปรตีน", "Daily Command"),
+                    color = CrystalIce,
+                    fontFamily = OutfitBodyFamily,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

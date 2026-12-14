@@ -44,6 +44,10 @@ export interface HealthHubDriveAppConfig {
   activeYear: number;
   updatedAt: string;
   updatedBy: string;
+  geminiApiKey?: string;
+  geminiModel?: string;
+  googleClientId?: string;
+  githubReadToken?: string;
 }
 
 export class GoogleAuthExpiredError extends Error {
@@ -70,6 +74,18 @@ export function parseDriveConfigPayload(raw: string): HealthHubDriveAppConfig | 
       activeYear: typeof obj.activeYear === 'number' ? obj.activeYear : 2026,
       updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt.trim() : '',
       updatedBy: typeof obj.updatedBy === 'string' ? obj.updatedBy.trim() : '',
+      ...(typeof obj.geminiApiKey === 'string' && obj.geminiApiKey.trim()
+        ? { geminiApiKey: obj.geminiApiKey.trim() }
+        : {}),
+      ...(typeof obj.geminiModel === 'string' && obj.geminiModel.trim()
+        ? { geminiModel: obj.geminiModel.trim() }
+        : {}),
+      ...(typeof obj.googleClientId === 'string' && obj.googleClientId.trim()
+        ? { googleClientId: obj.googleClientId.trim() }
+        : {}),
+      ...(typeof obj.githubReadToken === 'string' && obj.githubReadToken.trim()
+        ? { githubReadToken: obj.githubReadToken.trim() }
+        : {}),
     };
   } catch {
     return null;
@@ -528,6 +544,36 @@ export async function syncHealthHubViaDirectDrive(params: {
     if (appCfg.config.activeYear >= 2026 && preferDriveRestore) {
       targetYear = appCfg.config.activeYear;
     }
+    try {
+      if (typeof localStorage !== 'undefined') {
+        if (
+          appCfg.config.geminiApiKey &&
+          (preferDriveRestore || !localStorage.getItem('healthhub_gemini_api_key_v1'))
+        ) {
+          localStorage.setItem('healthhub_gemini_api_key_v1', appCfg.config.geminiApiKey);
+        }
+        if (
+          appCfg.config.geminiModel &&
+          (preferDriveRestore || !localStorage.getItem('healthhub_gemini_model_v1'))
+        ) {
+          localStorage.setItem('healthhub_gemini_model_v1', appCfg.config.geminiModel);
+        }
+        if (
+          appCfg.config.googleClientId &&
+          (preferDriveRestore || !localStorage.getItem('healthhub_google_client_id'))
+        ) {
+          localStorage.setItem('healthhub_google_client_id', appCfg.config.googleClientId);
+        }
+        if (
+          appCfg.config.githubReadToken &&
+          (preferDriveRestore || !localStorage.getItem('healthhub_github_token'))
+        ) {
+          localStorage.setItem('healthhub_github_token', appCfg.config.githubReadToken);
+        }
+      }
+    } catch {
+      // Ignore storage access errors
+    }
   }
 
   if (!targetSheetId || targetSheetId === DEFAULT_SPREADSHEET_ID) {
@@ -545,8 +591,20 @@ export async function syncHealthHubViaDirectDrive(params: {
     throw new Error(`ไม่พบไฟล์ Google Sheet (${targetSheetId}) บน Drive`);
   }
 
-  // Backup healthhub-config.json to appDataFolder
+  // Backup healthhub-config.json to appDataFolder (Auth-bound settings on Google Drive)
   try {
+    const lsGet = (k: string) => {
+      try {
+        return typeof localStorage !== 'undefined' ? (localStorage.getItem(k) || '').trim() : '';
+      } catch {
+        return '';
+      }
+    };
+    const geminiKey = lsGet('healthhub_gemini_api_key_v1');
+    const geminiModel = lsGet('healthhub_gemini_model_v1');
+    const googleClientId = lsGet('healthhub_google_client_id');
+    const githubReadToken = lsGet('healthhub_github_token');
+
     await saveDriveAppConfig(accessToken, {
       schemaVersion: 1,
       spreadsheetId: targetSheetId,
@@ -554,6 +612,10 @@ export async function syncHealthHubViaDirectDrive(params: {
       activeYear: targetYear,
       updatedAt: new Date().toISOString(),
       updatedBy: 'desktop',
+      ...(geminiKey ? { geminiApiKey: geminiKey } : {}),
+      ...(geminiModel ? { geminiModel } : {}),
+      ...(googleClientId ? { googleClientId } : {}),
+      ...(githubReadToken ? { githubReadToken } : {}),
     });
   } catch {
     // non-fatal config backup error

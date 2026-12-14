@@ -176,10 +176,42 @@ export async function requestCurveCritique(summary: CurveSummary, opts: RequestC
     },
   };
   const preferred = opts.model ?? getGeminiModel();
-  const models = [preferred, ...GEMINI_FALLBACK_MODELS.filter((m) => m !== preferred)].slice(0, 2);
-  for (const model of models) {
+  const models: string[] = [preferred, ...GEMINI_FALLBACK_MODELS.filter((m) => m !== preferred)].slice(0, 2);
+  let discoveredTried = false;
+  for (let i = 0; i < models.length; i += 1) {
+    const model = models[i];
     const out = await callGemini({ apiKey, model, body, fetchImpl: opts.fetchImpl, timeoutMs: opts.timeoutMs });
-    if (out.kind === 'model_missing') continue;
+    if (out.kind === 'model_missing') {
+      if (!discoveredTried && i === models.length - 1) {
+        discoveredTried = true;
+        try {
+          const f = opts.fetchImpl ?? fetch;
+          const listRes = await f(`${GEMINI_ENDPOINT}?pageSize=100`, {
+            headers: { 'x-goog-api-key': apiKey },
+          });
+          if (listRes.ok) {
+            const data = (await listRes.json()) as {
+              models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+            };
+            for (const m of data.models ?? []) {
+              const id = (m.name ?? '').replace(/^models\//, '').trim();
+              if (
+                id &&
+                !models.includes(id) &&
+                (m.supportedGenerationMethods ?? []).includes('generateContent') &&
+                !/(embedding|imagen|veo|aqa|tts|audio)/i.test(id)
+              ) {
+                models.push(id);
+                if (models.length >= 5) break;
+              }
+            }
+          }
+        } catch {
+          // Ignore live model discovery failure
+        }
+      }
+      continue;
+    }
     if (out.kind === 'timeout') return offline('timeout');
     if (out.kind === 'network') return offline('network');
     if (out.kind === 'http') return offline('http');

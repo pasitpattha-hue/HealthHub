@@ -23,8 +23,8 @@ android {
     applicationId = "com.aistudio.healthhub.kxmpzq"
     minSdk = 26
     targetSdk = 36
-    versionCode = ciVersionCode ?: 70200
-    versionName = ciVersionName ?: "7.2.0"
+    versionCode = ciVersionCode ?: 70201
+    versionName = ciVersionName ?: "7.2.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

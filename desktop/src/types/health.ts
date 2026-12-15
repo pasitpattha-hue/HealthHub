@@ -358,8 +358,8 @@ export interface AllTelemetryState {
 }
 
 // ---------- Activity file ingestion (Workout Curve Engine, hh.curve.v1) ----------
-export type ActivityFileFormat = 'fit' | 'tcx';
-export type ActivitySource = 'drive' | 'local';
+export type ActivityFileFormat = 'fit' | 'tcx' | 'gpx' | 'strava';
+export type ActivitySource = 'drive' | 'local' | 'strava';
 export type ActivitySport = 'running' | 'trail_running' | 'walking' | 'hiking' | 'cycling' | 'treadmill' | 'other';
 
 /** One normalized ~1 Hz sample. A null field means missing or invalid. Values are never fabricated. */
@@ -411,6 +411,7 @@ export type ParseWarningCode =
   | 'CADENCE_DOUBLED'
   | 'SPEED_DERIVED_FROM_DISTANCE'
   | 'DISTANCE_DERIVED_FROM_SPEED'
+  | 'DISTANCE_DERIVED_FROM_GPS'
   | 'OUT_OF_RANGE_VALUES_DROPPED';
 
 export type ParseErrorCode =

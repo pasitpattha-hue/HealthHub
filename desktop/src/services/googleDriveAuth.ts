@@ -61,6 +61,9 @@ declare global {
         clientId: string;
         scopes: string;
       }) => Promise<{ accessToken: string; expiresIn?: number }>;
+      readPrivateAuth?: () => Promise<Record<string, unknown>>;
+      writePrivateAuth?: (patch: Record<string, unknown>) => Promise<Record<string, unknown>>;
+      authorizeStrava?: (params: { clientId: string }) => Promise<{ code: string; scope?: string }>;
     };
     google?: {
       accounts?: {

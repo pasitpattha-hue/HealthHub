@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoGraph
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +54,7 @@ import com.example.data.health.CurveSummary
 import com.example.data.health.DriveActivityFile
 import com.example.data.health.MetricStatus
 import com.example.data.health.TerrainBucket
+import com.example.data.remote.StravaActivityItem
 import com.example.ui.components.CrystalButton
 import com.example.ui.components.CrystalCard
 import com.example.ui.components.CrystalPill
@@ -123,9 +127,15 @@ internal fun WorkoutCurveLabCard(
     onSync: () -> Unit,
     onSelectFile: (DriveActivityFile) -> Unit,
     onReanalyze: () -> Unit,
+    onSyncStrava: () -> Unit = {},
+    onSelectStravaActivity: (StravaActivityItem) -> Unit = {},
+    onPickLocalUri: (android.net.Uri, String?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val busy = state.status == CurveLoadStatus.LISTING || state.status == CurveLoadStatus.DOWNLOADING
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onPickLocalUri(uri, null)
+    }
     CrystalCard(
         modifier = modifier.fillMaxWidth().testTag("workout_curve_card"),
         cornerRadius = 22.dp,
@@ -136,21 +146,80 @@ internal fun WorkoutCurveLabCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             CrystalSectionHeader(
-                title = tr("กราฟวิ่งเชิงลึก (.fit / .tcx)", "Workout Curve Intelligence (.fit / .tcx)"),
+                title = tr("กราฟวิ่งเชิงลึก (.fit / .tcx / .gpx / Strava)", "Workout Curve Intelligence (.fit / .tcx / .gpx / Strava)"),
                 icon = Icons.Filled.AutoGraph,
                 accentColor = CrystalTeal
             )
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CrystalButton(
+                    text = if (busy) tr("กำลังซิงค์...", "Syncing...") else tr("ซิงค์ Drive", "Sync Drive"),
+                    icon = Icons.Filled.Sync,
+                    onClick = onSync,
+                    enabled = !busy,
+                    isPrimary = !state.stravaConnected,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    testTag = "workout_curve_sync_button"
+                )
+                CrystalButton(
+                    text = if (busy) tr("กำลังซิงค์...", "Syncing...") else tr("ซิงค์ Strava", "Sync Strava"),
+                    icon = Icons.Filled.AutoGraph,
+                    onClick = onSyncStrava,
+                    enabled = !busy,
+                    isPrimary = state.stravaConnected,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    testTag = "workout_curve_strava_sync_button"
+                )
+            }
+
             CrystalButton(
-                text = if (busy) tr("กำลังซิงค์...", "Syncing...") else tr("ซิงค์ .fit/.tcx จาก Drive", "Sync .fit/.tcx from Drive"),
-                icon = Icons.Filled.Sync,
-                onClick = onSync,
+                text = tr("เลือกไฟล์ในเครื่อง (.fit / .tcx / .gpx)", "Open local file (.fit / .tcx / .gpx)"),
+                icon = Icons.Filled.FolderOpen,
+                onClick = { filePicker.launch(arrayOf("*/*")) },
                 enabled = !busy,
+                isPrimary = false,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                testTag = "workout_curve_sync_button"
+                testTag = "workout_curve_local_file_button"
             )
 
             CurveStatusLine(state)
+
+            if (state.stravaActivities.isNotEmpty()) {
+                Text(
+                    text = tr("กิจกรรมล่าสุดจาก Strava", "Recent Strava activities"),
+                    color = TextTertiary,
+                    fontFamily = OutfitBodyFamily,
+                    fontSize = 10.sp
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.stravaActivities.take(20), key = { it.id }) { a ->
+                        val selected = a.id == state.selectedStravaId
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (selected) WarmChampagne.copy(alpha = 0.22f) else CrystalDivider.copy(alpha = 0.5f))
+                                .border(1.dp, if (selected) WarmChampagne else CrystalDivider, RoundedCornerShape(14.dp))
+                                .clickable { onSelectStravaActivity(a) }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${a.name} (${String.format(Locale.US, "%.1f", a.distanceM / 1000.0)}km)",
+                                color = if (selected) TextPrimary else TextSecondary,
+                                fontFamily = OutfitBodyFamily,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.width(170.dp)
+                            )
+                        }
+                    }
+                }
+            }
 
             if (state.files.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -228,6 +297,10 @@ private fun CurveStatusLine(state: WorkoutCurveUiState) {
         CurveLoadStatus.LISTING -> tr("กำลังค้นหาไฟล์ใน Drive...", "Looking for files on Drive...")
         CurveLoadStatus.DOWNLOADING -> tr("กำลังดาวน์โหลดและวิเคราะห์...", "Downloading and analysing...")
         CurveLoadStatus.ERROR -> when (state.errorCode) {
+            "STRAVA_NOT_CONFIGURED" -> tr(
+                "ยังไม่ได้ตั้งค่า Strava API (Strava เปิดให้สร้าง API Key เฉพาะบัญชี Subscriber — บัญชีฟรีใช้ปุ่ม ซิงค์ Drive ผ่าน Health Sync หรือเลือกไฟล์ Export Original (.fit) จากเครื่องได้เลย)",
+                "Strava API is not configured (Strava restricts new API apps to Subscribers — Free accounts can use Sync Drive via Health Sync or open a local Export Original (.fit) file)"
+            )
             "NETWORK" -> tr("เชื่อมต่อ Google Drive ไม่ได้ ตรวจสอบอินเทอร์เน็ต", "Cannot reach Google Drive. Check your connection")
             "TOO_LARGE" -> tr("ไฟล์ใหญ่เกิน 50 MB", "File is larger than 50 MB")
             "NOT_FOUND" -> tr("ไม่พบไฟล์นี้ใน Drive (อาจถูกลบแล้ว)", "File not found on Drive (it may have been removed)")

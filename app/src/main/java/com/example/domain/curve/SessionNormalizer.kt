@@ -10,14 +10,20 @@ import com.example.data.health.TelemetrySample
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 val ACTIVITY_ERROR_MESSAGES_TH: Map<String, String> = mapOf(
     "EMPTY_FILE" to "ไฟล์ว่างเปล่า ไม่มีข้อมูลการออกกำลังกาย",
     "TOO_LARGE" to "ไฟล์ใหญ่เกิน 50 MB",
-    "UNSUPPORTED_FORMAT" to "รองรับเฉพาะไฟล์ .fit และ .tcx",
+    "UNSUPPORTED_FORMAT" to "รองรับเฉพาะไฟล์ .fit, .tcx และ .gpx",
     "CORRUPT_HEADER" to "ไฟล์ .fit เสียหาย อ่านส่วนหัวไม่ได้",
     "XML_INVALID" to "ไฟล์ .tcx ไม่ใช่ XML ที่ถูกต้อง",
     "NO_RECORDS" to "ไม่พบข้อมูลรายวินาทีที่ใช้งานได้ในไฟล์นี้",
@@ -78,13 +84,13 @@ object SessionNormalizer {
         else -> "other"
     }
 
-    fun mapSportLabel(label: String): ActivitySport = when (label.lowercase()) {
-        "running" -> ActivitySport.RUNNING
-        "trail_running" -> ActivitySport.TRAIL_RUNNING
-        "treadmill" -> ActivitySport.TREADMILL
-        "walking" -> ActivitySport.WALKING
-        "hiking" -> ActivitySport.HIKING
-        "cycling", "biking" -> ActivitySport.CYCLING
+    fun mapSportLabel(label: String): ActivitySport = when (label.trim().lowercase()) {
+        "running", "run", "outdoor run", "virtualrun", "virtual_run" -> ActivitySport.RUNNING
+        "trail_running", "trail run", "trailrun" -> ActivitySport.TRAIL_RUNNING
+        "treadmill", "indoor run", "indoor_run", "treadmill running" -> ActivitySport.TREADMILL
+        "walking", "walk" -> ActivitySport.WALKING
+        "hiking", "hike" -> ActivitySport.HIKING
+        "cycling", "biking", "ride", "virtualride", "ebikeride" -> ActivitySport.CYCLING
         else -> ActivitySport.OTHER
     }
 
@@ -216,6 +222,44 @@ object SessionNormalizer {
             movingSec[i] = movingSec[i - 1] + (if (newSeg) 0.0 else min(dt / 1000.0, C.PAUSE_GAP_SEC.toDouble()))
         }
 
+        // 6b. sub-6-second multi-rate sensor alignment (interpolates slow 5s HR/cadence/altitude onto 1Hz GPS)
+        fun alignChannel(get: (Work) -> Double?, set: (Work, Double) -> Unit) {
+            var segStart = 0
+            while (segStart < n) {
+                var segEnd = segStart
+                while (segEnd + 1 < n && segment[segEnd + 1] == segment[segStart]) segEnd++
+                var firstIdx = -1
+                var prevIdx = -1
+                for (i in segStart..segEnd) {
+                    val curV = get(list[i]) ?: continue
+                    if (firstIdx < 0) firstIdx = i
+                    if (prevIdx >= 0 && i - prevIdx > 1) {
+                        val dt = list[i].tMs - list[prevIdx].tMs
+                        if (dt in 1..6000) {
+                            val prevV = get(list[prevIdx])!!
+                            for (k in (prevIdx + 1) until i) {
+                                val frac = (list[k].tMs - list[prevIdx].tMs).toDouble() / dt.toDouble()
+                                set(list[k], prevV + frac * (curV - prevV))
+                            }
+                        }
+                    }
+                    prevIdx = i
+                }
+                if (firstIdx > segStart && list[firstIdx].tMs - list[segStart].tMs <= 5000L) {
+                    val fv = get(list[firstIdx])!!
+                    for (k in segStart until firstIdx) set(list[k], fv)
+                }
+                if (prevIdx in segStart until segEnd && list[segEnd].tMs - list[prevIdx].tMs <= 5000L) {
+                    val lv = get(list[prevIdx])!!
+                    for (k in (prevIdx + 1)..segEnd) set(list[k], lv)
+                }
+                segStart = segEnd + 1
+            }
+        }
+        alignChannel({ it.alt }, { p, v -> p.alt = v })
+        alignChannel({ it.hr }, { p, v -> p.hr = v })
+        alignChannel({ it.cadRpm }, { p, v -> p.cadRpm = v })
+
         // 4. distance monotonic
         var maxD = Double.NEGATIVE_INFINITY
         for (p in list) {
@@ -223,7 +267,38 @@ object SessionNormalizer {
             if (d < maxD) p.distM = null else maxD = d
         }
         val withDist = list.count { it.distM != null }
-        if (withDist < n * 0.2 && list.any { it.speed != null }) {
+        val withSpeed = list.count { it.speed != null }
+        val withGps = list.count { it.lat != null && it.lon != null }
+        if (withDist < n * 0.2 && withGps >= n * 0.6 && withSpeed < n * 0.6) {
+            val earthR = 6371000.0
+            val rad = PI / 180.0
+            var d = 0.0
+            var prevIdx = -1
+            for (i in 0 until n) {
+                if (i > 0 && segment[i] != segment[i - 1]) prevIdx = -1
+                val lat = list[i].lat
+                val lon = list[i].lon
+                if (lat != null && lon != null) {
+                    if (prevIdx >= 0) {
+                        val pLat = list[prevIdx].lat!!
+                        val pLon = list[prevIdx].lon!!
+                        val dLat = (lat - pLat) * rad
+                        val dLon = (lon - pLon) * rad
+                        val sLat = sin(dLat / 2.0)
+                        val sLon = sin(dLon / 2.0)
+                        val h = min(1.0, sLat * sLat + cos(pLat * rad) * cos(lat * rad) * sLon * sLon)
+                        val stepM = 2.0 * earthR * asin(sqrt(h))
+                        val dtSec = (list[i].tMs - list[prevIdx].tMs) / 1000.0
+                        if (dtSec > 0 && stepM / max(dtSec, 0.5) <= C.SPEED_MAX) {
+                            d += stepM
+                        }
+                    }
+                    prevIdx = i
+                }
+                list[i].distM = d
+            }
+            warnings.add("DISTANCE_DERIVED_FROM_GPS")
+        } else if (withDist < n * 0.2 && withSpeed >= n * 0.2) {
             var d = 0.0
             for (i in 0 until n) {
                 if (i > 0 && segment[i] == segment[i - 1]) {

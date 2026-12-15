@@ -7,6 +7,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
+import kotlin.math.abs
 
 /**
  * Entry point for `.fit` / `.tcx` (optionally gzipped) bytes. Never throws: every failure maps to a
@@ -47,12 +48,28 @@ object ActivityFileParser {
     private fun fitToRaw(bytes: ByteArray): RawActivity {
         val r = FitDecoder.decode(bytes)
         val epoch = FitDecoder.FIT_EPOCH_OFFSET_SEC
-        val points = r.records.map { rec ->
+        val tsCount = HashMap<Long, Int>(r.records.size)
+        for (rec in r.records) tsCount[rec.ts] = (tsCount[rec.ts] ?: 0) + 1
+        val hasGps = r.records.any { it.lat != null && it.lon != null }
+        val filtered = if (hasGps) {
+            r.records.filter { rec ->
+                !((tsCount[rec.ts] ?: 0) > 2 &&
+                    rec.lat == null && rec.lon == null &&
+                    rec.hr == null && rec.cad == null && rec.dist == null)
+            }
+        } else {
+            r.records
+        }
+        val negOne = filtered.count { rec -> rec.alt != null && abs(rec.alt + 1.0) < 1e-6 }
+        val above10 = filtered.count { rec -> rec.alt != null && rec.alt > 10.0 }
+        val stripNegOneAlt = filtered.isNotEmpty() && negOne >= filtered.size * 0.2 && above10 >= filtered.size * 0.1
+
+        val points = filtered.map { rec ->
             RawPoint(
                 tMs = (rec.ts + epoch) * 1000,
                 lat = rec.lat,
                 lon = rec.lon,
-                alt = rec.alt,
+                alt = if (stripNegOneAlt && rec.alt != null && abs(rec.alt + 1.0) < 1e-6) null else rec.alt,
                 hr = rec.hr?.toDouble(),
                 cadRpm = rec.cad,
                 distM = rec.dist,
@@ -88,6 +105,13 @@ object ActivityFileParser {
         var head = String(bytes, 0, len, Charsets.UTF_8)
         if (head.startsWith("\uFEFF")) head = head.substring(1)
         return head.contains("<TrainingCenterDatabase")
+    }
+
+    private fun looksLikeGpx(bytes: ByteArray): Boolean {
+        val len = minOf(bytes.size, 600)
+        var head = String(bytes, 0, len, Charsets.UTF_8)
+        if (head.startsWith("\uFEFF")) head = head.substring(1)
+        return head.contains("<gpx")
     }
 
     fun parse(
@@ -133,8 +157,19 @@ object ActivityFileParser {
                     err("NO_RECORDS")
                 }
             }
+            if (looksLikeGpx(bytes)) {
+                return try {
+                    SessionNormalizer.normalize(GpxParser.parse(bytes), opts)
+                } catch (_: XmlInvalidException) {
+                    err("XML_INVALID")
+                } catch (_: Exception) {
+                    err("NO_RECORDS")
+                }
+            }
             val lower = fileName.lowercase()
-            if (lower.endsWith(".tcx") || lower.endsWith(".tcx.gz")) return err("XML_INVALID")
+            if (lower.endsWith(".tcx") || lower.endsWith(".tcx.gz") ||
+                lower.endsWith(".gpx") || lower.endsWith(".gpx.gz")
+            ) return err("XML_INVALID")
             if (lower.endsWith(".fit") || lower.endsWith(".fit.gz")) return err("CORRUPT_HEADER")
             return err("UNSUPPORTED_FORMAT")
         } catch (_: Throwable) {

@@ -280,7 +280,9 @@ export function decodeFit(bytes: Uint8Array): FitDecodeResult {
           const enhAlt = f.get(78);
           const alt = enhAlt !== undefined ? enhAlt / 5 - 500 : f.has(2) ? f.get(2)! / 5 - 500 : null;
           const enhSpd = f.get(73);
-          const speed = enhSpd !== undefined ? enhSpd / 1000 : f.has(6) ? f.get(6)! / 1000 : null;
+          const legSpd = f.get(6);
+          // Huawei writes 64536 (0xFC18, signed -1000) in uint16 field 6 as a missing-speed sentinel.
+          const speed = enhSpd !== undefined ? enhSpd / 1000 : legSpd !== undefined && legSpd < 64536 ? legSpd / 1000 : null;
           const cadRaw = f.get(4);
           const cad = cadRaw !== undefined ? cadRaw + (f.has(53) ? f.get(53)! / 128 : 0) : null;
           out.records.push({

@@ -22,6 +22,14 @@ data class HealthHubDriveAppConfig(
     val activeYear: Int = 2026,
     val updatedAt: String = "",
     val updatedBy: String = "android",
+    val geminiApiKey: String = "",
+    val geminiModel: String = "",
+    val googleClientId: String = "",
+    val githubReadToken: String = "",
+    val stravaClientId: String = "",
+    val stravaClientSecret: String = "",
+    val stravaRefreshToken: String = "",
+    val stravaAthleteName: String = "",
 )
 
 data class SheetsCsvPullResult(
@@ -129,6 +137,14 @@ object HealthHubGoogleDriveClient {
             put("activeYear", config.activeYear)
             put("updatedAt", config.updatedAt)
             put("updatedBy", config.updatedBy)
+            if (config.geminiApiKey.isNotBlank()) put("geminiApiKey", config.geminiApiKey.trim())
+            if (config.geminiModel.isNotBlank()) put("geminiModel", config.geminiModel.trim())
+            if (config.googleClientId.isNotBlank()) put("googleClientId", config.googleClientId.trim())
+            if (config.githubReadToken.isNotBlank()) put("githubReadToken", config.githubReadToken.trim())
+            if (config.stravaClientId.isNotBlank()) put("stravaClientId", config.stravaClientId.trim())
+            if (config.stravaClientSecret.isNotBlank()) put("stravaClientSecret", config.stravaClientSecret.trim())
+            if (config.stravaRefreshToken.isNotBlank()) put("stravaRefreshToken", config.stravaRefreshToken.trim())
+            if (config.stravaAthleteName.isNotBlank()) put("stravaAthleteName", config.stravaAthleteName.trim())
         }.toString(2)
 
     internal fun parseDriveConfigJson(rawJson: String): HealthHubDriveAppConfig? {
@@ -143,6 +159,14 @@ object HealthHubGoogleDriveClient {
                 activeYear = obj.optInt("activeYear", 2026),
                 updatedAt = obj.optString("updatedAt", "").trim(),
                 updatedBy = obj.optString("updatedBy", "").trim(),
+                geminiApiKey = obj.optString("geminiApiKey", "").trim(),
+                geminiModel = obj.optString("geminiModel", "").trim(),
+                googleClientId = obj.optString("googleClientId", "").trim(),
+                githubReadToken = obj.optString("githubReadToken", "").trim(),
+                stravaClientId = obj.optString("stravaClientId", "").trim(),
+                stravaClientSecret = obj.optString("stravaClientSecret", "").trim(),
+                stravaRefreshToken = obj.optString("stravaRefreshToken", "").trim(),
+                stravaAthleteName = obj.optString("stravaAthleteName", "").trim(),
             )
         }.getOrNull()
     }
@@ -587,7 +611,7 @@ object HealthHubGoogleDriveClient {
 
     /** [folderId] == null builds the whole-Drive fallback query (same extension clause, no parent). */
     internal fun buildActivityFilesQuery(folderId: String?): String {
-        val ext = "(name contains '.fit' or name contains '.tcx')"
+        val ext = "(name contains '.fit' or name contains '.tcx' or name contains '.gpx')"
         return if (folderId.isNullOrBlank()) {
             "trashed = false and $ext"
         } else {
@@ -609,14 +633,16 @@ object HealthHubGoogleDriveClient {
     internal fun buildActivityDownloadUrl(fileId: String): String =
         "$DRIVE_FILES_URL/${URLEncoder.encode(fileId, "UTF-8")}?alt=media"
 
-    /** Returns (format, gzipped) for `.fit`, `.tcx`, `.fit.gz`, `.tcx.gz` (case-insensitive) or null. */
+    /** Returns (format, gzipped) for `.fit`, `.tcx`, `.gpx`, `.fit.gz`, `.tcx.gz`, `.gpx.gz` (case-insensitive) or null. */
     internal fun classifyActivityFileName(name: String): Pair<ActivityFileFormat, Boolean>? {
         val lower = name.trim().lowercase()
         return when {
             lower.endsWith(".fit.gz") -> ActivityFileFormat.FIT to true
             lower.endsWith(".tcx.gz") -> ActivityFileFormat.TCX to true
+            lower.endsWith(".gpx.gz") -> ActivityFileFormat.GPX to true
             lower.endsWith(".fit") -> ActivityFileFormat.FIT to false
             lower.endsWith(".tcx") -> ActivityFileFormat.TCX to false
+            lower.endsWith(".gpx") -> ActivityFileFormat.GPX to false
             else -> null
         }
     }

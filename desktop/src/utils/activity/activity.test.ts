@@ -133,4 +133,69 @@ describe('parseActivityFile', () => {
       expect(json.length).toBeLessThan(6 * 1024);
     }
   });
+
+  it('parses GPX 1.1 with multiple trkseg splits, Garmin HR/cadence extensions, and GPS Haversine distance', async () => {
+    const gpxFx = await parse('gpx_trail_run');
+    expect(gpxFx.ok).toBe(true);
+    if (gpxFx.ok) {
+      expect(gpxFx.session.meta.format).toBe('gpx');
+      expect(gpxFx.session.meta.sport).toBe('running');
+      expect(gpxFx.session.warnings).toContain('DISTANCE_DERIVED_FROM_GPS');
+      expect(gpxFx.session.meta.totalDistanceM).toBeGreaterThan(2000);
+    }
+
+    const t0 = Date.parse('2026-12-14T09:00:00Z');
+    const trkpts: string[] = [];
+    for (let i = 0; i < 120; i++) {
+      if (i === 60) trkpts.push('</trkseg><trkseg>');
+      const active = i < 60 ? i : i + 5;
+      const lat = 18.8 + active * 0.00003;
+      const ele = 300 + active * 0.25;
+      const iso = new Date(t0 + active * 1000).toISOString();
+      trkpts.push(
+        `<trkpt lat="${lat.toFixed(6)}" lon="98.950000"><ele>${ele.toFixed(1)}</ele><time>${iso}</time>` +
+          `<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>${145 + (i % 10)}</gpxtpx:hr><gpxtpx:cad>84</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>`,
+      );
+    }
+    const customGpx =
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+      `<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">` +
+      `<trk><name>Trail</name><type>Trail Run</type><trkseg>${trkpts.join('')}</trkseg></trk></gpx>`;
+    const r = await parseActivityFile(new TextEncoder().encode(customGpx), 'trail.gpx');
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.session.meta.sport).toBe('trail_running');
+      expect(r.session.warnings).toContain('DISTANCE_DERIVED_FROM_GPS');
+      expect(new Set(r.session.samples.map((s) => s.segment)).size).toBe(2);
+      expect(r.session.samples[10].hr).toBeGreaterThanOrEqual(145);
+      expect(r.session.samples[10].cadenceSpm).toBe(168);
+    }
+  });
+
+  it('rejects DOCTYPE XXE payloads in GPX as XML_INVALID', async () => {
+    const xxe = new TextEncoder().encode('<?xml version="1.0"?><!DOCTYPE gpx [<!ENTITY x SYSTEM "file:///etc/passwd">]><gpx/>');
+    const r = await parseActivityFile(xxe, 'xxe.gpx');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toBe('XML_INVALID');
+  });
+
+  it('interpolates 5-second Huawei multi-rate sensors onto 1 Hz GPS without fabricating indoor pace', async () => {
+    const huawei = await parse('huawei_multirate_trail');
+    expect(huawei.ok).toBe(true);
+    if (huawei.ok) {
+      const sum = buildCurveSummary(huawei.session);
+      expect(huawei.session.warnings).toContain('DISTANCE_DERIVED_FROM_GPS');
+      expect(sum.session.coverage.hrPct).toBeGreaterThan(90);
+      expect(sum.session.coverage.altitudePct).toBeGreaterThan(90);
+      expect(sum.session.coverage.cadencePct).toBeGreaterThan(90);
+    }
+
+    const indoor = await parse('healthsync_5s_indoor');
+    expect(indoor.ok).toBe(true);
+    if (indoor.ok) {
+      const sum = buildCurveSummary(indoor.session);
+      expect(indoor.session.meta.isIndoor).toBe(true);
+      expect(sum.session.avgPace).toBeNull();
+    }
+  });
 });

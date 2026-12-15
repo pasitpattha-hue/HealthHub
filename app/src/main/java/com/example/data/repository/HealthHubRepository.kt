@@ -28,6 +28,7 @@ import com.example.data.remote.GoogleAuthExpiredException
 import com.example.data.remote.HealthHubDriveAppConfig
 import com.example.data.remote.HealthHubGoogleAuthManager
 import com.example.data.remote.HealthHubGoogleDriveClient
+import com.example.data.remote.StravaCurveClient
 import com.example.data.remote.ParsedSheetData
 import com.example.domain.YearlyRolloverManager
 import com.example.domain.YearlyRolloverPlan
@@ -462,6 +463,16 @@ class HealthHubRepository(
                     if (appConfig.activeYear >= 2026 && preferDriveRestore) {
                         resolvedYear = appConfig.activeYear
                     }
+                    appContext?.let { ctx ->
+                        StravaCurveClient.saveCredentialsFromDrive(
+                            context = ctx,
+                            clientId = appConfig.stravaClientId,
+                            clientSecret = appConfig.stravaClientSecret,
+                            refreshToken = appConfig.stravaRefreshToken,
+                            athleteName = appConfig.stravaAthleteName,
+                            forceOverwrite = preferDriveRestore
+                        )
+                    }
                 }
 
                 // 1b. Search Drive for ${year}_HealthHub (or create inside /HealthHub folder) if still placeholder
@@ -500,8 +511,9 @@ class HealthHubRepository(
                             resolvedYear = resolvedYear,
                         )
 
-                        // 1e. Backup healthhub-config.json to appDataFolder after sync
+                        // 1e. Backup healthhub-config.json to appDataFolder after sync (preserving Desktop-bound optional fields)
                         runCatching {
+                            val localStrava = appContext?.let { StravaCurveClient.readCredentials(it) }
                             HealthHubGoogleDriveClient.saveAppDataConfig(
                                 accessToken = token,
                                 config = HealthHubDriveAppConfig(
@@ -511,6 +523,18 @@ class HealthHubRepository(
                                     activeYear = resolvedYear,
                                     updatedAt = Instant.now().toString(),
                                     updatedBy = "android",
+                                    geminiApiKey = appConfig?.geminiApiKey.orEmpty(),
+                                    geminiModel = appConfig?.geminiModel.orEmpty(),
+                                    googleClientId = appConfig?.googleClientId.orEmpty(),
+                                    githubReadToken = appConfig?.githubReadToken.orEmpty(),
+                                    stravaClientId = localStrava?.clientId?.ifBlank { appConfig?.stravaClientId.orEmpty() }
+                                        ?: appConfig?.stravaClientId.orEmpty(),
+                                    stravaClientSecret = localStrava?.clientSecret?.ifBlank { appConfig?.stravaClientSecret.orEmpty() }
+                                        ?: appConfig?.stravaClientSecret.orEmpty(),
+                                    stravaRefreshToken = localStrava?.refreshToken?.ifBlank { appConfig?.stravaRefreshToken.orEmpty() }
+                                        ?: appConfig?.stravaRefreshToken.orEmpty(),
+                                    stravaAthleteName = localStrava?.athleteName?.ifBlank { appConfig?.stravaAthleteName.orEmpty() }
+                                        ?: appConfig?.stravaAthleteName.orEmpty(),
                                 ),
                             )
                         }

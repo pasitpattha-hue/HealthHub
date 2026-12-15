@@ -20,7 +20,7 @@ describe('otaService', () => {
     expect(normalizeVersionTag('v7.1.0')).toBe('7.1.0');
     expect(normalizeVersionTag(' V7.2.0-beta.1 ')).toBe('7.2.0-beta.1');
 
-    expect(isNewerVersion('7.2.2', HEALTHHUB_DESKTOP_VERSION)).toBe(true);
+    expect(isNewerVersion('7.3.1', HEALTHHUB_DESKTOP_VERSION)).toBe(true);
     expect(isNewerVersion('v7.10.0', '7.2.0')).toBe(true);
     expect(isNewerVersion('v7.1.0', '7.1.0')).toBe(false);
     expect(isNewerVersion('7.0.0', '7.1.0')).toBe(false);
@@ -69,11 +69,19 @@ describe('googleSheetsDirectSync & Drive auto-restore', () => {
       activeYear: 2026,
       updatedAt: '2026-12-13T14:00:00Z',
       updatedBy: 'desktop',
+      stravaClientId: '123456',
+      stravaClientSecret: 'demo_secret',
+      stravaRefreshToken: 'demo_refresh',
+      stravaAthleteName: 'Pasit Runner',
     });
     const parsed = parseDriveConfigPayload(raw);
     expect(parsed?.spreadsheetId).toBe('1DemoHealthHubSheet123');
     expect(parsed?.gasUrl).toBe('https://script.google.com/macros/s/AKfycbDemo123/exec');
     expect(parsed?.updatedBy).toBe('desktop');
+    expect(parsed?.stravaClientId).toBe('123456');
+    expect(parsed?.stravaClientSecret).toBe('demo_secret');
+    expect(parsed?.stravaRefreshToken).toBe('demo_refresh');
+    expect(parsed?.stravaAthleteName).toBe('Pasit Runner');
     expect(parseDriveConfigPayload('not json')).toBeNull();
   });
 

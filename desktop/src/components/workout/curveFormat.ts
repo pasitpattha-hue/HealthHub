@@ -110,6 +110,7 @@ export const WARNING_TH: Partial<Record<ParseWarningCode | string, string>> = {
   CADENCE_DOUBLED: 'ปรับรอบขาเป็น 2 ข้างอัตโนมัติ',
   SPEED_DERIVED_FROM_DISTANCE: 'คำนวณความเร็วจากระยะทาง',
   DISTANCE_DERIVED_FROM_SPEED: 'ประมาณระยะทางจากความเร็ว',
+  DISTANCE_DERIVED_FROM_GPS: 'คำนวณระยะทางจากพิกัด GPS',
   OUT_OF_RANGE_VALUES_DROPPED: 'ตัดค่าผิดปกติบางจุดออก',
   hr_dropout: 'สัญญาณ HR ขาดหายบางช่วง (<60%)',
   cadence_dropout: 'สัญญาณรอบขาขาดหายบางช่วง (<60%)',

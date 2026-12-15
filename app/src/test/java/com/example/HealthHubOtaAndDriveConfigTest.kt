@@ -79,6 +79,14 @@ class HealthHubOtaAndDriveConfigTest {
             activeYear = 2026,
             updatedAt = "2026-12-13T14:00:00Z",
             updatedBy = "android",
+            geminiApiKey = "demo-gem-key",
+            geminiModel = "gemini-2.5-flash",
+            googleClientId = "demo-google-client",
+            githubReadToken = "demo-gh-token",
+            stravaClientId = "123456",
+            stravaClientSecret = "demo-strava-secret",
+            stravaRefreshToken = "demo-strava-refresh",
+            stravaAthleteName = "Pasit Runner",
         )
         val json = HealthHubGoogleDriveClient.serializeDriveConfigJson(original)
         val parsed = HealthHubGoogleDriveClient.parseDriveConfigJson(json)

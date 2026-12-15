@@ -31,6 +31,47 @@ let staticServer = null;
 let activeServerPort = STATIC_PORT;
 let isQuitting = false;
 const pendingOAuthFlows = new Map();
+const pendingStravaOAuthFlows = new Map();
+
+function getPrivateAuthPath() {
+  try {
+    return path.join(app.getPath('userData'), 'healthhub-private-auth.json');
+  } catch {
+    return path.join(__dirname, '..', 'healthhub-private-auth.json');
+  }
+}
+
+function readPrivateAuthFile() {
+  try {
+    const filePath = getPrivateAuthPath();
+    if (!fs.existsSync(filePath)) return {};
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePrivateAuthFile(patch) {
+  const filePath = getPrivateAuthPath();
+  const dir = path.dirname(filePath);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const current = readPrivateAuthFile();
+  const next = { ...current };
+  if (patch && typeof patch === 'object') {
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === null || v === undefined || v === '') {
+        delete next[k];
+      } else {
+        next[k] = v;
+      }
+    }
+  }
+  const tmpPath = `${filePath}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(next, null, 2), 'utf8');
+  fs.renameSync(tmpPath, filePath);
+  return next;
+}
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
@@ -140,6 +181,29 @@ function renderOAuthCallbackHtml() {
 </html>`;
 }
 
+function renderStravaCallbackHtml(success, message) {
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <title>HealthHub Strava Connect</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #e2e8f0; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 16px; padding: 28px 32px; max-width: 440px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,.4); }
+    h1 { font-size: 18px; margin: 0 0 10px; color: ${success ? '#fb923c' : '#f87171'}; }
+    p { font-size: 14px; line-height: 1.5; color: #cbd5e1; margin: 0; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${success ? 'เชื่อมต่อ Strava สำเร็จแล้ว!' : 'เชื่อมต่อ Strava ไม่สำเร็จ'}</h1>
+    <p>${esc(message)}</p>
+  </div>
+</body>
+</html>`;
+}
+
 function startStaticServer(distDir) {
   return new Promise((resolve, reject) => {
     const resolvedDistDir = path.resolve(distDir);
@@ -147,8 +211,9 @@ function startStaticServer(distDir) {
 
     const server = http.createServer((req, res) => {
       let pathname = '/';
+      let reqUrl = null;
       try {
-        const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+        reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
         pathname = decodeURIComponent(reqUrl.pathname || '/');
       } catch {
         res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -206,6 +271,35 @@ function startStaticServer(distDir) {
 
       if (pathname === '/oauth2callback') {
         const html = renderOAuthCallbackHtml();
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(req.method === 'HEAD' ? undefined : html);
+        return;
+      }
+
+      if (pathname === '/strava-oauth-callback') {
+        const params = reqUrl ? reqUrl.searchParams : new URLSearchParams();
+        const state = params.get('state') || '';
+        const code = params.get('code') || '';
+        const scope = params.get('scope') || '';
+        const error = params.get('error') || '';
+        const pending = pendingStravaOAuthFlows.get(state);
+        if (pending && req.method === 'GET') {
+          clearTimeout(pending.timer);
+          pendingStravaOAuthFlows.delete(state);
+          if (error) {
+            pending.reject(new Error(error === 'access_denied' ? 'ผู้ใช้ยกเลิกการอนุญาต Strava' : error));
+          } else if (code) {
+            pending.resolve({ code, scope });
+          } else {
+            pending.reject(new Error('Strava did not return an authorization code'));
+          }
+          showMainWindow();
+        }
+        const ok = Boolean(!error && code);
+        const msg = ok
+          ? 'สามารถปิดแท็บเบราว์เซอร์นี้ แล้วกลับไปใช้งานโปรแกรม HealthHub ได้ทันทีครับ'
+          : error || 'ไม่พบรหัสยืนยันจาก Strava กรุณาลองใหม่อีกครั้ง';
+        const html = renderStravaCallbackHtml(ok, msg);
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
         res.end(req.method === 'HEAD' ? undefined : html);
         return;
@@ -441,6 +535,43 @@ if (gotSingleInstanceLock) {
         shell.openExternal(authUrl.toString()).catch((err) => {
           clearTimeout(timer);
           pendingOAuthFlows.delete(state);
+          reject(err);
+        });
+      });
+    });
+
+    ipcMain.handle('healthhub:read-private-auth', async () => {
+      return readPrivateAuthFile();
+    });
+
+    ipcMain.handle('healthhub:write-private-auth', async (_event, patch) => {
+      return writePrivateAuthFile(patch);
+    });
+
+    ipcMain.handle('healthhub:strava-oauth', async (_event, payload) => {
+      const clientId = payload && typeof payload.clientId === 'string' ? payload.clientId.trim() : '';
+      if (!clientId) {
+        throw new Error('กรุณาระบุ Strava Client ID ก่อนเชื่อมต่อ');
+      }
+      const state = crypto.randomBytes(16).toString('hex');
+      const redirectUri = `http://127.0.0.1:${activeServerPort}/strava-oauth-callback`;
+      const authUrl = new URL('https://www.strava.com/oauth/authorize');
+      authUrl.searchParams.set('client_id', clientId);
+      authUrl.searchParams.set('response_type', 'code');
+      authUrl.searchParams.set('redirect_uri', redirectUri);
+      authUrl.searchParams.set('approval_prompt', 'auto');
+      authUrl.searchParams.set('scope', 'read,activity:read,activity:read_all');
+      authUrl.searchParams.set('state', state);
+
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pendingStravaOAuthFlows.delete(state);
+          reject(new Error('หมดเวลาการเชื่อมต่อ Strava (180 วินาที) กรุณาลองใหม่'));
+        }, 180000);
+        pendingStravaOAuthFlows.set(state, { resolve, reject, timer });
+        shell.openExternal(authUrl.toString()).catch((err) => {
+          clearTimeout(timer);
+          pendingStravaOAuthFlows.delete(state);
           reject(err);
         });
       });

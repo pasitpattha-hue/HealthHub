@@ -1,4 +1,4 @@
-import type { ParseWarningCode } from '../../types/health';
+import type { ActivityFileFormat, ParseWarningCode } from '../../types/health';
 
 export interface RawPoint {
   tMs: number;
@@ -12,8 +12,8 @@ export interface RawPoint {
 }
 
 export interface RawActivity {
-  format: 'fit' | 'tcx';
-  /** raw sport label: fit sport/sub_sport mapped by caller; for TCX the Activity@Sport attribute */
+  format: ActivityFileFormat;
+  /** raw sport label: fit sport/sub_sport mapped by caller; for TCX/GPX/Strava the sport attribute */
   sportLabel: string;
   points: RawPoint[];
   /** indices into points that begin a new track (forces a pause segment) */
@@ -26,35 +26,40 @@ export interface RawActivity {
 
 export class XmlInvalidError extends Error {}
 
-function textOf(el: Element | null | undefined): string | null {
+export function xmlTextOf(el: Element | null | undefined): string | null {
   const t = el?.textContent?.trim();
   return t ? t : null;
 }
 
-function numOf(el: Element | null | undefined): number | null {
-  const t = textOf(el);
+export function xmlNumOf(el: Element | null | undefined): number | null {
+  const t = xmlTextOf(el);
   if (t === null) return null;
   const n = Number(t);
   return Number.isFinite(n) ? n : null;
 }
 
-function child(el: Element, local: string): Element | null {
+export function xmlChild(el: Element, local: string): Element | null {
   for (const c of Array.from(el.children)) {
     if (c.localName === local) return c;
   }
   return null;
 }
 
-function descendant(el: Element, local: string): Element | null {
+export function xmlDescendant(el: Element, local: string): Element | null {
   const list = el.getElementsByTagNameNS('*', local);
   return list.length ? list[0] : null;
 }
 
-export function parseTcx(text: string): RawActivity {
+export function parseXmlDocStrict(text: string): Document {
   const clean = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   if (/<!DOCTYPE/i.test(clean)) throw new XmlInvalidError('doctype');
   const doc = new DOMParser().parseFromString(clean, 'application/xml');
   if (doc.getElementsByTagName('parsererror').length > 0 || !doc.documentElement) throw new XmlInvalidError('parsererror');
+  return doc;
+}
+
+export function parseTcx(text: string): RawActivity {
+  const doc = parseXmlDocStrict(text);
 
   const points: RawPoint[] = [];
   const trackStarts: number[] = [];
@@ -67,29 +72,29 @@ export function parseTcx(text: string): RawActivity {
     const startIdx = points.length;
     for (const tp of Array.from(track.children)) {
       if (tp.localName !== 'Trackpoint') continue;
-      const timeStr = textOf(child(tp, 'Time'));
+      const timeStr = xmlTextOf(xmlChild(tp, 'Time'));
       if (!timeStr) continue;
       const tMs = Date.parse(timeStr);
       if (!Number.isFinite(tMs)) continue;
-      const pos = child(tp, 'Position');
-      const hrEl = child(tp, 'HeartRateBpm');
-      const hr = hrEl ? numOf(child(hrEl, 'Value')) : null;
-      let cad = numOf(child(tp, 'Cadence'));
-      const tpx = descendant(tp, 'TPX');
+      const pos = xmlChild(tp, 'Position');
+      const hrEl = xmlChild(tp, 'HeartRateBpm');
+      const hr = hrEl ? xmlNumOf(xmlChild(hrEl, 'Value')) : null;
+      let cad = xmlNumOf(xmlChild(tp, 'Cadence'));
+      const tpx = xmlDescendant(tp, 'TPX');
       let speed: number | null = null;
       if (tpx) {
-        speed = numOf(child(tpx, 'Speed'));
-        const rc = numOf(child(tpx, 'RunCadence'));
+        speed = xmlNumOf(xmlChild(tpx, 'Speed'));
+        const rc = xmlNumOf(xmlChild(tpx, 'RunCadence'));
         if (rc !== null) cad = rc;
       }
       points.push({
         tMs,
-        lat: pos ? numOf(child(pos, 'LatitudeDegrees')) : null,
-        lon: pos ? numOf(child(pos, 'LongitudeDegrees')) : null,
-        alt: numOf(child(tp, 'AltitudeMeters')),
+        lat: pos ? xmlNumOf(xmlChild(pos, 'LatitudeDegrees')) : null,
+        lon: pos ? xmlNumOf(xmlChild(pos, 'LongitudeDegrees')) : null,
+        alt: xmlNumOf(xmlChild(tp, 'AltitudeMeters')),
         hr,
         cadRpm: cad,
-        distM: numOf(child(tp, 'DistanceMeters')),
+        distM: xmlNumOf(xmlChild(tp, 'DistanceMeters')),
         speed,
       });
     }

@@ -78,11 +78,11 @@ class DriveActivityClientTest {
             HealthHubGoogleDriveClient.buildHealthSyncFolderQuery()
         )
         assertEquals(
-            "'abc' in parents and trashed = false and (name contains '.fit' or name contains '.tcx')",
+            "'abc' in parents and trashed = false and (name contains '.fit' or name contains '.tcx' or name contains '.gpx')",
             HealthHubGoogleDriveClient.buildActivityFilesQuery("abc")
         )
         assertEquals(
-            "trashed = false and (name contains '.fit' or name contains '.tcx')",
+            "trashed = false and (name contains '.fit' or name contains '.tcx' or name contains '.gpx')",
             HealthHubGoogleDriveClient.buildActivityFilesQuery(null)
         )
         assertTrue(HealthHubGoogleDriveClient.buildHealthSyncFolderQuery("O'Brien").contains("O\\'Brien"))

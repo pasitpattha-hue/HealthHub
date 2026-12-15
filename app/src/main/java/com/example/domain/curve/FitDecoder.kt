@@ -260,9 +260,11 @@ object FitDecoder {
                             else -> null
                         }
                         val enhSpd = f[73]
+                        val legSpd = f[6]
+                        // Huawei writes 64536 (0xFC18, signed -1000) in uint16 field 6 as a missing-speed sentinel.
                         val speed = when {
                             enhSpd != null -> enhSpd / 1000.0
-                            f.containsKey(6) -> f[6]!! / 1000.0
+                            legSpd != null && legSpd < 64536L -> legSpd / 1000.0
                             else -> null
                         }
                         val cadRaw = f[4]

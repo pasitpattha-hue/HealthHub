@@ -259,6 +259,102 @@ export function buildTcx(samples: GenSample[], opts: { sport?: string; ns3?: boo
   return parts.join('\n');
 }
 
+// ---------------- GPX writer ----------------
+
+export function buildGpx(samples: GenSample[], opts: { sport?: string; tracks?: number[] } = {}): string {
+  const iso = (t: number) => new Date((FIXTURE_START_UNIX + t) * 1000).toISOString();
+  const trackBreaks = new Set(opts.tracks ?? []);
+  const parts: string[] = [];
+  parts.push('<?xml version="1.0" encoding="UTF-8"?>');
+  parts.push('<gpx version="1.1" creator="Health" xmlns="http://www.topografix.com/GPX/1/1">');
+  parts.push(`<trk><type>${opts.sport ?? 'Outdoor run'}</type><trkseg>`);
+  for (const s of samples) {
+    if (trackBreaks.has(s.t)) parts.push('</trkseg><trkseg>');
+    if (s.lat === null || s.lon === null) continue;
+    let pt = `<trkpt lat="${s.lat.toFixed(6)}" lon="${s.lon.toFixed(6)}">`;
+    if (s.alt !== null) pt += `<ele>${s.alt.toFixed(1)}</ele>`;
+    pt += `<time>${iso(s.t)}</time>`;
+    if (s.hr !== null || s.cad !== null) {
+      pt += '<extensions><gpxtpx:TrackPointExtension xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">';
+      if (s.hr !== null) pt += `<gpxtpx:hr>${s.hr}</gpxtpx:hr>`;
+      if (s.cad !== null) pt += `<gpxtpx:cad>${Math.round(s.cad / 2)}</gpxtpx:cad>`;
+      pt += '</gpxtpx:TrackPointExtension></extensions>';
+    }
+    pt += '</trkpt>';
+    parts.push(pt);
+  }
+  parts.push('</trkseg></trk></gpx>');
+  return parts.join('\n');
+}
+
+function buildHuaweiMultirateFit(): Uint8Array {
+  const base = series({
+    durationSec: 2400,
+    speed: () => 2.5,
+    hr: (t) => (t < 1200 ? 148 : 152),
+    cad: () => 168,
+    alt: (_t, dist) => 50 + Math.sin(dist / 300) * 60,
+    withDist: false,
+  });
+  const le = false;
+  const b = new Buf(le);
+  const ts = (t: number) => FIXTURE_START_UNIX + t - FIT_EPOCH;
+  const def = (local: number, global: number, fields: [number, number, number][]) => {
+    b.u8(0x40 | local);
+    b.u8(0);
+    b.u8(1);
+    b.u16(global);
+    b.u8(fields.length);
+    for (const f of fields) {
+      b.u8(f[0]);
+      b.u8(f[1]);
+      b.u8(f[2]);
+    }
+  };
+  def(0, 12, [[0, 1, 0x00], [1, 1, 0x00]]);
+  b.u8(0); b.u8(1); b.u8(3);
+  def(1, 20, [
+    [253, 4, 0x86],
+    [0, 4, 0x85],
+    [1, 4, 0x85],
+    [3, 1, 0x02],
+    [2, 2, 0x84],
+    [6, 2, 0x84],
+    [4, 1, 0x02],
+  ]);
+  // 200 duplicate speed-only header records at t=0
+  for (let i = 0; i < 200; i++) {
+    b.u8(1);
+    b.u32(ts(0));
+    b.u32(S32_INVALID);
+    b.u32(S32_INVALID);
+    b.u8(0xff);
+    b.u16(Math.round((-1 + 500) * 5));
+    b.u16(1200);
+    b.u8(0xff);
+  }
+  for (const s of base) {
+    const isSlow = s.t % 5 === 0;
+    b.u8(1);
+    b.u32(ts(s.t));
+    b.u32(Math.round(((s.lat ?? 0) * 2147483648) / 180));
+    b.u32(Math.round(((s.lon ?? 0) * 2147483648) / 180));
+    b.u8(isSlow && s.hr !== null ? s.hr : 0xff);
+    b.u16(Math.round(((isSlow && s.alt !== null ? s.alt : -1) + 500) * 5));
+    b.u16(64536); // Huawei missing-speed sentinel
+    b.u8(isSlow && s.cad !== null ? Math.round(s.cad / 2) : 0xff);
+  }
+  const data = b.bytes;
+  const out: number[] = [14, 0x20, 0x62, 0x08, data.length & 0xff, (data.length >> 8) & 0xff, (data.length >> 16) & 0xff, (data.length >>> 24) & 0xff, 0x2e, 0x46, 0x49, 0x54, 0, 0, ...data];
+  const u8 = Uint8Array.from(out);
+  const crc = fitCrc(u8, 0, u8.length);
+  const full = new Uint8Array(u8.length + 2);
+  full.set(u8, 0);
+  full[u8.length] = crc & 0xff;
+  full[u8.length + 1] = (crc >> 8) & 0xff;
+  return full;
+}
+
 // ---------------- fixture catalogue ----------------
 
 export interface FixtureDef {
@@ -399,6 +495,35 @@ export function buildFixtures(): FixtureDef[] {
 
   add('tcx_runcadence_ns3', 'tcx_runcadence_ns3.tcx', enc(buildTcx(series({ durationSec: 900 }), { ns3: true })));
   add('tcx_plain', 'tcx_plain.tcx', enc(buildTcx(series({ durationSec: 900 }), { ns3: true, sport: 'Running' })));
+
+  add('huawei_multirate_trail', 'huawei_multirate_trail.fit', buildHuaweiMultirateFit());
+  const indoor5s = series({
+    durationSec: 900,
+    gps: false,
+    withDist: false,
+    speed: () => null,
+    cad: () => null,
+    alt: () => null,
+    hr: (t) => (t === 300 ? 165 : t >= 355 && t <= 365 ? 130 : t < 300 ? 120 + Math.round(t / 10) : 130),
+  }).filter((s) => s.t % 5 === 0);
+  addFit('healthsync_5s_indoor', indoor5s, { sport: 10, subSport: 0 });
+  add(
+    'gpx_trail_run',
+    'gpx_trail_run.gpx',
+    enc(
+      buildGpx(
+        series({
+          durationSec: 1500,
+          speed: () => 2.5,
+          hr: () => null,
+          cad: () => null,
+          alt: (_t, dist) => 50 + Math.sin(dist / 250) * 40,
+          withDist: false,
+        }),
+        { sport: 'Outdoor run' },
+      ),
+    ),
+  );
 
   add('garbage', 'garbage.bin', Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]));
   add('empty', 'empty.fit', new Uint8Array(0));

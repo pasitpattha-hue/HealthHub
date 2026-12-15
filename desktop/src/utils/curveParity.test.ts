@@ -53,5 +53,5 @@ describe('curve parity fixtures', () => {
     for (const [name, json] of Object.entries(expected)) {
       expect(readFileSync(join(outDir, 'expected', `${name}.json`), 'utf8'), name).toBe(json);
     }
-  });
+  }, 20000);
 });

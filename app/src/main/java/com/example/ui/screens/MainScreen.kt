@@ -692,7 +692,10 @@ fun MainScreen(
                                 curveState = workoutCurveState,
                                 onSyncCurve = { viewModel.syncWorkoutCurvesFromDrive() },
                                 onSelectCurveFile = { viewModel.selectWorkoutCurveFile(it) },
-                                onReanalyzeCurve = { viewModel.reanalyzeWorkoutCurve() }
+                                onReanalyzeCurve = { viewModel.reanalyzeWorkoutCurve() },
+                                onSyncStrava = { viewModel.syncWorkoutCurvesFromStrava() },
+                                onSelectStravaActivity = { viewModel.selectStravaActivity(it) },
+                                onPickLocalCurveUri = { uri, name -> viewModel.loadLocalWorkoutCurveUri(uri, name) }
                             )
                         }
                     }

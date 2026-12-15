@@ -47,6 +47,7 @@ import {
 } from '../../utils/exportBackup';
 import { extractSpreadsheetId } from '../../utils/format';
 import { GeminiCoachSettingsCard } from '../workout/GeminiCoachSettingsCard';
+import { StravaSettingsCard } from '../workout/StravaSettingsCard';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -507,6 +508,9 @@ export function SettingsModal({
 
               {/* Advanced Gemini API Key & Drive Folder */}
               <GeminiCoachSettingsCard mode="advanced" onToast={onToast} />
+
+              {/* Strava Direct API v3 Settings */}
+              <StravaSettingsCard onToast={onToast} />
 
               {/* Export / Backup & Yearly Rollover */}
               <div className="crystal-well rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3">

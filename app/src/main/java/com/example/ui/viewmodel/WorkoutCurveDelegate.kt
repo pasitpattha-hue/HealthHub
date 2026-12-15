@@ -12,6 +12,8 @@ import com.example.data.remote.GeminiService
 import com.example.data.remote.GoogleAuthExpiredException
 import com.example.data.remote.HealthHubGoogleAuthManager
 import com.example.data.remote.HealthHubGoogleDriveClient
+import com.example.data.remote.StravaActivityItem
+import com.example.data.remote.StravaCurveClient
 import com.example.domain.HealthTelemetryFormatter
 import com.example.ui.theme.AppLanguage
 import kotlinx.coroutines.CoroutineScope
@@ -30,8 +32,11 @@ enum class CurveLoadStatus { IDLE, LISTING, DOWNLOADING, READY, EMPTY_FOLDER, AU
 data class WorkoutCurveUiState(
     val status: CurveLoadStatus = CurveLoadStatus.IDLE,
     val files: List<DriveActivityFile> = emptyList(),
+    val stravaActivities: List<StravaActivityItem> = emptyList(),
+    val stravaConnected: Boolean = false,
     val searchedWholeDrive: Boolean = false,
     val selectedFileId: String? = null,
+    val selectedStravaId: Long? = null,
     val summary: CurveSummary? = null,
     val chart: List<ChartPoint> = emptyList(),
     val critique: CurveCritique? = null,
@@ -65,16 +70,26 @@ class WorkoutCurveDelegate(
     fun initialize(isRobolectric: Boolean) {
         if (isRobolectric) return
         scope.launch {
-            val latest = runCatching { cache.latest() }.getOrNull() ?: return@launch
-            if (_state.value.summary != null) return@launch
+            val stravaOk = runCatching { StravaCurveClient.isConfigured(app) }.getOrDefault(false)
+            val latest = runCatching { cache.latest() }.getOrNull()
+            if (latest == null) {
+                _state.update { it.copy(stravaConnected = stravaOk) }
+                return@launch
+            }
+            if (_state.value.summary != null) {
+                _state.update { it.copy(stravaConnected = stravaOk) }
+                return@launch
+            }
             currentKey = latest.key
             _state.update {
                 it.copy(
                     status = CurveLoadStatus.READY,
+                    stravaConnected = stravaOk,
                     summary = latest.summary,
                     chart = latest.chart.orEmpty(),
                     critique = latest.critique,
-                    selectedFileId = latest.key.removePrefix("drive:").substringBefore(':').takeIf { id -> latest.key.startsWith("drive:") && id.isNotBlank() }
+                    selectedFileId = latest.key.removePrefix("drive:").substringBefore(':').takeIf { id -> latest.key.startsWith("drive:") && id.isNotBlank() },
+                    selectedStravaId = latest.key.removePrefix("strava:").toLongOrNull().takeIf { latest.key.startsWith("strava:") }
                 )
             }
         }
@@ -111,12 +126,17 @@ class WorkoutCurveDelegate(
     }
 
     private fun setError(e: Throwable) {
-        val code = (e as? HealthHubGoogleDriveClient.DriveActivityException)?.code ?: "ERROR"
+        val code = (e as? HealthHubGoogleDriveClient.DriveActivityException)?.code
+            ?: (e as? StravaCurveClient.StravaException)?.code
+            ?: "ERROR"
+        val detail = (e as? HealthHubGoogleDriveClient.DriveActivityException)?.message
+            ?: (e as? StravaCurveClient.StravaException)?.message
+            ?: e.message
         _state.update {
             it.copy(
                 status = CurveLoadStatus.ERROR,
                 errorCode = code,
-                errorDetailTh = (e as? HealthHubGoogleDriveClient.DriveActivityException)?.message,
+                errorDetailTh = detail,
                 critiqueLoading = false
             )
         }
@@ -182,6 +202,98 @@ class WorkoutCurveDelegate(
         }
     }
 
+    /** Load and analyze a user-selected local `.fit`, `.tcx`, `.gpx`, or `.gz` document URI. */
+    fun loadLocalUri(uri: android.net.Uri, displayNameHint: String? = null) {
+        job?.cancel()
+        job = scope.launch {
+            _state.update {
+                it.copy(
+                    status = CurveLoadStatus.DOWNLOADING,
+                    selectedFileId = null,
+                    selectedStravaId = null,
+                    errorCode = null,
+                    errorDetailTh = null,
+                    critique = null
+                )
+            }
+            try {
+                val (fileName, bytes) = withContext(Dispatchers.IO) {
+                    val resolvedName = displayNameHint?.takeIf { it.isNotBlank() } ?: runCatching {
+                        app.contentResolver.query(
+                            uri,
+                            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                            null,
+                            null,
+                            null
+                        )?.use { cursor ->
+                            val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+                        }
+                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "activity.fit"
+
+                    val maxBytes = 50 * 1024 * 1024
+                    val raw = app.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        var total = 0
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            total += read
+                            if (total > maxBytes) {
+                                throw HealthHubGoogleDriveClient.DriveActivityException("TOO_LARGE", "ไฟล์ใหญ่เกิน 50 MB")
+                            }
+                            out.write(buf, 0, read)
+                        }
+                        out.toByteArray()
+                    } ?: throw HealthHubGoogleDriveClient.DriveActivityException("EMPTY_FILE", "ไม่สามารถเปิดไฟล์ที่เลือกได้")
+                    resolvedName to raw
+                }
+
+                val parsed = withContext(Dispatchers.Default) {
+                    val res = HealthTelemetryFormatter.parseActivityFile(bytes, fileName, ActivitySource.LOCAL)
+                    if (res is ActivityParseResult.Success) {
+                        val summary = HealthTelemetryFormatter.buildCurveSummary(res.session)
+                        val chart = HealthTelemetryFormatter.downsampleCurveForChart(res.session)
+                        Triple(res.session.meta.id, Triple(summary, chart, res.session.warnings), null)
+                    } else {
+                        val fail = res as ActivityParseResult.Failure
+                        Triple("", null, fail)
+                    }
+                }
+
+                val fail = parsed.third
+                val ok = parsed.second
+                if (fail != null) {
+                    _state.update {
+                        it.copy(status = CurveLoadStatus.ERROR, errorCode = fail.code, errorDetailTh = fail.messageTh)
+                    }
+                } else if (ok != null) {
+                    val key = "local:${parsed.first}"
+                    currentKey = key
+                    val summary = ok.first
+                    val chart = ok.second
+                    val warnings = ok.third
+                    cache.put(CurveCacheStore.Entry(key, summary, chart, null, null, System.currentTimeMillis()))
+                    _state.update {
+                        it.copy(
+                            status = CurveLoadStatus.READY,
+                            summary = summary,
+                            chart = chart,
+                            warnings = warnings,
+                            critique = null
+                        )
+                    }
+                    requestCritique(force = false)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                setError(e)
+            }
+        }
+    }
+
     private suspend fun selectFileInternal(file: DriveActivityFile) {
         val key = CurveCacheStore.driveKey(file.id, file.modifiedTime)
         currentKey = key
@@ -208,6 +320,128 @@ class WorkoutCurveDelegate(
             val res = HealthTelemetryFormatter.parseActivityFile(
                 bytes, file.name, ActivitySource.DRIVE, file.id, file.modifiedTime
             )
+            if (res is ActivityParseResult.Success) {
+                val summary = HealthTelemetryFormatter.buildCurveSummary(res.session)
+                val chart = HealthTelemetryFormatter.downsampleCurveForChart(res.session)
+                Triple(summary, chart, res.session.warnings)
+            } else res
+        }
+        when (parsed) {
+            is ActivityParseResult.Failure -> _state.update {
+                it.copy(status = CurveLoadStatus.ERROR, errorCode = parsed.code, errorDetailTh = parsed.messageTh)
+            }
+            is Triple<*, *, *> -> {
+                @Suppress("UNCHECKED_CAST")
+                val summary = parsed.first as CurveSummary
+                @Suppress("UNCHECKED_CAST")
+                val chart = parsed.second as List<ChartPoint>
+                @Suppress("UNCHECKED_CAST")
+                val warnings = parsed.third as List<String>
+                cache.put(CurveCacheStore.Entry(key, summary, chart, null, null, System.currentTimeMillis()))
+                _state.update {
+                    it.copy(status = CurveLoadStatus.READY, summary = summary, chart = chart, warnings = warnings, critique = null)
+                }
+                requestCritique(force = false)
+            }
+        }
+    }
+
+    fun syncFromStrava() {
+        job?.cancel()
+        job = scope.launch {
+            _state.update { it.copy(status = CurveLoadStatus.LISTING, errorCode = null, errorDetailTh = null) }
+            try {
+                if (!StravaCurveClient.isConfigured(app) && isSignedIn()) {
+                    val cfg = runCatching {
+                        withDriveToken { tk -> HealthHubGoogleDriveClient.readAppDataConfig(tk)?.second }
+                    }.getOrNull()
+                    if (cfg != null) {
+                        StravaCurveClient.saveCredentialsFromDrive(
+                            context = app,
+                            clientId = cfg.stravaClientId,
+                            clientSecret = cfg.stravaClientSecret,
+                            refreshToken = cfg.stravaRefreshToken,
+                            athleteName = cfg.stravaAthleteName
+                        )
+                    }
+                }
+                if (!StravaCurveClient.isConfigured(app)) {
+                    _state.update {
+                        it.copy(
+                            status = CurveLoadStatus.ERROR,
+                            stravaConnected = false,
+                            errorCode = "STRAVA_NOT_CONFIGURED",
+                            errorDetailTh = "ยังไม่ได้ตั้งค่า Strava API กรุณาใส่ใน Settings หรือซิงก์จาก Desktop ก่อน"
+                        )
+                    }
+                    return@launch
+                }
+                val items = StravaCurveClient.listActivities(app)
+                if (items.isEmpty()) {
+                    _state.update {
+                        it.copy(
+                            status = if (it.summary != null) CurveLoadStatus.READY else CurveLoadStatus.IDLE,
+                            stravaConnected = true,
+                            stravaActivities = emptyList(),
+                            errorCode = "STRAVA_EMPTY",
+                            errorDetailTh = "ไม่พบกิจกรรมใน Strava"
+                        )
+                    }
+                    return@launch
+                }
+                _state.update {
+                    it.copy(
+                        status = if (it.summary != null) CurveLoadStatus.READY else CurveLoadStatus.LISTING,
+                        stravaConnected = true,
+                        stravaActivities = items
+                    )
+                }
+                if (_state.value.summary == null) selectStravaActivityInternal(items.first())
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                setError(e)
+            }
+        }
+    }
+
+    fun selectStravaActivity(item: StravaActivityItem) {
+        job?.cancel()
+        job = scope.launch {
+            try {
+                selectStravaActivityInternal(item)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                setError(e)
+            }
+        }
+    }
+
+    private suspend fun selectStravaActivityInternal(item: StravaActivityItem) {
+        val key = "strava:${item.id}"
+        currentKey = key
+        _state.update {
+            it.copy(
+                selectedStravaId = item.id, selectedFileId = null,
+                errorCode = null, errorDetailTh = null,
+                status = CurveLoadStatus.DOWNLOADING, critique = null
+            )
+        }
+        val cached = cache.get(key)
+        if (cached != null && cached.chart != null) {
+            _state.update {
+                it.copy(
+                    status = CurveLoadStatus.READY, summary = cached.summary, chart = cached.chart,
+                    critique = cached.critique.takeIf { cached.critiqueLang == language().code },
+                    warnings = emptyList()
+                )
+            }
+            if (_state.value.critique == null) requestCritique(force = false)
+            return
+        }
+        val parsed = withContext(Dispatchers.Default) {
+            val res = StravaCurveClient.fetchActivitySession(app, item)
             if (res is ActivityParseResult.Success) {
                 val summary = HealthTelemetryFormatter.buildCurveSummary(res.session)
                 val chart = HealthTelemetryFormatter.downsampleCurveForChart(res.session)

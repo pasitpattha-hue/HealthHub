@@ -13,7 +13,7 @@ import type { RawActivity, RawPoint } from './tcxParser';
 export const ACTIVITY_ERROR_MESSAGES_TH: Record<string, string> = {
   EMPTY_FILE: 'ไฟล์ว่างเปล่า ไม่มีข้อมูลการออกกำลังกาย',
   TOO_LARGE: 'ไฟล์ใหญ่เกิน 50 MB',
-  UNSUPPORTED_FORMAT: 'รองรับเฉพาะไฟล์ .fit และ .tcx',
+  UNSUPPORTED_FORMAT: 'รองรับเฉพาะไฟล์ .fit, .tcx และ .gpx',
   CORRUPT_HEADER: 'ไฟล์ .fit เสียหาย อ่านส่วนหัวไม่ได้',
   XML_INVALID: 'ไฟล์ .tcx ไม่ใช่ XML ที่ถูกต้อง',
   NO_RECORDS: 'ไม่พบข้อมูลรายวินาทีที่ใช้งานได้ในไฟล์นี้',
@@ -65,19 +65,33 @@ export function fitSportLabel(sport: number | null, sub: number | null): string 
 }
 
 export function mapSportLabel(label: string): ActivitySport {
-  switch (label.toLowerCase()) {
+  switch (label.trim().toLowerCase()) {
     case 'running':
+    case 'run':
+    case 'outdoor run':
+    case 'virtualrun':
+    case 'virtual_run':
       return 'running';
     case 'trail_running':
+    case 'trail run':
+    case 'trailrun':
       return 'trail_running';
     case 'treadmill':
+    case 'indoor run':
+    case 'indoor_run':
+    case 'treadmill running':
       return 'treadmill';
     case 'walking':
+    case 'walk':
       return 'walking';
     case 'hiking':
+    case 'hike':
       return 'hiking';
     case 'cycling':
     case 'biking':
+    case 'ride':
+    case 'virtualride':
+    case 'ebikeride':
       return 'cycling';
     default:
       return 'other';
@@ -213,6 +227,45 @@ export function normalizeSession(raw: RawActivity, opts: NormalizeOptions): Acti
     movingSec[i] = movingSec[i - 1] + (newSeg ? 0 : Math.min(dt / 1000, C.PAUSE_GAP_SEC));
   }
 
+  // 6b. sub-6-second multi-rate sensor alignment (interpolates slow 5s HR/cadence/altitude onto 1Hz GPS)
+  const alignChannel = (get: (p: WorkPoint) => number | null, set: (p: WorkPoint, v: number) => void) => {
+    let segStart = 0;
+    while (segStart < n) {
+      let segEnd = segStart;
+      while (segEnd + 1 < n && segment[segEnd + 1] === segment[segStart]) segEnd++;
+      let firstIdx = -1;
+      let prevIdx = -1;
+      for (let i = segStart; i <= segEnd; i++) {
+        const curV = get(pts[i]);
+        if (curV === null) continue;
+        if (firstIdx < 0) firstIdx = i;
+        if (prevIdx >= 0 && i - prevIdx > 1) {
+          const dt = pts[i].tMs - pts[prevIdx].tMs;
+          if (dt > 0 && dt <= 6000) {
+            const prevV = get(pts[prevIdx]) as number;
+            for (let k = prevIdx + 1; k < i; k++) {
+              const frac = (pts[k].tMs - pts[prevIdx].tMs) / dt;
+              set(pts[k], prevV + frac * (curV - prevV));
+            }
+          }
+        }
+        prevIdx = i;
+      }
+      if (firstIdx > segStart && pts[firstIdx].tMs - pts[segStart].tMs <= 5000) {
+        const fv = get(pts[firstIdx]) as number;
+        for (let k = segStart; k < firstIdx; k++) set(pts[k], fv);
+      }
+      if (prevIdx >= segStart && prevIdx < segEnd && pts[segEnd].tMs - pts[prevIdx].tMs <= 5000) {
+        const lv = get(pts[prevIdx]) as number;
+        for (let k = prevIdx + 1; k <= segEnd; k++) set(pts[k], lv);
+      }
+      segStart = segEnd + 1;
+    }
+  };
+  alignChannel((p) => p.alt, (p, v) => { p.alt = v; });
+  alignChannel((p) => p.hr, (p, v) => { p.hr = v; });
+  alignChannel((p) => p.cadRpm, (p, v) => { p.cadRpm = v; });
+
   // 4. distance monotonic
   let maxD = -Infinity;
   for (const p of pts) {
@@ -221,7 +274,38 @@ export function normalizeSession(raw: RawActivity, opts: NormalizeOptions): Acti
     else maxD = p.distM;
   }
   const withDist = pts.filter((p) => p.distM !== null).length;
-  if (withDist < n * 0.2 && pts.some((p) => p.speed !== null)) {
+  const withSpeed = pts.filter((p) => p.speed !== null).length;
+  const withGps = pts.filter((p) => p.lat !== null && p.lon !== null).length;
+  if (withDist < n * 0.2 && withGps >= n * 0.6 && withSpeed < n * 0.6) {
+    const EARTH_R = 6371000;
+    const RAD = Math.PI / 180;
+    let d = 0;
+    let prevIdx = -1;
+    for (let i = 0; i < n; i++) {
+      if (i > 0 && segment[i] !== segment[i - 1]) prevIdx = -1;
+      const lat = pts[i].lat;
+      const lon = pts[i].lon;
+      if (lat !== null && lon !== null) {
+        if (prevIdx >= 0) {
+          const pLat = pts[prevIdx].lat as number;
+          const pLon = pts[prevIdx].lon as number;
+          const dLat = (lat - pLat) * RAD;
+          const dLon = (lon - pLon) * RAD;
+          const sLat = Math.sin(dLat / 2);
+          const sLon = Math.sin(dLon / 2);
+          const h = Math.min(1, sLat * sLat + Math.cos(pLat * RAD) * Math.cos(lat * RAD) * sLon * sLon);
+          const stepM = 2 * EARTH_R * Math.asin(Math.sqrt(h));
+          const dtSec = (pts[i].tMs - pts[prevIdx].tMs) / 1000;
+          if (dtSec > 0 && stepM / Math.max(dtSec, 0.5) <= C.SPEED_MAX) {
+            d += stepM;
+          }
+        }
+        prevIdx = i;
+      }
+      pts[i].distM = d;
+    }
+    warnings.add('DISTANCE_DERIVED_FROM_GPS');
+  } else if (withDist < n * 0.2 && withSpeed >= n * 0.2) {
     let d = 0;
     for (let i = 0; i < n; i++) {
       if (i > 0 && segment[i] === segment[i - 1]) {

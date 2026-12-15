@@ -212,6 +212,9 @@ class HealthHubViewModel @JvmOverloads constructor(
 
     fun syncWorkoutCurvesFromDrive() = workoutCurveDelegate.syncFromDrive()
     fun selectWorkoutCurveFile(file: com.example.data.health.DriveActivityFile) = workoutCurveDelegate.selectFile(file)
+    fun loadLocalWorkoutCurveUri(uri: android.net.Uri, displayName: String? = null) = workoutCurveDelegate.loadLocalUri(uri, displayName)
+    fun syncWorkoutCurvesFromStrava() = workoutCurveDelegate.syncFromStrava()
+    fun selectStravaActivity(item: com.example.data.remote.StravaActivityItem) = workoutCurveDelegate.selectStravaActivity(item)
     fun reanalyzeWorkoutCurve() = workoutCurveDelegate.reanalyze()
 
     val activeYear: StateFlow<Int> = medicalDelegate.activeYear

@@ -68,8 +68,10 @@ export function classifyActivityName(name: string): { format: ActivityFileFormat
   const n = name.toLowerCase();
   if (n.endsWith('.fit.gz')) return { format: 'fit', gzipped: true };
   if (n.endsWith('.tcx.gz')) return { format: 'tcx', gzipped: true };
+  if (n.endsWith('.gpx.gz')) return { format: 'gpx', gzipped: true };
   if (n.endsWith('.fit')) return { format: 'fit', gzipped: false };
   if (n.endsWith('.tcx')) return { format: 'tcx', gzipped: false };
+  if (n.endsWith('.gpx')) return { format: 'gpx', gzipped: false };
   return null;
 }
 
@@ -80,7 +82,7 @@ export function buildFolderQuery(folderName: string): string {
 }
 
 export function buildActivityFilesQuery(folderId: string | null): string {
-  const ext = "(name contains '.fit' or name contains '.tcx')";
+  const ext = "(name contains '.fit' or name contains '.tcx' or name contains '.gpx')";
   return folderId ? `'${escQ(folderId)}' in parents and trashed = false and ${ext}` : `trashed = false and ${ext}`;
 }
 

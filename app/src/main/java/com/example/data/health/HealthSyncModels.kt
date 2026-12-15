@@ -88,9 +88,9 @@ data class NutritionSyncDiff(
 // Mirrors desktop/src/types/health.ts. Raw samples are never persisted or sent to Sheets.
 // ---------------------------------------------------------------------------------------------
 
-enum class ActivityFileFormat(val wire: String) { FIT("fit"), TCX("tcx") }
+enum class ActivityFileFormat(val wire: String) { FIT("fit"), TCX("tcx"), GPX("gpx"), STRAVA("strava") }
 
-enum class ActivitySource(val wire: String) { DRIVE("drive"), LOCAL("local") }
+enum class ActivitySource(val wire: String) { DRIVE("drive"), LOCAL("local"), STRAVA("strava") }
 
 enum class ActivitySport(val wire: String) {
     RUNNING("running"),

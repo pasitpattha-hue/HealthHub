@@ -1,6 +1,7 @@
 import type { ActivityParseResult, ActivitySource, ParseErrorCode } from '../../types/health';
 import { decodeFit, FitHeaderError, FIT_EPOCH_OFFSET_SEC } from './fitDecoder';
 import { ACTIVITY_ERROR_MESSAGES_TH, fitSportLabel, normalizeSession } from './normalizeSession';
+import { parseGpx } from './gpxParser';
 import { parseTcx, XmlInvalidError } from './tcxParser';
 import type { RawActivity, RawPoint } from './tcxParser';
 
@@ -74,11 +75,31 @@ function isFit(b: Uint8Array): boolean {
 
 function fitToRaw(bytes: Uint8Array): RawActivity {
   const r = decodeFit(bytes);
-  const points: RawPoint[] = r.records.map((rec) => ({
+  const tsCount = new Map<number, number>();
+  for (const rec of r.records) tsCount.set(rec.ts, (tsCount.get(rec.ts) ?? 0) + 1);
+  const hasGps = r.records.some((rec) => rec.lat !== null && rec.lon !== null);
+  const filtered = hasGps
+    ? r.records.filter(
+        (rec) =>
+          !((tsCount.get(rec.ts) ?? 0) > 2 &&
+            rec.lat === null &&
+            rec.lon === null &&
+            rec.hr === null &&
+            rec.cad === null &&
+            rec.dist === null),
+      )
+    : r.records;
+
+  // Strip Huawei -1.0 m missing-altitude sentinel when mixed with genuine elevated readings.
+  const negOne = filtered.filter((rec) => rec.alt !== null && Math.abs(rec.alt + 1) < 1e-6).length;
+  const above10 = filtered.filter((rec) => rec.alt !== null && rec.alt > 10).length;
+  const stripNegOneAlt = filtered.length > 0 && negOne >= filtered.length * 0.2 && above10 >= filtered.length * 0.1;
+
+  const points: RawPoint[] = filtered.map((rec) => ({
     tMs: (rec.ts + FIT_EPOCH_OFFSET_SEC) * 1000,
     lat: rec.lat,
     lon: rec.lon,
-    alt: rec.alt,
+    alt: stripNegOneAlt && rec.alt !== null && Math.abs(rec.alt + 1) < 1e-6 ? null : rec.alt,
     hr: rec.hr,
     cadRpm: rec.cad,
     distM: rec.dist,
@@ -152,7 +173,16 @@ export async function parseActivityFile(
         return err('NO_RECORDS');
       }
     }
-    if (/\.tcx(\.gz)?$/i.test(fileName)) return err('XML_INVALID');
+    if (head.includes('<gpx')) {
+      try {
+        const text = new TextDecoder('utf-8').decode(bytes);
+        return normalizeSession(parseGpx(text), normOpts);
+      } catch (e) {
+        if (e instanceof XmlInvalidError) return err('XML_INVALID');
+        return err('NO_RECORDS');
+      }
+    }
+    if (/\.tcx(\.gz)?$/i.test(fileName) || /\.gpx(\.gz)?$/i.test(fileName)) return err('XML_INVALID');
     if (/\.fit(\.gz)?$/i.test(fileName)) return err('CORRUPT_HEADER');
     return err('UNSUPPORTED_FORMAT');
   } catch {

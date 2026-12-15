@@ -519,18 +519,25 @@ function buildRecovery(session: NormalizedSession, p: Prepared): CurveSummary['h
   };
   if (post < K.RECOVERY_SEC) return { dropBpm: null, status: 'insufficient_post_peak', hrAt60: null, ...base };
   const target = peakSample.elapsedSec + K.RECOVERY_SEC;
-  const vals: number[] = [];
+  let vals: number[] = [];
   for (let i = pi; i < p.n; i++) {
     const e = p.s[i].elapsedSec;
     if (e > target + K.RECOVERY_WINDOW_HALF_SEC) break;
     if (Math.abs(e - target) <= K.RECOVERY_WINDOW_HALF_SEC && p.s[i].hr !== null) vals.push(p.s[i].hr as number);
+  }
+  if (!vals.length && p.n > 1 && p.totalMoving / p.n > 2.5) {
+    for (let i = pi; i < p.n; i++) {
+      const e = p.s[i].elapsedSec;
+      if (e > target + 10) break;
+      if (Math.abs(e - target) <= 10 && p.s[i].hr !== null) vals.push(p.s[i].hr as number);
+    }
   }
   if (!vals.length) return { dropBpm: null, status: 'insufficient_post_peak', hrAt60: null, ...base };
   const at60 = vals.reduce((a, b) => a + b, 0) / vals.length;
   return { dropBpm: r0(value - at60), status: 'ok', hrAt60: r0(at60), ...base };
 }
 
-/** 5 s centred time-based rolling mean of hr; returns earliest max. */
+/** 5 s centred time-based rolling mean of hr (with coarse-rate neighbour fallback); returns earliest max. */
 function peakIndex(p: Prepared): { i: number; value: number } | null {
   let best: { i: number; value: number } | null = null;
   const half = (K.PEAK_SMOOTH_SEC / 2) * 1000;
@@ -543,14 +550,27 @@ function peakIndex(p: Prepared): { i: number; value: number } | null {
     while (hi + 1 < p.n && p.s[hi + 1].timestamp <= t + half) hi++;
     let sum = 0;
     let c = 0;
-    for (let j = lo; j <= hi; j++) {
-      const h = p.s[j].hr;
-      if (h !== null) {
-        sum += h;
-        c++;
+    if (hi - lo + 1 >= 3) {
+      for (let j = lo; j <= hi; j++) {
+        const h = p.s[j].hr;
+        if (h !== null) {
+          sum += h;
+          c++;
+        }
       }
+      if (c < 3) continue;
+    } else {
+      for (let j = Math.max(0, i - 1); j <= Math.min(p.n - 1, i + 1); j++) {
+        if (p.s[j].segment !== p.s[i].segment) continue;
+        if (Math.abs(p.s[j].timestamp - t) > 15000) continue;
+        const h = p.s[j].hr;
+        if (h !== null) {
+          sum += h;
+          c++;
+        }
+      }
+      if (c < 2) continue;
     }
-    if (c < 3) continue;
     const v = sum / c;
     if (best === null || v > best.value) best = { i, value: v };
   }
@@ -569,7 +589,8 @@ export function buildCurveSummary(session: NormalizedSession): CurveSummary {
   const recovery = buildRecovery(session, p);
 
   const dist = m.totalDistanceM;
-  const avgPace = dist !== null && dist > 0 && p.totalMoving > 0 ? p.totalMoving / 60 / (dist / 1000) : null;
+  const rawAvgPace = dist !== null && dist >= 50 && p.totalMoving > 0 ? p.totalMoving / 60 / (dist / 1000) : null;
+  const avgPace = rawAvgPace !== null && rawAvgPace <= 30 ? rawAvgPace : null;
   const avgHr = wmean(p, all, (i) => p.s[i].hr);
   const avgCad = wmean(p, all, (i) => p.s[i].cadenceSpm);
   let maxHr: number | null = null;

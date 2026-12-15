@@ -23,6 +23,8 @@ describe('driveActivityFiles', () => {
   it('classifies activity names strictly by extension', () => {
     expect(classifyActivityName('run.FIT')).toEqual({ format: 'fit', gzipped: false });
     expect(classifyActivityName('run.tcx.gz')).toEqual({ format: 'tcx', gzipped: true });
+    expect(classifyActivityName('morning.gpx')).toEqual({ format: 'gpx', gzipped: false });
+    expect(classifyActivityName('trail.GPX.GZ')).toEqual({ format: 'gpx', gzipped: true });
     expect(classifyActivityName('profile.fitness.pdf')).toBeNull();
   });
 

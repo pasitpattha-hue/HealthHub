@@ -483,7 +483,7 @@ object CurveFeatureEngine {
 
     private class Peak(val i: Int, val value: Double)
 
-    /** 5 s centred time-based rolling mean of hr; returns earliest max. */
+    /** 5 s centred time-based rolling mean of hr (with coarse-rate neighbour fallback); returns earliest max. */
     private fun peakIndex(p: Prepared): Peak? {
         var best: Peak? = null
         val half = CURVE_CONSTANTS.PEAK_SMOOTH_SEC / 2.0 * 1000
@@ -496,11 +496,21 @@ object CurveFeatureEngine {
             while (hi + 1 < p.n && p.s[hi + 1].timestampMs <= t + half) hi++
             var sum = 0.0
             var c = 0
-            for (j in lo..hi) {
-                val h = p.s[j].hr
-                if (h != null) { sum += h; c++ }
+            if (hi - lo + 1 >= 3) {
+                for (j in lo..hi) {
+                    val h = p.s[j].hr
+                    if (h != null) { sum += h; c++ }
+                }
+                if (c < 3) continue
+            } else {
+                for (j in max(0, i - 1)..min(p.n - 1, i + 1)) {
+                    if (p.s[j].segment != p.s[i].segment) continue
+                    if (abs(p.s[j].timestampMs - t) > 15000L) continue
+                    val h = p.s[j].hr
+                    if (h != null) { sum += h; c++ }
+                }
+                if (c < 2) continue
             }
-            if (c < 3) continue
             val v = sum / c
             if (best == null || v > best.value) best = Peak(i, v)
         }
@@ -539,6 +549,14 @@ object CurveFeatureEngine {
             val h = p.s[i].hr
             if (abs(e - target) <= CURVE_CONSTANTS.RECOVERY_WINDOW_HALF_SEC && h != null) { sum += h; cnt++ }
         }
+        if (cnt == 0 && p.n > 1 && p.totalMoving / p.n > 2.5) {
+            for (i in pi until p.n) {
+                val e = p.s[i].elapsedSec
+                if (e > target + 10.0) break
+                val h = p.s[i].hr
+                if (abs(e - target) <= 10.0 && h != null) { sum += h; cnt++ }
+            }
+        }
         if (cnt == 0) {
             return HrRecoveryInfo(null, MetricStatus.INSUFFICIENT_POST_PEAK, peakHr, peakAt, null, postI)
         }
@@ -558,7 +576,8 @@ object CurveFeatureEngine {
         val recovery = buildRecovery(session, p)
 
         val dist = m.totalDistanceM
-        val avgPace = if (dist != null && dist > 0 && p.totalMoving > 0) p.totalMoving / 60 / (dist / 1000) else null
+        val rawAvgPace = if (dist != null && dist >= 50 && p.totalMoving > 0) p.totalMoving / 60 / (dist / 1000) else null
+        val avgPace = if (rawAvgPace != null && rawAvgPace <= 30) rawAvgPace else null
         val avgHr = wmean(p, all) { p.s[it].hr?.toDouble() }
         val avgCad = wmean(p, all) { p.s[it].cadenceSpm?.toDouble() }
         var maxHr: Int? = null

@@ -48,6 +48,10 @@ export interface HealthHubDriveAppConfig {
   geminiModel?: string;
   googleClientId?: string;
   githubReadToken?: string;
+  stravaClientId?: string;
+  stravaClientSecret?: string;
+  stravaRefreshToken?: string;
+  stravaAthleteName?: string;
 }
 
 export class GoogleAuthExpiredError extends Error {
@@ -85,6 +89,18 @@ export function parseDriveConfigPayload(raw: string): HealthHubDriveAppConfig | 
         : {}),
       ...(typeof obj.githubReadToken === 'string' && obj.githubReadToken.trim()
         ? { githubReadToken: obj.githubReadToken.trim() }
+        : {}),
+      ...(typeof obj.stravaClientId === 'string' && obj.stravaClientId.trim()
+        ? { stravaClientId: obj.stravaClientId.trim() }
+        : {}),
+      ...(typeof obj.stravaClientSecret === 'string' && obj.stravaClientSecret.trim()
+        ? { stravaClientSecret: obj.stravaClientSecret.trim() }
+        : {}),
+      ...(typeof obj.stravaRefreshToken === 'string' && obj.stravaRefreshToken.trim()
+        ? { stravaRefreshToken: obj.stravaRefreshToken.trim() }
+        : {}),
+      ...(typeof obj.stravaAthleteName === 'string' && obj.stravaAthleteName.trim()
+        ? { stravaAthleteName: obj.stravaAthleteName.trim() }
         : {}),
     };
   } catch {
@@ -570,6 +586,37 @@ export async function syncHealthHubViaDirectDrive(params: {
         ) {
           localStorage.setItem('healthhub_github_token', appCfg.config.githubReadToken);
         }
+        if (appCfg.config.stravaClientId && appCfg.config.stravaClientSecret && appCfg.config.stravaRefreshToken) {
+          const existingRaw = localStorage.getItem('healthhub_strava_auth_v1');
+          let existingRefresh = '';
+          try {
+            existingRefresh = existingRaw ? String(JSON.parse(existingRaw)?.refreshToken || '') : '';
+          } catch {
+            existingRefresh = '';
+          }
+          if (preferDriveRestore || !existingRefresh) {
+            let prevObj: Record<string, unknown> = {};
+            try {
+              prevObj = existingRaw ? (JSON.parse(existingRaw) as Record<string, unknown>) : {};
+            } catch {
+              prevObj = {};
+            }
+            const nextStrava = {
+              ...prevObj,
+              clientId: appCfg.config.stravaClientId,
+              clientSecret: appCfg.config.stravaClientSecret,
+              refreshToken: appCfg.config.stravaRefreshToken,
+              ...(appCfg.config.stravaAthleteName ? { athleteName: appCfg.config.stravaAthleteName } : {}),
+            };
+            localStorage.setItem('healthhub_strava_auth_v1', JSON.stringify(nextStrava));
+            void window?.HealthHubDesktop?.writePrivateAuth?.({
+              stravaClientId: appCfg.config.stravaClientId,
+              stravaClientSecret: appCfg.config.stravaClientSecret,
+              stravaRefreshToken: appCfg.config.stravaRefreshToken,
+              ...(appCfg.config.stravaAthleteName ? { stravaAthleteName: appCfg.config.stravaAthleteName } : {}),
+            });
+          }
+        }
       }
     } catch {
       // Ignore storage access errors
@@ -604,6 +651,18 @@ export async function syncHealthHubViaDirectDrive(params: {
     const geminiModel = lsGet('healthhub_gemini_model_v1');
     const googleClientId = lsGet('healthhub_google_client_id');
     const githubReadToken = lsGet('healthhub_github_token');
+    let stravaObj: {
+      clientId?: string;
+      clientSecret?: string;
+      refreshToken?: string;
+      athleteName?: string;
+    } = {};
+    try {
+      const rawStrava = lsGet('healthhub_strava_auth_v1');
+      if (rawStrava) stravaObj = JSON.parse(rawStrava) as typeof stravaObj;
+    } catch {
+      stravaObj = {};
+    }
 
     await saveDriveAppConfig(accessToken, {
       schemaVersion: 1,
@@ -616,6 +675,10 @@ export async function syncHealthHubViaDirectDrive(params: {
       ...(geminiModel ? { geminiModel } : {}),
       ...(googleClientId ? { googleClientId } : {}),
       ...(githubReadToken ? { githubReadToken } : {}),
+      ...(stravaObj.clientId?.trim() ? { stravaClientId: stravaObj.clientId.trim() } : {}),
+      ...(stravaObj.clientSecret?.trim() ? { stravaClientSecret: stravaObj.clientSecret.trim() } : {}),
+      ...(stravaObj.refreshToken?.trim() ? { stravaRefreshToken: stravaObj.refreshToken.trim() } : {}),
+      ...(stravaObj.athleteName?.trim() ? { stravaAthleteName: stravaObj.athleteName.trim() } : {}),
     });
   } catch {
     // non-fatal config backup error
@@ -627,4 +690,42 @@ export async function syncHealthHubViaDirectDrive(params: {
     restoredActiveYear: targetYear,
     tablesByTab: pulled.tablesByTab,
   };
+}
+
+export async function backupStravaConfigToDrive(accessToken: string): Promise<boolean> {
+  try {
+    let rawStrava = '';
+    if (typeof localStorage !== 'undefined') {
+      rawStrava = (localStorage.getItem('healthhub_strava_auth_v1') || '').trim();
+    }
+    if (!rawStrava) return false;
+    const strava = JSON.parse(rawStrava) as {
+      clientId?: string;
+      clientSecret?: string;
+      refreshToken?: string;
+      athleteName?: string;
+    };
+    if (!strava.clientId?.trim() || !strava.clientSecret?.trim() || !strava.refreshToken?.trim()) return false;
+    const existing = await readDriveAppConfig(accessToken);
+    const base: HealthHubDriveAppConfig = existing?.config ?? {
+      schemaVersion: 1,
+      spreadsheetId:
+        (typeof localStorage !== 'undefined' && localStorage.getItem('healthhub_sheet_id')) || DEFAULT_SPREADSHEET_ID,
+      gasUrl: (typeof localStorage !== 'undefined' && localStorage.getItem('healthhub_gas_url')) || '',
+      activeYear: 2026,
+      updatedAt: new Date().toISOString(),
+      updatedBy: 'desktop',
+    };
+    return await saveDriveAppConfig(accessToken, {
+      ...base,
+      updatedAt: new Date().toISOString(),
+      updatedBy: 'desktop',
+      stravaClientId: strava.clientId.trim(),
+      stravaClientSecret: strava.clientSecret.trim(),
+      stravaRefreshToken: strava.refreshToken.trim(),
+      ...(strava.athleteName?.trim() ? { stravaAthleteName: strava.athleteName.trim() } : {}),
+    });
+  } catch {
+    return false;
+  }
 }

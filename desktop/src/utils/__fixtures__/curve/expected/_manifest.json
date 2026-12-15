@@ -135,6 +135,28 @@
       "CADENCE_DOUBLED"
     ]
   },
+  "huawei_multirate_trail": {
+    "file": "huawei_multirate_trail.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED",
+      "DISTANCE_DERIVED_FROM_GPS",
+      "SPEED_DERIVED_FROM_DISTANCE"
+    ]
+  },
+  "healthsync_5s_indoor": {
+    "file": "healthsync_5s_indoor.fit",
+    "ok": true,
+    "warnings": []
+  },
+  "gpx_trail_run": {
+    "file": "gpx_trail_run.gpx",
+    "ok": true,
+    "warnings": [
+      "DISTANCE_DERIVED_FROM_GPS",
+      "SPEED_DERIVED_FROM_DISTANCE"
+    ]
+  },
   "garbage": {
     "file": "garbage.bin",
     "ok": false,

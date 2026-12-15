@@ -79,6 +79,8 @@ import com.example.data.remote.GoogleAuthRequestResult
 import com.example.data.remote.HealthHubGoogleAuthManager
 import com.example.data.remote.HealthHubOtaUpdater
 import com.example.data.remote.OtaReleaseInfo
+import com.example.data.remote.StravaCredentials
+import com.example.data.remote.StravaCurveClient
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
@@ -147,6 +149,11 @@ fun SettingsDialog(
         mutableStateOf(currentGeminiModel.ifBlank { GeminiService.DEFAULT_GEMINI_MODEL })
     }
     var showApiKey by remember { mutableStateOf(false) }
+    val initialStrava = remember { StravaCurveClient.readCredentials(context) }
+    var stravaClientIdInput by remember { mutableStateOf(initialStrava.clientId) }
+    var stravaSecretInput by remember { mutableStateOf(initialStrava.clientSecret) }
+    var stravaRefreshInput by remember { mutableStateOf(initialStrava.refreshToken) }
+    var stravaShowSecret by remember { mutableStateOf(false) }
     val autoCollapse = shouldAutoCollapseAdvancedSettings(googleSignedIn, currentSpreadsheetId)
     var showAdvanced by remember(googleSignedIn, currentSpreadsheetId) {
         mutableStateOf(!autoCollapse)
@@ -988,6 +995,81 @@ fun SettingsDialog(
                                     )
                                 }
 
+                                // Strava Direct Sync API v3 (Auto-restored from Drive appDataFolder when signed in)
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = tr("Strava Direct Sync (API v3)", "Strava Direct Sync (API v3)"),
+                                            color = TextSecondary,
+                                            fontFamily = ChillaxRoundedDisplayFamily,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        CrystalPill(
+                                            text = if (stravaClientIdInput.isNotBlank() && stravaSecretInput.isNotBlank() && stravaRefreshInput.isNotBlank()) {
+                                                tr("พร้อมซิงก์", "Ready")
+                                            } else {
+                                                tr("ยังไม่ตั้งค่า", "Not Set")
+                                            },
+                                            accentColor = if (stravaClientIdInput.isNotBlank() && stravaSecretInput.isNotBlank() && stravaRefreshInput.isNotBlank()) EmeraldMist else WarmChampagne
+                                        )
+                                    }
+                                    OutlinedTextField(
+                                        value = stravaClientIdInput,
+                                        onValueChange = { stravaClientIdInput = it },
+                                        placeholder = { Text("Strava Client ID", color = TextTertiary, fontSize = 12.sp) },
+                                        modifier = Modifier.fillMaxWidth().testTag("settings_strava_client_id"),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = fieldColors
+                                    )
+                                    OutlinedTextField(
+                                        value = stravaSecretInput,
+                                        onValueChange = { stravaSecretInput = it },
+                                        placeholder = { Text("Strava Client Secret", color = TextTertiary, fontSize = 12.sp) },
+                                        visualTransformation = if (stravaShowSecret) VisualTransformation.None else PasswordVisualTransformation(),
+                                        trailingIcon = {
+                                            IconButton(
+                                                onClick = { stravaShowSecret = !stravaShowSecret },
+                                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (stravaShowSecret) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                                    contentDescription = tr("สลับการแสดงคีย์", "Toggle key visibility"),
+                                                    tint = TextSecondary
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth().testTag("settings_strava_client_secret"),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = fieldColors
+                                    )
+                                    OutlinedTextField(
+                                        value = stravaRefreshInput,
+                                        onValueChange = { stravaRefreshInput = it },
+                                        placeholder = { Text("Strava Refresh Token", color = TextTertiary, fontSize = 12.sp) },
+                                        visualTransformation = if (stravaShowSecret) VisualTransformation.None else PasswordVisualTransformation(),
+                                        modifier = Modifier.fillMaxWidth().testTag("settings_strava_refresh_token"),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = fieldColors
+                                    )
+                                    Text(
+                                        text = tr(
+                                            "หมายเหตุ: Strava เปิดให้สร้าง API Key เฉพาะบัญชี Subscriber บัญชีฟรีใช้ Health Sync → Google Drive หรือเปิดไฟล์ Export Original (.fit) ได้ครบทุกค่า",
+                                            "Note: Strava restricts API keys to Subscribers. Free accounts can use Health Sync -> Google Drive or Export Original (.fit)."
+                                        ),
+                                        color = TextTertiary,
+                                        fontFamily = OutfitBodyFamily,
+                                        fontSize = 10.sp
+                                    )
+                                }
+
                                 // Backup & Yearly Rollover
                                 val nextYear = activeYear + 1
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1051,6 +1133,19 @@ fun SettingsDialog(
                         onClick = {
                             onSaveConfig(sheetIdInput, webhookUrlInput)
                             onSaveAiConfig(geminiKeyInput, geminiModelInput)
+                            if (stravaClientIdInput.isNotBlank() && stravaSecretInput.isNotBlank() && stravaRefreshInput.isNotBlank()) {
+                                StravaCurveClient.saveCredentials(
+                                    context,
+                                    StravaCredentials(
+                                        clientId = stravaClientIdInput.trim(),
+                                        clientSecret = stravaSecretInput.trim(),
+                                        refreshToken = stravaRefreshInput.trim(),
+                                        athleteName = initialStrava.athleteName
+                                    )
+                                )
+                            } else if (stravaClientIdInput.isBlank() && stravaSecretInput.isBlank() && stravaRefreshInput.isBlank()) {
+                                StravaCurveClient.clearCredentials(context)
+                            }
                             onSaveUrl?.invoke(webhookUrlInput)
                             onDismiss()
                         },

@@ -41,6 +41,7 @@ import com.example.data.local.SleepEntity
 import com.example.data.local.WorkoutEntity
 import com.example.data.health.DriveActivityFile
 import com.example.data.model.DailySummary
+import com.example.data.remote.StravaActivityItem
 import com.example.domain.curve.CurveMatching
 import com.example.ui.viewmodel.WorkoutCurveUiState
 import com.example.ui.components.CrystalButton
@@ -79,7 +80,10 @@ fun InsightsScreen(
     curveState: WorkoutCurveUiState = WorkoutCurveUiState(),
     onSyncCurve: () -> Unit = {},
     onSelectCurveFile: (DriveActivityFile) -> Unit = {},
-    onReanalyzeCurve: () -> Unit = {}
+    onReanalyzeCurve: () -> Unit = {},
+    onSyncStrava: () -> Unit = {},
+    onSelectStravaActivity: (StravaActivityItem) -> Unit = {},
+    onPickLocalCurveUri: (android.net.Uri, String?) -> Unit = { _, _ -> }
 ) {
     var activeLabTab by remember { mutableIntStateOf(0) }
     val recent7 = dailySummaries.take(7)
@@ -175,7 +179,10 @@ fun InsightsScreen(
                     curveState = curveState,
                     onSyncCurve = onSyncCurve,
                     onSelectCurveFile = onSelectCurveFile,
-                    onReanalyzeCurve = onReanalyzeCurve
+                    onReanalyzeCurve = onReanalyzeCurve,
+                    onSyncStrava = onSyncStrava,
+                    onSelectStravaActivity = onSelectStravaActivity,
+                    onPickLocalCurveUri = onPickLocalCurveUri
                 )
                 1 -> BodyCompPostureTab(bodyComps = bodyComps)
                 else -> SleepRecoveryTab(sleepRecords = sleepRecords)
@@ -200,7 +207,10 @@ private fun WorkoutBiomechanicsTab(
     curveState: WorkoutCurveUiState,
     onSyncCurve: () -> Unit,
     onSelectCurveFile: (DriveActivityFile) -> Unit,
-    onReanalyzeCurve: () -> Unit
+    onReanalyzeCurve: () -> Unit,
+    onSyncStrava: () -> Unit,
+    onSelectStravaActivity: (StravaActivityItem) -> Unit,
+    onPickLocalCurveUri: (android.net.Uri, String?) -> Unit
 ) {
     val totalKm = workouts.sumOf { it.distanceKm }
     val totalElev = workouts.sumOf { it.elevationDPlus }
@@ -241,7 +251,10 @@ private fun WorkoutBiomechanicsTab(
             state = curveState,
             onSync = onSyncCurve,
             onSelectFile = onSelectCurveFile,
-            onReanalyze = onReanalyzeCurve
+            onReanalyze = onReanalyzeCurve,
+            onSyncStrava = onSyncStrava,
+            onSelectStravaActivity = onSelectStravaActivity,
+            onPickLocalUri = onPickLocalCurveUri
         )
 
         CrystalSurfaceWell(modifier = Modifier.fillMaxWidth()) {

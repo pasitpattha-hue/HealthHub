@@ -16,7 +16,17 @@ import { getActiveGoogleAccessToken } from '../../services/googleDriveAuth';
 import { GoogleAuthExpiredError } from '../../services/googleSheetsDirectSync';
 import { getGeminiApiKey, requestCurveCritique } from '../../services/geminiCurveCoach';
 import type { CurveCritiqueFallbackReason } from '../../services/geminiCurveCoach';
+import {
+  ensureStravaCredentialsReady,
+  fetchStravaActivitySession,
+  isStravaConfigured,
+  listStravaActivities,
+  StravaAuthError,
+  StravaNotConfiguredError,
+} from '../../services/stravaService';
+import type { StravaActivityItem } from '../../services/stravaService';
 import { ACTIVITY_ERROR_MESSAGES_TH, MAX_ACTIVITY_BYTES } from '../../utils/activity';
+import { buildCurveSummary, CURVE_CONSTANTS, downsampleForChart } from '../../utils/curveEngine';
 import { processActivityInBackground } from '../../utils/activity/background';
 import { WorkoutCurveBadges, WorkoutCurveSplits, WorkoutCurveTerrain } from './WorkoutCurveBadges';
 import { WorkoutCurveChart } from './WorkoutCurveChart';
@@ -40,7 +50,7 @@ interface Props {
 
 interface Loaded {
   key: string;
-  source: 'drive' | 'local';
+  source: 'drive' | 'local' | 'strava';
   fileName: string;
   summary: CurveSummary;
   chart: ChartPoint[] | null;
@@ -48,10 +58,10 @@ interface Loaded {
   critique: CurveCritique | null;
 }
 
-type Phase = 'idle' | 'listing' | 'downloading' | 'parsing';
-type AuthIssue = 'required' | 'expired' | 'permission' | null;
+type Phase = 'idle' | 'listing' | 'downloading' | 'parsing' | 'strava-listing' | 'strava-loading';
+type AuthIssue = 'required' | 'expired' | 'permission' | 'strava-required' | null;
 
-const ACCEPT = '.fit,.tcx,.gz,.fit.gz,.tcx.gz';
+const ACCEPT = '.fit,.tcx,.gpx,.gz,.fit.gz,.tcx.gz,.gpx.gz';
 const BANNER_AMBER = 'crystal-well rounded-xl p-3 border border-amber-400/30 text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2';
 
 export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, requested, onCacheChanged }: Props) {
@@ -61,6 +71,7 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
   const [authIssue, setAuthIssue] = useState<AuthIssue>(null);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState<DriveActivityPage | null>(null);
+  const [stravaList, setStravaList] = useState<StravaActivityItem[] | null>(null);
   const [emptyFolder, setEmptyFolder] = useState(false);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [critiqueLoading, setCritiqueLoading] = useState(false);
@@ -254,6 +265,86 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
     [processBytes, showLoaded, withDriveToken],
   );
 
+  const loadStravaList = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setExpanded(true);
+    setError(null);
+    setAuthIssue(null);
+    setPhase('strava-listing');
+    try {
+      const ready = await ensureStravaCredentialsReady();
+      if (reqSeqRef.current !== seq) return;
+      if (!ready) {
+        setAuthIssue('strava-required');
+        setPhase('idle');
+        return;
+      }
+      const items = await listStravaActivities(1, 30, ctrl.signal);
+      if (reqSeqRef.current !== seq) return;
+      setStravaList(items);
+    } catch (e) {
+      if (reqSeqRef.current !== seq) return;
+      if (e instanceof DOMException && e.name === 'AbortError') return;
+      if (e instanceof StravaNotConfiguredError || e instanceof StravaAuthError) {
+        setAuthIssue('strava-required');
+        setError(e.message);
+      } else {
+        setError(e instanceof Error ? e.message : 'ดึงข้อมูลจาก Strava ไม่สำเร็จ');
+      }
+    } finally {
+      if (reqSeqRef.current === seq) setPhase('idle');
+    }
+  }, []);
+
+  const pickStravaActivity = useCallback(
+    async (item: StravaActivityItem) => {
+      const seq = ++reqSeqRef.current;
+      abortRef.current?.abort();
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      setFileLabel(item.name);
+      setError(null);
+      setAuthIssue(null);
+      const key = `strava:${item.id}`;
+      const cached = getCurveCacheEntry(key);
+      if (cached && cached.chart) {
+        setPhase('idle');
+        showLoaded({ key, source: 'strava', fileName: item.name, summary: cached.summary, chart: cached.chart, warnings: [], critique: cached.critique });
+        return;
+      }
+      setPhase('strava-loading');
+      try {
+        const res = await fetchStravaActivitySession(item, ctrl.signal);
+        if (ctrl.signal.aborted || reqSeqRef.current !== seq) return;
+        if (!res.ok) {
+          setError(res.messageTh);
+          return;
+        }
+        const summary = buildCurveSummary(res.session);
+        const chart = downsampleForChart(res.session, CURVE_CONSTANTS.CHART_MAX_POINTS_DESKTOP);
+        const prevCritique = getCurveCacheEntry(key)?.critique ?? null;
+        putCurveCacheEntry({ key, summary, chart, critique: prevCritique });
+        onCacheChanged?.();
+        showLoaded({ key, source: 'strava', fileName: item.name, summary, chart, warnings: res.session.warnings, critique: prevCritique });
+      } catch (e) {
+        if (reqSeqRef.current !== seq) return;
+        if (e instanceof DOMException && e.name === 'AbortError') return;
+        if (e instanceof StravaNotConfiguredError || e instanceof StravaAuthError) {
+          setAuthIssue('strava-required');
+          setError(e.message);
+        } else {
+          setError(e instanceof Error ? e.message : 'โหลดกราฟจาก Strava ไม่สำเร็จ');
+        }
+      } finally {
+        if (reqSeqRef.current === seq) setPhase('idle');
+      }
+    },
+    [onCacheChanged, showLoaded],
+  );
+
   // open a cached curve requested by a table chip
   useEffect(() => {
     if (!requested) return;
@@ -265,10 +356,11 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
       return;
     }
     const isDrive = entry.key.startsWith('drive:');
+    const isStrava = entry.key.startsWith('strava:');
     showLoaded({
       key: entry.key,
-      source: isDrive ? 'drive' : 'local',
-      fileName: isDrive ? 'Google Drive' : 'ไฟล์ในเครื่อง',
+      source: isStrava ? 'strava' : isDrive ? 'drive' : 'local',
+      fileName: isStrava ? 'Strava' : isDrive ? 'Google Drive' : 'ไฟล์ในเครื่อง',
       summary: entry.summary,
       chart: entry.chart,
       warnings: [],
@@ -296,6 +388,7 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
   };
 
   const hasKey = getGeminiApiKey() !== '';
+  const stravaReady = isStravaConfigured();
   const folderName = getHealthSyncFolderName();
   const summary = loaded?.summary ?? null;
   const warnings = summary && loaded ? visibleWarnings(loaded.warnings, summary.flags) : [];
@@ -322,7 +415,7 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
       {hiddenInput}
       {dragOver && (
         <div className="absolute inset-0 z-10 rounded-2xl border-2 border-dashed border-emerald-400 bg-emerald-500/10 flex items-center justify-center text-sm font-bold text-emerald-300 pointer-events-none">
-          {loaded ? 'ปล่อยไฟล์เพื่อสลับดูกราฟนี้' : 'ปล่อยไฟล์เพื่อวิเคราะห์กราฟ (.fit, .tcx, .fit.gz, .tcx.gz)'}
+          {loaded ? 'ปล่อยไฟล์เพื่อสลับดูกราฟนี้' : 'ปล่อยไฟล์เพื่อวิเคราะห์กราฟ (.fit, .tcx, .gpx, .gz)'}
         </div>
       )}
 
@@ -337,7 +430,7 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
                     {loaded.fileName} • {fmtBangkok(summary.session.startIso)}
                   </h3>
                   <p className="text-[11px] text-slate-400 tabular-nums">
-                    {loaded.source === 'drive' ? 'Drive' : 'ในเครื่อง'}
+                    {loaded.source === 'strava' ? 'Strava' : loaded.source === 'drive' ? 'Drive' : 'ในเครื่อง'}
                     {summary.session.distM !== null ? ` • ${(summary.session.distM / 1000).toFixed(2)} km` : ''} • {fmtDuration(summary.session.movingSec)}
                     {summary.session.gainM !== null ? ` • +${summary.session.gainM}m` : ''}
                   </p>
@@ -345,7 +438,7 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
               ) : (
                 <>
                   <h3 className="text-sm font-bold text-white">Workout Curve Intelligence (.fit / .tcx)</h3>
-                  <p className="text-[11px] text-slate-400">วิเคราะห์กราฟเพซ หัวใจ รอบขา ความชัน และโค้ช AI จากไฟล์ Health Sync</p>
+                  <p className="text-[11px] text-slate-400">วิเคราะห์กราฟเพซ หัวใจ รอบขา ความชัน และโค้ช AI จาก Health Sync (.fit/.tcx/.gpx) หรือ Strava</p>
                 </>
               )}
             </div>
@@ -355,10 +448,19 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
               type="button"
               onClick={() => void loadList()}
               disabled={busy}
-              className="crystal-btn-primary rounded-xl px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              className={`${stravaReady ? 'crystal-btn-ghost' : 'crystal-btn-primary'} rounded-xl px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60`}
             >
               {phase === 'listing' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <CloudDownload className="w-3.5 h-3.5" aria-hidden="true" />}
               Sync .fit/.tcx จาก Drive
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadStravaList()}
+              disabled={busy}
+              className={`${stravaReady ? 'crystal-btn-primary' : 'crystal-btn-ghost'} rounded-xl px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60`}
+            >
+              {phase === 'strava-listing' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Activity className="w-3.5 h-3.5" aria-hidden="true" />}
+              Sync จาก Strava
             </button>
             <button type="button" onClick={pickLocal} disabled={busy} className="crystal-btn-ghost rounded-xl px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60">
               <Upload className="w-3.5 h-3.5" aria-hidden="true" />
@@ -412,6 +514,18 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
                 )}
               </div>
             )}
+            {authIssue === 'strava-required' && (
+              <div className={BANNER_AMBER} role="alert">
+                <span>
+                  ยังไม่ได้ตั้งค่า Strava API (Strava เปิดให้สร้าง API Key เฉพาะบัญชี Subscriber — บัญชีฟรีใช้ปุ่ม Sync จาก Drive ผ่าน Health Sync หรือกด Export Original (.fit) จากเว็บ Strava มาวางได้เลย)
+                </span>
+                {onOpenSettings && (
+                  <button type="button" onClick={onOpenSettings} className="crystal-btn-primary rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer">
+                    ตั้งค่า Strava
+                  </button>
+                )}
+              </div>
+            )}
             {error && (
               <div className="bg-rose-500/10 border border-rose-400/35 text-rose-200 rounded-xl p-3 text-xs flex items-start gap-2" role="alert">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
@@ -422,12 +536,63 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
               </div>
             )}
 
-            {phase === 'listing' && (
+            {(phase === 'listing' || phase === 'strava-listing') && (
               <div className="space-y-2 animate-pulse" aria-live="polite">
-                <p className="text-[11px] text-slate-400">กำลังค้นหาไฟล์ .fit/.tcx บน Google Drive...</p>
+                <p className="text-[11px] text-slate-400">
+                  {phase === 'strava-listing' ? 'กำลังดึงรายการกิจกรรมจาก Strava...' : 'กำลังค้นหาไฟล์ .fit/.tcx บน Google Drive...'}
+                </p>
                 <div className="h-8 rounded-xl bg-slate-500/15" />
                 <div className="h-8 rounded-xl bg-slate-500/15" />
                 <div className="h-8 rounded-xl bg-slate-500/15" />
+              </div>
+            )}
+
+            {stravaList && stravaList.length > 0 && (
+              <div className="crystal-well rounded-2xl overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b border-slate-500/15">
+                  <div className="flex items-center gap-2 text-xs font-bold text-white">
+                    <span>กิจกรรมล่าสุดจาก Strava</span>
+                    <span className="text-[10px] text-slate-400 font-normal">{stravaList.length} รายการ</span>
+                  </div>
+                  <button type="button" onClick={() => void loadStravaList()} disabled={busy} className="crystal-btn-ghost rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-60">
+                    รีเฟรช
+                  </button>
+                </div>
+                <ul className="max-h-56 overflow-y-auto divide-y divide-slate-500/10">
+                  {stravaList.map((a) => {
+                    const key = `strava:${a.id}`;
+                    const active = loaded?.key === key;
+                    return (
+                      <li key={a.id}>
+                        <button
+                          type="button"
+                          onClick={() => void pickStravaActivity(a)}
+                          className={`w-full text-left px-3.5 py-2 flex items-center gap-2 text-xs transition cursor-pointer ${
+                            active ? 'bg-orange-500/10 border-l-2 border-orange-400' : 'hover:bg-slate-500/10'
+                          }`}
+                        >
+                          <span className="flex-1 truncate text-slate-100" title={a.name}>
+                            {a.name}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-orange-400/15 text-orange-300">
+                            {a.sportType}
+                          </span>
+                          <span className="text-[10px] text-slate-400 tabular-nums whitespace-nowrap">
+                            {(a.distanceM / 1000).toFixed(2)} km • {fmtDuration(a.movingTimeSec)}
+                            {a.elevationGainM > 0 ? ` • +${Math.round(a.elevationGainM)}m` : ''}
+                          </span>
+                          <span className="text-[10px] text-slate-400 tabular-nums whitespace-nowrap">{fmtBangkok(a.startDateIso)}</span>
+                          {hasCurveCacheEntry(key) && (
+                            <span className="flex items-center gap-1 text-[9px] text-emerald-300">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                              แคชแล้ว
+                            </span>
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
               </div>
             )}
 
@@ -513,9 +678,15 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
               </div>
             )}
 
-            {(phase === 'downloading' || phase === 'parsing') && (
+            {(phase === 'downloading' || phase === 'parsing' || phase === 'strava-loading') && (
               <div className="crystal-well rounded-2xl p-4 space-y-2" aria-live="polite">
-                <p className="text-[11px] text-slate-300">{phase === 'downloading' ? `กำลังดาวน์โหลด ${fileLabel}...` : 'กำลังประมวลผลข้อมูลรายวินาที...'}</p>
+                <p className="text-[11px] text-slate-300">
+                  {phase === 'strava-loading'
+                    ? `กำลังดึงข้อมูลรายวินาทีจาก Strava (${fileLabel})...`
+                    : phase === 'downloading'
+                      ? `กำลังดาวน์โหลด ${fileLabel}...`
+                      : 'กำลังประมวลผลข้อมูลรายวินาที...'}
+                </p>
                 <div className="h-1.5 rounded-full bg-slate-500/20 overflow-hidden">
                   <div className="h-full w-1/3 rounded-full bg-emerald-400/70 animate-pulse" />
                 </div>

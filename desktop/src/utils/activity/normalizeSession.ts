@@ -182,12 +182,13 @@ export function normalizeSession(raw: RawActivity, opts: NormalizeOptions): Acti
   // 3. cadence unit (before range validation so the 0..260 check sees spm)
   const rawCad = pts.map((p) => p.cadRpm).filter((v): v is number => v !== null && v > 0);
   const medCad = median(rawCad);
+  const alreadySpm = rawCad.length > 0 && rawCad.filter((v) => v > 130).length > rawCad.length * 0.05;
   let doubleCad = false;
   if (RUN_TYPE.includes(sport)) {
-    doubleCad = medCad !== null && medCad < 120;
+    doubleCad = medCad !== null && medCad < 120 && !alreadySpm;
     if (doubleCad) warnings.add('CADENCE_DOUBLED');
   } else if (FOOT_TYPE.includes(sport)) {
-    doubleCad = true;
+    doubleCad = !alreadySpm;
   }
 
   // 2. range validation
@@ -276,7 +277,9 @@ export function normalizeSession(raw: RawActivity, opts: NormalizeOptions): Acti
   const withDist = pts.filter((p) => p.distM !== null).length;
   const withSpeed = pts.filter((p) => p.speed !== null).length;
   const withGps = pts.filter((p) => p.lat !== null && p.lon !== null).length;
-  if (withDist < n * 0.2 && withGps >= n * 0.6 && withSpeed < n * 0.6) {
+
+  const computeGpsDist = (): number[] => {
+    const out = Array.from({ length: n }, () => 0);
     const EARTH_R = 6371000;
     const RAD = Math.PI / 180;
     let d = 0;
@@ -302,19 +305,79 @@ export function normalizeSession(raw: RawActivity, opts: NormalizeOptions): Acti
         }
         prevIdx = i;
       }
-      pts[i].distM = d;
+      out[i] = d;
     }
-    warnings.add('DISTANCE_DERIVED_FROM_GPS');
-  } else if (withDist < n * 0.2 && withSpeed >= n * 0.2) {
+    return out;
+  };
+
+  const computeSpeedDist = (): number[] => {
+    const out = Array.from({ length: n }, () => 0);
     let d = 0;
     for (let i = 0; i < n; i++) {
       if (i > 0 && segment[i] === segment[i - 1]) {
         const dt = Math.min((pts[i].tMs - pts[i - 1].tMs) / 1000, C.PAUSE_GAP_SEC);
         d += (pts[i].speed ?? 0) * dt;
       }
-      pts[i].distM = d;
+      out[i] = d;
     }
-    warnings.add('DISTANCE_DERIVED_FROM_SPEED');
+    return out;
+  };
+
+  let distReplaced = false;
+  if (withDist >= n * 0.2) {
+    let firstRecDist: number | null = null;
+    let lastRecDist: number | null = null;
+    let prevDistIdx = -1;
+    let impossibleJumpM = 0;
+    for (let i = 0; i < n; i++) {
+      const d = pts[i].distM;
+      if (d === null) continue;
+      if (firstRecDist === null) firstRecDist = d;
+      lastRecDist = d;
+      if (prevDistIdx >= 0) {
+        const dd = d - (pts[prevDistIdx].distM as number);
+        const dtSec = (pts[i].tMs - pts[prevDistIdx].tMs) / 1000;
+        const sameSeg = segment[i] === segment[prevDistIdx];
+        const maxStep = Math.max(dtSec, 1) * C.SPEED_MAX * 1.5;
+        if ((sameSeg && dd > Math.max(80, maxStep)) || (!sameSeg && dtSec <= 30 && dd > Math.max(250, maxStep))) {
+          impossibleJumpM += dd;
+        }
+      }
+      prevDistIdx = i;
+    }
+    const recSpan = firstRecDist !== null && lastRecDist !== null ? lastRecDist - firstRecDist : 0;
+    const hasImpossibleJumps = recSpan > 200 && impossibleJumpM > Math.max(250, recSpan * 0.1);
+    if (hasImpossibleJumps && withGps >= n * 0.6) {
+      const gpsDist = computeGpsDist();
+      const gpsTotal = gpsDist[n - 1];
+      if (gpsTotal >= 200 && (recSpan > gpsTotal * 1.5 || recSpan < gpsTotal * 0.4)) {
+        for (let i = 0; i < n; i++) pts[i].distM = gpsDist[i];
+        warnings.add('OUT_OF_RANGE_VALUES_DROPPED');
+        warnings.add('DISTANCE_DERIVED_FROM_GPS');
+        distReplaced = true;
+      }
+    } else if (hasImpossibleJumps && withGps < n * 0.6 && withSpeed >= n * 0.2) {
+      const speedDist = computeSpeedDist();
+      const speedTotal = speedDist[n - 1];
+      if (speedTotal >= 200 && (recSpan > speedTotal * 1.5 || recSpan < speedTotal * 0.4)) {
+        for (let i = 0; i < n; i++) pts[i].distM = speedDist[i];
+        warnings.add('OUT_OF_RANGE_VALUES_DROPPED');
+        warnings.add('DISTANCE_DERIVED_FROM_SPEED');
+        distReplaced = true;
+      }
+    }
+  }
+
+  if (!distReplaced) {
+    if (withDist < n * 0.2 && withGps >= n * 0.6 && withSpeed < n * 0.6) {
+      const gpsDist = computeGpsDist();
+      for (let i = 0; i < n; i++) pts[i].distM = gpsDist[i];
+      warnings.add('DISTANCE_DERIVED_FROM_GPS');
+    } else if (withDist < n * 0.2 && withSpeed >= n * 0.2) {
+      const speedDist = computeSpeedDist();
+      for (let i = 0; i < n; i++) pts[i].distM = speedDist[i];
+      warnings.add('DISTANCE_DERIVED_FROM_SPEED');
+    }
   }
 
   // 5. speed derivation (centred 5 s window)

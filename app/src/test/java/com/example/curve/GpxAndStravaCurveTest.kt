@@ -86,6 +86,35 @@ class GpxAndStravaCurveTest {
     }
 
     @Test
+    fun gpxParserMapsNumericHealthSyncTypeAndTrackNameWithoutDoublingSpm() {
+        val t0 = Instant.parse("2026-12-14T09:00:00Z").epochSecond
+        fun gpx(trkName: String, trkType: String, withMixedSpm: Boolean = false): ByteArray {
+            val pts = (0 until 90).joinToString("") { i ->
+                val lat = 13.199 + i * 0.00003
+                val iso = Instant.ofEpochSecond(t0 + i).toString()
+                val ext = if (withMixedSpm) {
+                    val cad = if (i < 66) 105 else 150
+                    """<extensions><gpxtpx:TrackPointExtension><gpxtpx:cad>$cad</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions>"""
+                } else ""
+                """<trkpt lat="$lat" lon="100.955"><ele>46.0</ele><time>$iso</time>$ext</trkpt>"""
+            }
+            return """<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1"><trk><name>$trkName</name><type>$trkType</type><trkseg>$pts</trkseg></trk></gpx>""".toByteArray(Charsets.UTF_8)
+        }
+
+        val runRes = ActivityFileParser.parse(gpx("RUNNING", "9", withMixedSpm = true), "hs_run.gpx", ActivitySource.LOCAL)
+        assertTrue(runRes is ActivityParseResult.Success)
+        val okRun = runRes as ActivityParseResult.Success
+        assertEquals(ActivitySport.RUNNING, okRun.session.meta.sport)
+        assertTrue("Expected no CADENCE_DOUBLED", !okRun.session.warnings.contains("CADENCE_DOUBLED"))
+        assertEquals(105, okRun.session.samples[10].cadenceSpm)
+        assertEquals(150, okRun.session.samples[80].cadenceSpm)
+
+        val walkRes = ActivityFileParser.parse(gpx("Morning Session", "10"), "hs_walk.gpx", ActivitySource.LOCAL)
+        assertTrue(walkRes is ActivityParseResult.Success)
+        assertEquals(ActivitySport.WALKING, (walkRes as ActivityParseResult.Success).session.meta.sport)
+    }
+
+    @Test
     fun stravaActivitiesAndStreamsConvertToValidCurveSummary() {
         val activitiesJson = """
             [

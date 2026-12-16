@@ -1,3 +1,4 @@
+import { mapSportLabel } from './normalizeSession';
 import {
   parseXmlDocStrict,
   xmlChild,
@@ -6,6 +7,38 @@ import {
   xmlTextOf,
 } from './tcxParser';
 import type { RawActivity, RawPoint } from './tcxParser';
+
+function numericGpxSport(code: string): string | null {
+  switch (code) {
+    case '9':
+      return 'Running';
+    case '1':
+    case '17':
+      return 'Cycling';
+    case '4':
+      return 'Hiking';
+    case '10':
+    case '11':
+      return 'Walking';
+    case '16':
+      return 'Indoor Run';
+    default:
+      return null;
+  }
+}
+
+function resolveGpxSportLabel(typeLabel: string | null, nameLabel: string | null): string {
+  const t = (typeLabel ?? '').trim();
+  const nm = (nameLabel ?? '').trim();
+  const isDigits = /^\d+$/.test(t);
+  if (t && !isDigits && mapSportLabel(t) !== 'other') return t;
+  if (nm && mapSportLabel(nm) !== 'other') return nm;
+  if (isDigits) {
+    const mapped = numericGpxSport(t);
+    if (mapped !== null) return mapped;
+  }
+  return t || nm || 'Running';
+}
 
 function attrNum(el: Element, name: string): number | null {
   const raw = el.getAttribute(name)?.trim();
@@ -30,7 +63,9 @@ export function parseGpx(text: string): RawActivity {
   const trackStarts: number[] = [];
 
   const trk = doc.getElementsByTagNameNS('*', 'trk')[0] ?? null;
-  const sportLabel = (trk ? xmlTextOf(xmlChild(trk, 'type')) : null) ?? 'Running';
+  const typeText = trk ? xmlTextOf(xmlChild(trk, 'type')) : null;
+  const nameText = trk ? xmlTextOf(xmlChild(trk, 'name')) : null;
+  const sportLabel = resolveGpxSportLabel(typeText, nameText);
 
   const segs = Array.from(doc.getElementsByTagNameNS('*', 'trkseg'));
   let first = true;

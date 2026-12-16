@@ -1,6 +1,7 @@
 package com.example.domain.curve
 
 import com.example.data.health.ActivityFileFormat
+import com.example.data.health.ActivitySport
 import org.xml.sax.Attributes
 import org.xml.sax.InputSource
 import org.xml.sax.helpers.DefaultHandler
@@ -34,7 +35,7 @@ object GpxParser {
         }
         return RawActivity(
             format = ActivityFileFormat.GPX,
-            sportLabel = handler.sportLabel?.takeIf { it.isNotBlank() } ?: "Running",
+            sportLabel = resolveGpxSportLabel(handler.trkType, handler.trkName),
             points = handler.points,
             trackStarts = handler.trackStarts,
             timerGaps = emptyList(),
@@ -43,10 +44,33 @@ object GpxParser {
         )
     }
 
+    private fun numericGpxSport(code: String): String? = when (code) {
+        "9" -> "Running"
+        "1", "17" -> "Cycling"
+        "4" -> "Hiking"
+        "10", "11" -> "Walking"
+        "16" -> "Indoor Run"
+        else -> null
+    }
+
+    private fun resolveGpxSportLabel(typeLabel: String?, nameLabel: String?): String {
+        val t = typeLabel?.trim().orEmpty()
+        val nm = nameLabel?.trim().orEmpty()
+        val isDigits = t.isNotEmpty() && t.all { it.isDigit() }
+        if (t.isNotEmpty() && !isDigits && SessionNormalizer.mapSportLabel(t) != ActivitySport.OTHER) return t
+        if (nm.isNotEmpty() && SessionNormalizer.mapSportLabel(nm) != ActivitySport.OTHER) return nm
+        if (isDigits) {
+            val mapped = numericGpxSport(t)
+            if (mapped != null) return mapped
+        }
+        return t.ifEmpty { nm.ifEmpty { "Running" } }
+    }
+
     private class GpxHandler : DefaultHandler() {
         val points = ArrayList<RawPoint>()
         val trackStarts = ArrayList<Int>()
-        var sportLabel: String? = null
+        var trkType: String? = null
+        var trkName: String? = null
 
         private val stack = ArrayList<String>()
         private val text = StringBuilder()
@@ -89,7 +113,7 @@ object GpxParser {
                 }
                 "extensions" -> if (inTrkpt && parentName == "trkpt") inExt = true
             }
-            if (inTrk && !inTrkpt && name == "type" && parentName == "trk" && sportLabel == null) {
+            if (inTrk && !inTrkpt && parentName == "trk" && ((name == "type" && trkType == null) || (name == "name" && trkName == null))) {
                 capturing = true
                 text.setLength(0)
             } else if (inTrkpt) {
@@ -113,7 +137,9 @@ object GpxParser {
                 val s = text.toString().trim()
                 val num = s.toDoubleOrNull()?.takeIf { it.isFinite() }
                 if (inTrk && !inTrkpt && name == "type") {
-                    if (s.isNotEmpty() && sportLabel == null) sportLabel = s
+                    if (s.isNotEmpty() && trkType == null) trkType = s
+                } else if (inTrk && !inTrkpt && name == "name") {
+                    if (s.isNotEmpty() && trkName == null) trkName = s
                 } else if (inTrkpt) {
                     when (name.lowercase()) {
                         "time" -> tTime = TcxParser.parseTimeMs(s)

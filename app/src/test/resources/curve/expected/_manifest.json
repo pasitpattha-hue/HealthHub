@@ -157,6 +157,15 @@
       "SPEED_DERIVED_FROM_DISTANCE"
     ]
   },
+  "healthsync_corrupt_dist": {
+    "file": "healthsync_corrupt_dist.fit",
+    "ok": true,
+    "warnings": [
+      "CADENCE_DOUBLED",
+      "DISTANCE_DERIVED_FROM_GPS",
+      "OUT_OF_RANGE_VALUES_DROPPED"
+    ]
+  },
   "garbage": {
     "file": "garbage.bin",
     "ok": false,

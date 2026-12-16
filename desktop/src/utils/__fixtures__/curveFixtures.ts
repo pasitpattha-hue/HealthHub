@@ -525,6 +525,18 @@ export function buildFixtures(): FixtureDef[] {
     ),
   );
 
+  // Health Sync FIT where cumulative distance spikes by +9 km then bloats each minute (+100 m),
+  // while GPS coordinates show the true ~4.1 km route.
+  const corruptDist = series({
+    durationSec: 1500,
+    speed: () => 2.5,
+    alt: (_t, dist) => 45 + Math.sin(dist / 300) * 25,
+  }).map((s) => ({
+    ...s,
+    dist: s.dist === null ? null : s.dist + (s.t >= 2 ? 9000 + Math.floor(s.t / 60) * 100 : 0),
+  }));
+  addFit('healthsync_corrupt_dist', corruptDist, { sport: 1, subSport: 0 });
+
   add('garbage', 'garbage.bin', Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]));
   add('empty', 'empty.fit', new Uint8Array(0));
   add('not_xml', 'not_xml.tcx', enc('this is not xml at all'));

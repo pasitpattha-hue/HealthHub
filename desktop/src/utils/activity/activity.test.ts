@@ -198,4 +198,37 @@ describe('parseActivityFile', () => {
       expect(sum.session.avgPace).toBeNull();
     }
   });
+
+  it('maps Health Sync numeric <type>9</type> and <name> in GPX to running without doubling already-spm cadence', async () => {
+    const t0 = Date.parse('2026-12-14T09:00:00Z');
+    const trkpts = Array.from({ length: 90 }, (_, i) => {
+      const lat = 13.199 + i * 0.00003;
+      const iso = new Date(t0 + i * 1000).toISOString();
+      const cad = i < 66 ? 105 : 150;
+      return `<trkpt lat="${lat.toFixed(6)}" lon="100.955000"><ele>46.0</ele><time>${iso}</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:cad>${cad}</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>`;
+    }).join('');
+    const gpx =
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+      `<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">` +
+      `<trk><name>RUNNING</name><type>9</type><trkseg>${trkpts}</trkseg></trk></gpx>`;
+    const r = await parseActivityFile(new TextEncoder().encode(gpx), 'hs.gpx');
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.session.meta.sport).toBe('running');
+      expect(r.session.warnings).not.toContain('CADENCE_DOUBLED');
+      expect(r.session.samples[10].cadenceSpm).toBe(105);
+      expect(r.session.samples[80].cadenceSpm).toBe(150);
+    }
+  });
+
+  it('replaces corrupted FIT distance spikes with GPS Haversine distance', async () => {
+    const r = await parse('healthsync_corrupt_dist');
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.session.warnings).toContain('OUT_OF_RANGE_VALUES_DROPPED');
+      expect(r.session.warnings).toContain('DISTANCE_DERIVED_FROM_GPS');
+      expect(r.session.meta.totalDistanceM).toBeGreaterThan(3500);
+      expect(r.session.meta.totalDistanceM).toBeLessThan(5000);
+    }
+  });
 });

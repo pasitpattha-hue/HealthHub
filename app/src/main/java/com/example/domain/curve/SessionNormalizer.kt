@@ -179,12 +179,13 @@ object SessionNormalizer {
         // 3. cadence unit (before range validation so the 0..260 check sees spm)
         val rawCad = list.mapNotNull { it.cadRpm }.filter { it > 0 }
         val medCad = median(rawCad)
+        val alreadySpm = rawCad.isNotEmpty() && rawCad.count { it > 130 } > rawCad.size * 0.05
         var doubleCad = false
         if (sport in RUN_TYPE) {
-            doubleCad = medCad != null && medCad < 120
+            doubleCad = medCad != null && medCad < 120 && !alreadySpm
             if (doubleCad) warnings.add("CADENCE_DOUBLED")
         } else if (sport in FOOT_TYPE) {
-            doubleCad = true
+            doubleCad = !alreadySpm
         }
 
         // 2. range validation
@@ -269,7 +270,9 @@ object SessionNormalizer {
         val withDist = list.count { it.distM != null }
         val withSpeed = list.count { it.speed != null }
         val withGps = list.count { it.lat != null && it.lon != null }
-        if (withDist < n * 0.2 && withGps >= n * 0.6 && withSpeed < n * 0.6) {
+
+        fun computeGpsDist(): DoubleArray {
+            val out = DoubleArray(n)
             val earthR = 6371000.0
             val rad = PI / 180.0
             var d = 0.0
@@ -295,19 +298,78 @@ object SessionNormalizer {
                     }
                     prevIdx = i
                 }
-                list[i].distM = d
+                out[i] = d
             }
-            warnings.add("DISTANCE_DERIVED_FROM_GPS")
-        } else if (withDist < n * 0.2 && withSpeed >= n * 0.2) {
+            return out
+        }
+
+        fun computeSpeedDist(): DoubleArray {
+            val out = DoubleArray(n)
             var d = 0.0
             for (i in 0 until n) {
                 if (i > 0 && segment[i] == segment[i - 1]) {
                     val dt = min((list[i].tMs - list[i - 1].tMs) / 1000.0, C.PAUSE_GAP_SEC.toDouble())
                     d += (list[i].speed ?: 0.0) * dt
                 }
-                list[i].distM = d
+                out[i] = d
             }
-            warnings.add("DISTANCE_DERIVED_FROM_SPEED")
+            return out
+        }
+
+        var distReplaced = false
+        if (withDist >= n * 0.2) {
+            var firstRecDist: Double? = null
+            var lastRecDist: Double? = null
+            var prevDistIdx = -1
+            var impossibleJumpM = 0.0
+            for (i in 0 until n) {
+                val d = list[i].distM ?: continue
+                if (firstRecDist == null) firstRecDist = d
+                lastRecDist = d
+                if (prevDistIdx >= 0) {
+                    val dd = d - list[prevDistIdx].distM!!
+                    val dtSec = (list[i].tMs - list[prevDistIdx].tMs) / 1000.0
+                    val sameSeg = segment[i] == segment[prevDistIdx]
+                    val maxStep = max(dtSec, 1.0) * C.SPEED_MAX * 1.5
+                    if ((sameSeg && dd > max(80.0, maxStep)) || (!sameSeg && dtSec <= 30.0 && dd > max(250.0, maxStep))) {
+                        impossibleJumpM += dd
+                    }
+                }
+                prevDistIdx = i
+            }
+            val recSpan = if (firstRecDist != null && lastRecDist != null) lastRecDist - firstRecDist else 0.0
+            val hasImpossibleJumps = recSpan > 200.0 && impossibleJumpM > max(250.0, recSpan * 0.10)
+            if (hasImpossibleJumps && withGps >= n * 0.6) {
+                val gpsDist = computeGpsDist()
+                val gpsTotal = gpsDist[n - 1]
+                if (gpsTotal >= 200.0 && (recSpan > gpsTotal * 1.5 || recSpan < gpsTotal * 0.4)) {
+                    for (i in 0 until n) list[i].distM = gpsDist[i]
+                    warnings.add("OUT_OF_RANGE_VALUES_DROPPED")
+                    warnings.add("DISTANCE_DERIVED_FROM_GPS")
+                    distReplaced = true
+                }
+            } else if (hasImpossibleJumps && withGps < n * 0.6 && withSpeed >= n * 0.2) {
+                val speedDist = computeSpeedDist()
+                val speedTotal = speedDist[n - 1]
+                if (speedTotal >= 200.0 && (recSpan > speedTotal * 1.5 || recSpan < speedTotal * 0.4)) {
+                    for (i in 0 until n) list[i].distM = speedDist[i]
+                    warnings.add("OUT_OF_RANGE_VALUES_DROPPED")
+                    warnings.add("DISTANCE_DERIVED_FROM_SPEED")
+                    distReplaced = true
+                }
+            }
+        }
+
+        if (!distReplaced) {
+            if (withDist < n * 0.2 && withGps >= n * 0.6 && withSpeed < n * 0.6) {
+                val gpsDist = computeGpsDist()
+                for (i in 0 until n) list[i].distM = gpsDist[i]
+                warnings.add("DISTANCE_DERIVED_FROM_GPS")
+            } else if (withDist < n * 0.2 && withSpeed >= n * 0.2) {
+                val speedDist = computeSpeedDist()
+                for (i in 0 until n) list[i].distM = speedDist[i]
+                warnings.add("DISTANCE_DERIVED_FROM_SPEED")
+            }
         }
 
         // 5. speed derivation (centred 5 s window)

@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
@@ -20,6 +21,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.di.DatabaseModule
 import com.example.ui.screens.MainScreen
 import com.example.ui.screens.MainScreenTab
+import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.viewmodel.HealthHubViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,11 +50,24 @@ class MainActivity : ComponentActivity() {
             action == "android.intent.action.VIEW_PERMISSION_USAGE"
         setContent {
             val sharedPayload by incomingSharedImage.collectAsState()
-            MyApplicationTheme {
+            val viewModel: HealthHubViewModel = viewModel(
+                factory = DatabaseModule.provideViewModelFactory(applicationContext as Application)
+            )
+            val themeMode by viewModel.appThemeMode.collectAsState()
+            SideEffect {
+                val style = if (themeMode == AppThemeMode.LIGHT) {
+                    SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            MyApplicationTheme(themeMode = themeMode) {
                 HealthHubApp(
                     openEcosystemOnStart = openEcosystemOnStart,
                     sharedImagePayload = sharedPayload,
-                    onConsumedSharedImage = { incomingSharedImage.value = null }
+                    onConsumedSharedImage = { incomingSharedImage.value = null },
+                    viewModel = viewModel
                 )
             }
         }

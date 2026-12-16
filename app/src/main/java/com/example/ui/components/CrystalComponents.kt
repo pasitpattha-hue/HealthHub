@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.EnergyStatus
+import com.example.ui.theme.AppThemeController
 import com.example.ui.theme.ChillaxRoundedDisplayFamily
 import com.example.ui.theme.CrystalDivider
 import com.example.ui.theme.CrystalGlassDock
@@ -65,6 +66,12 @@ import com.example.ui.theme.CrystalSheenIce
 import com.example.ui.theme.CrystalSheenLight
 import com.example.ui.theme.CrystalTeal
 import com.example.ui.theme.EmeraldMist
+import com.example.ui.theme.GotoincDockBorder
+import com.example.ui.theme.GotoincDockInactive
+import com.example.ui.theme.GotoincDockSurface
+import com.example.ui.theme.GotoincOrange
+import com.example.ui.theme.GotoincOrangeDark
+import com.example.ui.theme.GotoincOrangeLight
 import com.example.ui.theme.ObsidianDeep
 import com.example.ui.theme.OutfitBodyFamily
 import com.example.ui.theme.SmokedCrystal
@@ -95,32 +102,26 @@ fun CrystalCard(
     content: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
+    val isLight = AppThemeController.isLight
     val isDefaultSurface = backgroundColor == SmokedCrystal || backgroundColor == CrystalGlassSurface
 
     val baseBrush = if (isDefaultSurface) {
-        Brush.linearGradient(
-            colors = listOf(
-                Color(0xD9141F35),
-                Color(0xCC0C1323),
-                Color(0xD90A101D)
-            ),
-            start = Offset(0f, 0f),
-            end = Offset(900f, 900f)
+        Brush.verticalGradient(
+            colors = listOf(CrystalGlassSurface, CrystalGlassSurface)
         )
     } else {
         Brush.verticalGradient(
             colors = listOf(
-                backgroundColor.copy(alpha = (backgroundColor.alpha * 1.05f).coerceAtMost(0.94f)),
-                backgroundColor.copy(alpha = (backgroundColor.alpha * 0.85f).coerceAtLeast(0.55f))
+                backgroundColor,
+                backgroundColor.copy(alpha = (backgroundColor.alpha * 0.94f).coerceAtLeast(0.75f))
             )
         )
     }
 
     val rimBrush = Brush.linearGradient(
         colors = listOf(
-            accentGlow?.copy(alpha = 0.55f) ?: topSpecularColor.copy(alpha = 0.36f),
-            borderColor.copy(alpha = 0.22f),
-            CrystalRimBottom
+            accentGlow?.copy(alpha = if (isLight) 0.35f else 0.48f) ?: SpecularBorder,
+            SpecularBorder
         ),
         start = Offset(0f, 0f),
         end = Offset(800f, 800f)
@@ -129,48 +130,19 @@ fun CrystalCard(
     val cardModifier = modifier
         .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
         .shadow(
-            elevation = 10.dp,
+            elevation = if (isLight) 3.dp else 8.dp,
             shape = shape,
-            ambientColor = Color(0xFF010308),
-            spotColor = (accentGlow ?: CrystalIce).copy(alpha = 0.16f)
+            ambientColor = if (isLight) Color(0x14000000) else Color(0xFF060608),
+            spotColor = (accentGlow ?: GotoincOrange).copy(alpha = if (isLight) 0.08f else 0.12f)
         )
         .clip(shape)
         .background(baseBrush)
-        .drawWithContent {
-            // Subtle refractive diagonal sheen across the crystal pane
-            drawRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        CrystalSheenLight,
-                        Color.Transparent,
-                        (accentGlow ?: CrystalIce).copy(alpha = 0.045f)
-                    ),
-                    start = Offset(0f, 0f),
-                    end = Offset(size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-                )
-            )
-            drawContent()
-            // Top-edge micro specular catchlight line
-            val r = cornerRadius.toPx()
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        (accentGlow ?: Color.White).copy(alpha = 0.22f),
-                        Color.Transparent
-                    ),
-                    startY = 0f,
-                    endY = (size.height * 0.28f).coerceAtLeast(1f)
-                ),
-                cornerRadius = CornerRadius(r, r),
-                style = Stroke(width = 1.dp.toPx())
-            )
-        }
         .border(width = 1.dp, brush = rimBrush, shape = shape)
         .then(
             if (onClick != null) {
                 Modifier.clickable(
                     interactionSource = remember { MutableInteractionSource() },
-                    indication = ripple(color = accentGlow ?: CrystalIce),
+                    indication = ripple(color = accentGlow ?: GotoincOrange),
                     onClick = onClick
                 )
             } else Modifier
@@ -193,7 +165,7 @@ fun CrystalSurfaceWell(
     content: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    val rimColor = accentColor?.copy(alpha = 0.30f) ?: CrystalDivider
+    val rimColor = accentColor?.copy(alpha = 0.35f) ?: SpecularBorder
     val bgBrush = if (accentColor != null) {
         Brush.linearGradient(
             colors = listOf(
@@ -205,7 +177,7 @@ fun CrystalSurfaceWell(
         Brush.verticalGradient(
             colors = listOf(
                 CrystalGlassWell,
-                Color(0xE6060A14)
+                CrystalGlassWell
             )
         )
     }
@@ -366,7 +338,7 @@ fun CrystalProgressBar(
     accentColor: Color,
     modifier: Modifier = Modifier,
     height: Dp = 8.dp,
-    trackColor: Color = Color(0xFF0A1222)
+    trackColor: Color = CrystalGlassElevated
 ) {
     val clamped = progress.coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
@@ -392,9 +364,8 @@ fun CrystalProgressBar(
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
-                                accentColor.copy(alpha = 0.72f),
-                                accentColor,
-                                Color.White.copy(alpha = 0.75f)
+                                accentColor.copy(alpha = 0.85f),
+                                accentColor
                             )
                         )
                     )
@@ -493,30 +464,29 @@ fun CrystalButton(
     enabled: Boolean = true,
     testTag: String = "crystal_button"
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(18.dp)
     val alphaFactor = if (enabled) 1f else 0.45f
     val bgBrush = if (isPrimary) {
-        Brush.linearGradient(
+        Brush.horizontalGradient(
             listOf(
-                CrystalIceLight.copy(alpha = alphaFactor),
-                CrystalIce.copy(alpha = alphaFactor),
-                CrystalIceDark.copy(alpha = alphaFactor)
+                GotoincOrange.copy(alpha = alphaFactor),
+                GotoincOrangeLight.copy(alpha = alphaFactor)
             )
         )
     } else {
-        Brush.linearGradient(
+        Brush.verticalGradient(
             listOf(
-                CrystalGlassElevated.copy(alpha = 0.92f * alphaFactor),
-                CrystalGlassWell.copy(alpha = 0.92f * alphaFactor)
+                CrystalGlassElevated.copy(alpha = 0.96f * alphaFactor),
+                CrystalGlassElevated.copy(alpha = 0.90f * alphaFactor)
             )
         )
     }
 
-    val contentColor = if (isPrimary) TextOnCrystal else TextPrimary.copy(alpha = alphaFactor)
+    val contentColor = if (isPrimary) Color.White else TextPrimary.copy(alpha = alphaFactor)
     val rimBrush = if (isPrimary) {
-        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.65f), CrystalIceLight.copy(alpha = 0.35f)))
+        Brush.linearGradient(listOf(GotoincOrangeLight.copy(alpha = 0.6f), GotoincOrangeDark.copy(alpha = 0.4f)))
     } else {
-        Brush.linearGradient(listOf(SpecularHighlight.copy(alpha = 0.28f), CrystalRimBottom))
+        Brush.linearGradient(listOf(SpecularBorder, SpecularBorder))
     }
 
     Box(
@@ -524,10 +494,10 @@ fun CrystalButton(
             .testTag(testTag)
             .defaultMinSize(minHeight = 48.dp)
             .shadow(
-                elevation = if (isPrimary && enabled) 12.dp else 4.dp,
+                elevation = if (isPrimary && enabled) 10.dp else 2.dp,
                 shape = shape,
-                ambientColor = Color.Black,
-                spotColor = if (isPrimary) CrystalIce.copy(alpha = 0.45f) else Color.Black
+                ambientColor = if (isPrimary) GotoincOrange else Color.Black,
+                spotColor = if (isPrimary) GotoincOrange.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.1f)
             )
             .clip(shape)
             .background(bgBrush)
@@ -646,25 +616,16 @@ fun BottomNavigationBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .shadow(
-                    elevation = 20.dp,
+                    elevation = 18.dp,
                     shape = dockShape,
-                    ambientColor = Color.Black,
-                    spotColor = CrystalIce.copy(alpha = 0.25f)
+                    ambientColor = Color(0x33000000),
+                    spotColor = GotoincOrange.copy(alpha = 0.18f)
                 )
                 .clip(dockShape)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color(0xF0111B30),
-                            CrystalGlassDock
-                        )
-                    )
-                )
+                .background(GotoincDockSurface)
                 .border(
                     width = 1.dp,
-                    brush = Brush.linearGradient(
-                        listOf(CrystalRimTop.copy(alpha = 0.55f), SpecularBorder, CrystalRimBottom)
-                    ),
+                    color = GotoincDockBorder,
                     shape = dockShape
                 )
                 .padding(horizontal = 8.dp, vertical = 7.dp),
@@ -687,7 +648,7 @@ fun BottomNavigationBar(
                     modifier = Modifier.weight(1f)
                 )
 
-                // CENTER: Faceted Prism Crystal '+' Action Gem (AI Logger / Add Meal)
+                // CENTER: Vibrant Gotoinc Tangerine '+' Action Gem (AI Logger / Add Meal)
                 val isAddSelected = selectedIndex == 1
                 val centerShape = RoundedCornerShape(18.dp)
                 Box(
@@ -697,7 +658,7 @@ fun BottomNavigationBar(
                         .testTag(items[1].testTag)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
-                            indication = ripple(color = CrystalIceLight),
+                            indication = ripple(color = GotoincOrangeLight),
                             onClick = { onTabSelected(1) }
                         ),
                     contentAlignment = Alignment.Center
@@ -708,46 +669,35 @@ fun BottomNavigationBar(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(46.dp)
                                 .shadow(
-                                    elevation = if (isAddSelected) 16.dp else 10.dp,
+                                    elevation = if (isAddSelected) 14.dp else 8.dp,
                                     shape = centerShape,
-                                    ambientColor = CrystalIce,
-                                    spotColor = if (isAddSelected) EmeraldMist else CrystalIce
+                                    ambientColor = GotoincOrange,
+                                    spotColor = GotoincOrange
                                 )
                                 .clip(centerShape)
                                 .background(
                                     Brush.linearGradient(
-                                        colors = if (isAddSelected) {
-                                            listOf(CrystalIceLight, EmeraldMist, CrystalTeal)
-                                        } else {
-                                            listOf(CrystalIceLight, CrystalIce, CrystalIceDark)
-                                        }
+                                        colors = listOf(GotoincOrangeLight, GotoincOrange)
                                     )
-                                )
-                                .border(
-                                    width = 1.25.dp,
-                                    brush = Brush.linearGradient(
-                                        listOf(Color.White.copy(alpha = 0.85f), CrystalIceLight.copy(alpha = 0.35f))
-                                    ),
-                                    shape = centerShape
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Add,
                                 contentDescription = if (isTh) "เพิ่มอาหาร" else "Add Meal",
-                                tint = ObsidianDeep,
-                                modifier = Modifier.size(26.dp)
+                                tint = Color.White,
+                                modifier = Modifier.size(25.dp)
                             )
                         }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = if (isTh) "บันทึก AI" else "AI Snap",
-                            color = if (isAddSelected) EmeraldMist else CrystalIceLight,
+                            color = if (isAddSelected) GotoincOrange else GotoincDockInactive,
                             fontFamily = ChillaxRoundedDisplayFamily,
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = if (isAddSelected) FontWeight.Bold else FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -770,7 +720,7 @@ fun BottomNavigationBar(
                         .clip(RoundedCornerShape(18.dp))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
-                            indication = ripple(color = CrystalIce),
+                            indication = ripple(color = GotoincOrange),
                             onClick = onOpenTrends
                         )
                         .padding(horizontal = 2.dp, vertical = 8.dp),
@@ -783,13 +733,13 @@ fun BottomNavigationBar(
                         Icon(
                             imageVector = Icons.Filled.AutoGraph,
                             contentDescription = if (isTh) "อินไซต์" else "Insights",
-                            tint = TextSecondary,
+                            tint = GotoincDockInactive,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = if (isTh) "อินไซต์" else "Insights",
-                            color = TextSecondary,
+                            color = GotoincDockInactive,
                             fontFamily = ChillaxRoundedDisplayFamily,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
@@ -823,12 +773,12 @@ private fun StandardBottomTabCell(
     modifier: Modifier = Modifier
 ) {
     val activeBgColor by animateColorAsState(
-        targetValue = if (isSelected) CrystalSheenIce else Color.Transparent,
+        targetValue = if (isSelected) GotoincOrange.copy(alpha = 0.12f) else Color.Transparent,
         animationSpec = tween(220),
         label = "tab_bg"
     )
     val activeContentColor by animateColorAsState(
-        targetValue = if (isSelected) CrystalIceLight else TextTertiary,
+        targetValue = if (isSelected) GotoincOrange else GotoincDockInactive,
         animationSpec = tween(220),
         label = "tab_text"
     )
@@ -840,20 +790,9 @@ private fun StandardBottomTabCell(
             .testTag(item.testTag)
             .clip(cellShape)
             .background(activeBgColor)
-            .then(
-                if (isSelected) {
-                    Modifier.border(
-                        width = 1.dp,
-                        brush = Brush.linearGradient(
-                            listOf(CrystalIce.copy(alpha = 0.45f), CrystalIce.copy(alpha = 0.12f))
-                        ),
-                        shape = cellShape
-                    )
-                } else Modifier
-            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(color = CrystalIce),
+                indication = ripple(color = GotoincOrange),
                 onClick = onClick
             )
             .padding(horizontal = 2.dp, vertical = 8.dp),

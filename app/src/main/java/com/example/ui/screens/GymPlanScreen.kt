@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -36,11 +38,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -48,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.GymExerciseEntity
+import com.example.ui.components.CrystalButton
 import com.example.ui.components.CrystalCard
 import com.example.ui.components.CrystalPill
 import com.example.ui.components.CrystalProgressBar
@@ -62,12 +70,17 @@ import com.example.ui.theme.CrystalRimBottom
 import com.example.ui.theme.CrystalRimTop
 import com.example.ui.theme.CrystalViolet
 import com.example.ui.theme.EmeraldMist
+import com.example.ui.theme.GotoincOrange
+import com.example.ui.theme.GotoincOrangeDark
+import com.example.ui.theme.GotoincOrangeLight
 import com.example.ui.theme.LanguageTogglePill
 import com.example.ui.theme.OutfitBodyFamily
+import com.example.ui.theme.SpecularBorder
 import com.example.ui.theme.TextOnCrystal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
+import com.example.ui.theme.ThemeTogglePill
 import com.example.ui.theme.WarmChampagne
 import com.example.ui.theme.tr
 
@@ -97,6 +110,12 @@ fun GymPlanScreen(
     val totalSetsDone = exercises.sumOf { it.completedSets }
     val totalSetsTarget = exercises.sumOf { it.totalSets }.coerceAtLeast(1)
     val sessionProgress = if (exercises.isEmpty()) 0f else (totalSetsDone.toFloat() / totalSetsTarget.toFloat()).coerceIn(0f, 1f)
+    var focusedExerciseId by remember(selectedDayCode, exercises.size) {
+        mutableLongStateOf(exercises.firstOrNull { !it.isCompleted }?.id ?: exercises.firstOrNull()?.id ?: -1L)
+    }
+    val focusedExercise = exercises.firstOrNull { it.id == focusedExerciseId }
+        ?: exercises.firstOrNull { !it.isCompleted }
+        ?: exercises.firstOrNull()
 
     PullToRefreshBox(
         isRefreshing = isSheetSyncing,
@@ -145,7 +164,13 @@ fun GymPlanScreen(
                             fontSize = 11.sp
                         )
                     }
-                    LanguageTogglePill()
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ThemeTogglePill()
+                        LanguageTogglePill()
+                    }
                 }
             }
 
@@ -203,6 +228,176 @@ fun GymPlanScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 10.sp
                             )
+                        }
+                    }
+                }
+            }
+
+            // Gotoinc "FitFusion" Spotlight Exercise Card (Upper Studio Hero + 3-Col Stat Grid + "Go!" CTA)
+            if (focusedExercise != null) {
+                item {
+                    val idx = (exercises.indexOfFirst { it.id == focusedExercise.id }.coerceAtLeast(0)) + 1
+                    CrystalCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("gotoinc_exercise_spotlight_card"),
+                        cornerRadius = 24.dp,
+                        accentGlow = GotoincOrange
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(132.dp)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(
+                                                Color(0xFF1A120E),
+                                                GotoincOrangeDark,
+                                                GotoincOrangeLight,
+                                                Color(0xFF12262A)
+                                            )
+                                        )
+                                    )
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    drawCircle(
+                                        brush = Brush.radialGradient(
+                                            colors = listOf(
+                                                Color(0x66FFCC80),
+                                                Color(0x22FF6B2C),
+                                                Color.Transparent
+                                            ),
+                                            center = Offset(size.width * 0.48f, size.height * 0.45f),
+                                            radius = size.width * 0.42f
+                                        ),
+                                        radius = size.width * 0.42f,
+                                        center = Offset(size.width * 0.48f, size.height * 0.45f)
+                                    )
+                                    // Subtle cyan studio rim light on right edge matching Dribbble hero
+                                    drawLine(
+                                        color = Color(0xAA22D3EE),
+                                        start = Offset(size.width - 2.dp.toPx(), 10.dp.toPx()),
+                                        end = Offset(size.width - 2.dp.toPx(), size.height - 10.dp.toPx()),
+                                        strokeWidth = 3.dp.toPx()
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(Color.Black.copy(alpha = 0.36f))
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = "$selectedDayCode • $doneCount/${exercises.size} ${tr("เสร็จแล้ว", "Done")}",
+                                                color = Color.White,
+                                                fontFamily = OutfitBodyFamily,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.White.copy(alpha = 0.18f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.FitnessCenter,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = sessionTitle,
+                                        color = Color.White.copy(alpha = 0.92f),
+                                        fontFamily = OutfitBodyFamily,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        text = "FitFusion. ${tr("ท่าที่", "Exercise")} $idx: ${focusedExercise.exerciseName}",
+                                        color = TextPrimary,
+                                        fontFamily = ChillaxRoundedDisplayFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 18.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${focusedExercise.setsReps}  •  ${tr("ทำแล้ว", "Done")} ${focusedExercise.completedSets}/${focusedExercise.totalSets} ${tr("เซ็ต", "sets")}",
+                                        color = TextSecondary,
+                                        fontFamily = OutfitBodyFamily,
+                                        fontSize = 12.sp
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    GotoincSpotlightStatTile(
+                                        value = "${(focusedExercise.totalSets * 3).coerceAtLeast(10)} min",
+                                        label = tr("เวลาฝึก", "Total Time"),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    GotoincSpotlightStatTile(
+                                        value = if (focusedExercise.topWeightKg > 0) "${focusedExercise.topWeightKg.toInt()} kg" else "Bodyweight",
+                                        label = tr("น้ำหนัก", "Top Load"),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    GotoincSpotlightStatTile(
+                                        value = "RPE ${focusedExercise.targetRpe}",
+                                        label = tr("ความหนัก", "Intensity"),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                val allSetsDone = focusedExercise.completedSets >= focusedExercise.totalSets || focusedExercise.isCompleted
+                                CrystalButton(
+                                    text = if (allSetsDone) tr("ครบแล้ว ✓", "Completed ✓") else tr("ลุยเลย! (+1 เซ็ต)", "Go! (+1 Set)"),
+                                    isPrimary = true,
+                                    onClick = {
+                                        if (allSetsDone) {
+                                            if (!focusedExercise.isCompleted) onToggleExercise(focusedExercise)
+                                        } else {
+                                            val nextSets = focusedExercise.completedSets + 1
+                                            onUpdateSetCount(focusedExercise, nextSets)
+                                            if (nextSets >= focusedExercise.totalSets && !focusedExercise.isCompleted) {
+                                                onToggleExercise(focusedExercise)
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    testTag = "gotoinc_exercise_go_button"
+                                )
+                            }
                         }
                     }
                 }
@@ -332,7 +527,8 @@ fun GymPlanScreen(
                     CrystalCard(
                         modifier = Modifier.fillMaxWidth(),
                         cornerRadius = 22.dp,
-                        accentGlow = if (ex.isCompleted) EmeraldMist else null,
+                        accentGlow = if (ex.isCompleted) EmeraldMist else if (ex.id == focusedExercise?.id) GotoincOrange else null,
+                        onClick = { focusedExerciseId = ex.id },
                         testTag = "exercise_card_${ex.id}"
                     ) {
                         Column(
@@ -392,16 +588,6 @@ fun GymPlanScreen(
                                 accentColor = if (ex.isCompleted) EmeraldMist else CrystalIce,
                                 height = 6.dp
                             )
-
-                            if (ex.notes.isNotBlank()) {
-                                Text(
-                                    text = ex.notes,
-                                    color = TextSecondary,
-                                    fontFamily = OutfitBodyFamily,
-                                    fontSize = 11.sp,
-                                    lineHeight = 16.sp
-                                )
-                            }
 
                             // Recessed Glass Stepper Controls
                             CrystalSurfaceWell(
@@ -493,6 +679,52 @@ fun GymPlanScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun GotoincSpotlightStatTile(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(CrystalGlassElevated)
+            .border(1.dp, SpecularBorder, shape)
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val c = Offset(size.width / 2f, size.height / 2f)
+            val r = (size.minDimension * 0.42f).coerceAtLeast(1f)
+            val lineCol = TextTertiary.copy(alpha = 0.14f)
+            drawCircle(color = lineCol, radius = r, center = c, style = Stroke(width = 1.dp.toPx()))
+            drawCircle(color = lineCol, radius = r * 0.58f, center = c, style = Stroke(width = 1.dp.toPx()))
+        }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = value,
+                color = TextPrimary,
+                fontFamily = ChillaxRoundedDisplayFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = label,
+                color = TextSecondary,
+                fontFamily = OutfitBodyFamily,
+                fontSize = 10.sp,
+                maxLines = 1
+            )
         }
     }
 }

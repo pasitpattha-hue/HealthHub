@@ -1,60 +1,149 @@
 package com.example.ui.theme
 
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 
 // =============================================================================
-// MONEY EXPENSE UNIFIED DESIGN SYSTEM TOKENS (SLATE + EMERALD)
+// GOTOINC BENTO DUAL-THEME DESIGN SYSTEM (DARK CHARCOAL + TANGERINE / LIGHT PASTEL)
+// Inspired by Anna Kapustina for Gotoinc (Dribbble #24639771)
 // =============================================================================
 
-// Unified Slate Canvas
-val ObsidianDeep = Color(0xFF020617)              // Slate-950
-val ObsidianNavy = Color(0xFF0F172A)              // Slate-900
-val ObsidianCard = Color(0xFF0F172A)              // Slate-900 Card
+enum class AppThemeMode(val code: String) {
+    DARK("DARK"),
+    LIGHT("LIGHT")
+}
 
-// Unified Clean Surfaces
-val CrystalGlassSurface = Color(0xF20F172A)       // Slate-900 primary card
-val CrystalGlassElevated = Color(0xF51E293B)      // Slate-800 elevated surface
-val CrystalGlassWell = Color(0xEB020617)          // Slate-950 recessed well
-val CrystalGlassDock = Color(0xF70F172A)          // Slate-900 navigation dock
-val CrystalSheenLight = Color(0x0DFFFFFF)         // Subtle edge highlight
-val CrystalSheenIce = Color(0x1410B981)           // Subtle emerald tint
+object AppThemeController {
+    var currentMode by mutableStateOf(AppThemeMode.DARK)
+    val isLight: Boolean get() = currentMode == AppThemeMode.LIGHT
+}
 
-// Crisp Slate Hairline Borders
-val SpecularBorder = Color(0xFF1E293B)            // Slate-800 border
-val SpecularHighlight = Color(0x33FFFFFF)         // Catchlight
-val CrystalRimTop = Color(0x4034D399)             // Emerald top accent
-val CrystalRimBottom = Color(0x0DFFFFFF)          // Soft bottom rim
-val CrystalDivider = Color(0xFF1E293B)            // Slate-800 divider
+val LocalAppThemeMode = compositionLocalOf { AppThemeMode.DARK }
+val LocalOnThemeModeChange = compositionLocalOf<(AppThemeMode) -> Unit> { {} }
+
+// Brand & Semantic Core Accents (Gotoinc)
+val GotoincOrange = Color(0xFFFF6B2C)
+val GotoincOrangeLight = Color(0xFFFF8552)
+val GotoincOrangeDark = Color(0xFFE55317)
+val GotoincSky = Color(0xFF4A90E2)
+val GotoincRose = Color(0xFFE879A9)
+val GotoincAmber = Color(0xFFF5A623)
+
+val GotoincLime: Color
+    get() = if (AppThemeController.isLight) Color(0xFF22C55E) else Color(0xFF4ADE80)
+val GotoincIndigo: Color
+    get() = if (AppThemeController.isLight) Color(0xFF635BFF) else Color(0xFF7C6BFF)
+
+// Contrasting Gotoinc Floating Bottom Dock
+val GotoincDockSurface: Color
+    get() = if (AppThemeController.isLight) Color(0xFF161619) else Color(0xFFFFFFFF)
+val GotoincDockInactive: Color
+    get() = if (AppThemeController.isLight) Color(0xFF9A9AA2) else Color(0xFF26262B)
+val GotoincDockBorder: Color
+    get() = if (AppThemeController.isLight) Color(0xFF2C2C31) else Color(0xFFE5E7EB)
+
+// Bento Pastel Surfaces (Light pastel tiles / Dark tinted tiles)
+val GotoincPastelCalories: Color
+    get() = if (AppThemeController.isLight) Color(0xFFEFFAEF) else Color(0xFF19231D)
+val GotoincPastelProtein: Color
+    get() = if (AppThemeController.isLight) Color(0xFFFFF3EB) else Color(0xFF261C17)
+val GotoincPastelWater: Color
+    get() = if (AppThemeController.isLight) Color(0xFFF0F2FE) else Color(0xFF1C1B29)
+
+val GotoincSparkBlueTop: Color
+    get() = if (AppThemeController.isLight) Color(0xFFEDF5FF) else Color(0xFF182232)
+val GotoincSparkBlueBottom: Color
+    get() = if (AppThemeController.isLight) Color(0xFFDCEBFF) else Color(0xFF1E2D44)
+
+val GotoincSparkAmberTop: Color
+    get() = if (AppThemeController.isLight) Color(0xFFFFF6EB) else Color(0xFF261E16)
+val GotoincSparkAmberBottom: Color
+    get() = if (AppThemeController.isLight) Color(0xFFFFE9D2) else Color(0xFF332619)
+
+val GotoincSparkPinkTop: Color
+    get() = if (AppThemeController.isLight) Color(0xFFFDF0F6) else Color(0xFF281A24)
+val GotoincSparkPinkBottom: Color
+    get() = if (AppThemeController.isLight) Color(0xFFFADCEB) else Color(0xFF382131)
+
+// Unified Matte Canvas & Surfaces (Reactive across Dark & Light)
+val ObsidianDeep: Color
+    get() = if (AppThemeController.isLight) Color(0xFFF7F8FA) else Color(0xFF121214)
+val ObsidianNavy: Color
+    get() = if (AppThemeController.isLight) Color(0xFFFFFFFF) else Color(0xFF18181B)
+val ObsidianCard: Color
+    get() = if (AppThemeController.isLight) Color(0xFFFFFFFF) else Color(0xFF1C1C1F)
+
+val CrystalGlassSurface: Color
+    get() = if (AppThemeController.isLight) Color(0xFFFFFFFF) else Color(0xFF1C1C1F)
+val CrystalGlassElevated: Color
+    get() = if (AppThemeController.isLight) Color(0xFFF1F3F8) else Color(0xFF252529)
+val CrystalGlassWell: Color
+    get() = if (AppThemeController.isLight) Color(0xFFF4F5F9) else Color(0xFF161619)
+val CrystalGlassDock: Color
+    get() = GotoincDockSurface
+val CrystalSheenLight: Color
+    get() = if (AppThemeController.isLight) Color(0x00FFFFFF) else Color(0x05FFFFFF)
+val CrystalSheenIce: Color
+    get() = Color(0x1AFF6B2C)
+
+// Crisp Hairline Borders
+val SpecularBorder: Color
+    get() = if (AppThemeController.isLight) Color(0xFFE6E8EF) else Color(0xFF2C2C31)
+val SpecularHighlight: Color
+    get() = if (AppThemeController.isLight) Color(0x0D000000) else Color(0x1FFFFFFF)
+val CrystalRimTop: Color
+    get() = if (AppThemeController.isLight) Color(0x33FF6B2C) else Color(0x40FF6B2C)
+val CrystalRimBottom: Color
+    get() = if (AppThemeController.isLight) Color(0x12000000) else Color(0x12FFFFFF)
+val CrystalDivider: Color
+    get() = if (AppThemeController.isLight) Color(0xFFE6E8EF) else Color(0xFF2C2C31)
 
 // Backwards-compatible aliases
-val SmokedCrystal = CrystalGlassSurface
-val SmokedCrystalElevated = CrystalGlassElevated
-val ClaySurfaceTop = Color(0xE61E293B)
-val ClaySurfaceBottom = CrystalGlassWell
-val ClayShadowDark = Color(0xFF020617)
-val ClayHighlightLight = Color(0x26FFFFFF)
-val ClayHighlightIce = Color(0x4010B981)
+val SmokedCrystal: Color get() = CrystalGlassSurface
+val SmokedCrystalElevated: Color get() = CrystalGlassElevated
+val ClaySurfaceTop: Color get() = CrystalGlassElevated
+val ClaySurfaceBottom: Color get() = CrystalGlassWell
+val ClayShadowDark: Color
+    get() = if (AppThemeController.isLight) Color(0x14000000) else Color(0xFF09090B)
+val ClayHighlightLight: Color
+    get() = if (AppThemeController.isLight) Color(0x14000000) else Color(0x14FFFFFF)
+val ClayHighlightIce: Color
+    get() = Color(0x40FF6B2C)
 
-// Unified Money Expense Emerald + Semantic Accents
-val CrystalIce = Color(0xFF10B981)                // Primary Emerald-500 (unified across suite)
-val CrystalIceLight = Color(0xFF34D399)           // Emerald-400
-val CrystalIceDark = Color(0xFF059669)            // Emerald-600
-val EmeraldMist = Color(0xFF34D399)               // Emerald-400
-val EmeraldMistDark = Color(0xFF059669)           // Emerald-600
-val WarmChampagne = Color(0xFFF59E0B)             // Amber-500
-val SoftCoralRose = Color(0xFFF43F5E)             // Rose-500
-val CrystalViolet = Color(0xFF8B5CF6)             // Violet-500
-val CrystalTeal = Color(0xFF14B8A6)               // Teal-500
-val ClayLavender = CrystalViolet
-val ClayPeach = Color(0xFFFB923C)
+// Semantic Accents mapped to Gotoinc Tokens
+val CrystalIce: Color get() = GotoincOrange
+val CrystalIceLight: Color get() = GotoincOrangeLight
+val CrystalIceDark: Color get() = GotoincOrangeDark
+val EmeraldMist: Color
+    get() = if (AppThemeController.isLight) Color(0xFF16A34A) else Color(0xFF4ADE80)
+val EmeraldMistDark: Color get() = Color(0xFF15803D)
+val WarmChampagne: Color
+    get() = if (AppThemeController.isLight) Color(0xFFD97706) else Color(0xFFF5A623)
+val SoftCoralRose: Color
+    get() = if (AppThemeController.isLight) Color(0xFFE11D48) else Color(0xFFF43F5E)
+val CrystalViolet: Color
+    get() = if (AppThemeController.isLight) Color(0xFF5B4EFF) else Color(0xFF7C6BFF)
+val CrystalTeal: Color
+    get() = if (AppThemeController.isLight) Color(0xFF0D9488) else Color(0xFF2DD4BF)
+val ClayLavender: Color get() = CrystalViolet
+val ClayPeach: Color get() = GotoincOrangeLight
 
-// Subtle Ambient Glows
-val CausticSapphireGlow = Color(0x1210B981)
-val CausticEmeraldGlow = Color(0x1010B981)
-val CausticVioletGlow = Color(0x0D6366F1)
+// Subtle Matte Ambient Glows
+val CausticSapphireGlow: Color
+    get() = if (AppThemeController.isLight) Color(0x0AFF6B2C) else Color(0x0CFF6B2C)
+val CausticEmeraldGlow: Color
+    get() = if (AppThemeController.isLight) Color(0x084ADE80) else Color(0x064ADE80)
+val CausticVioletGlow: Color
+    get() = if (AppThemeController.isLight) Color(0x087C6BFF) else Color(0x067C6BFF)
 
 // High-Contrast Typography Hierarchy
-val TextPrimary = Color(0xFFF8FAFC)
-val TextSecondary = Color(0xFF94A3B8)
-val TextTertiary = Color(0xFF64748B)
-val TextOnCrystal = Color(0xFFFFFFFF)
+val TextPrimary: Color
+    get() = if (AppThemeController.isLight) Color(0xFF141416) else Color(0xFFFFFFFF)
+val TextSecondary: Color
+    get() = if (AppThemeController.isLight) Color(0xFF686B75) else Color(0xFF9A9AA2)
+val TextTertiary: Color
+    get() = if (AppThemeController.isLight) Color(0xFF9497A1) else Color(0xFF6E6E77)
+val TextOnCrystal: Color = Color(0xFFFFFFFF)

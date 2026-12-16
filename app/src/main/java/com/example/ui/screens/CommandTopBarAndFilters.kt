@@ -7,16 +7,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.MovieFilter
 import androidx.compose.material.icons.filled.Tune
@@ -51,111 +54,161 @@ import com.example.ui.theme.CrystalIceLight
 import com.example.ui.theme.CrystalRimBottom
 import com.example.ui.theme.CrystalRimTop
 import com.example.ui.theme.EmeraldMist
+import com.example.ui.theme.GotoincOrange
+import com.example.ui.theme.GotoincOrangeLight
 import com.example.ui.theme.LanguageTogglePill
 import com.example.ui.theme.OutfitBodyFamily
 import com.example.ui.theme.SoftCoralRose
+import com.example.ui.theme.SpecularBorder
 import com.example.ui.theme.TextOnCrystal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
+import com.example.ui.theme.ThemeTogglePill
 import com.example.ui.theme.WarmChampagne
 import com.example.ui.theme.tr
+
+private fun formatGotoincTopDate(isoDate: String): String {
+    val parts = isoDate.split("-")
+    if (parts.size != 3) return isoDate.ifBlank { "Today" }
+    val monthNames = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    val m = parts[1].toIntOrNull()?.coerceIn(1, 12) ?: return isoDate
+    val d = parts[2].toIntOrNull() ?: return isoDate
+    return "${monthNames[m - 1]} $d, ${parts[0]}"
+}
 
 @Composable
 internal fun CommandTopBar(
     onOpenMedical: () -> Unit,
     onOpenReelShowcase: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onOpenInsights: () -> Unit = {},
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    selectedDate: String = "",
+    userName: String = ""
 ) {
-    Row(
+    val firstName = rememberFirstName(userName)
+    val initial = firstName.firstOrNull()?.uppercaseChar()?.toString() ?: "P"
+
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(
-            modifier = Modifier.weight(1f).padding(end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
-                    .size(38.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(CrystalIceLight.copy(alpha = 0.25f), CrystalIceDark.copy(alpha = 0.35f))
-                        )
-                    )
-                    .border(
-                        1.dp,
-                        Brush.linearGradient(listOf(CrystalIceLight.copy(alpha = 0.65f), CrystalRimBottom)),
-                        RoundedCornerShape(12.dp)
-                    ),
-                contentAlignment = Alignment.Center
+                    .background(CrystalGlassElevated)
+                    .border(1.dp, SpecularBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Bolt,
-                    contentDescription = "HealthHub",
-                    tint = CrystalIceLight,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Column {
-                Text(
-                    text = "HealthHub",
-                    color = TextPrimary,
-                    fontFamily = ChillaxRoundedDisplayFamily,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false
+                    imageVector = Icons.Filled.CalendarToday,
+                    contentDescription = null,
+                    tint = TextSecondary,
+                    modifier = Modifier.size(13.dp)
                 )
                 Text(
-                    text = tr("แคลอรี่ & โปรตีน", "Daily Command"),
-                    color = CrystalIce,
+                    text = formatGotoincTopDate(selectedDate),
+                    color = TextSecondary,
                     fontFamily = OutfitBodyFamily,
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ThemeTogglePill()
+                LanguageTogglePill()
+                CrystalIconButton(
+                    icon = Icons.Filled.LocalHospital,
+                    contentDescription = tr("สุขภาพและประวัติการแพทย์", "Medical & Records"),
+                    onClick = onOpenMedical,
+                    tint = SoftCoralRose,
+                    accentBorder = SoftCoralRose.copy(alpha = 0.45f),
+                    sizeDp = 34.dp,
+                    testTag = "open_medical_button"
+                )
+                CrystalIconButton(
+                    icon = Icons.Filled.MovieFilter,
+                    contentDescription = tr("สรุปรายเดือน Reel", "Monthly Reel"),
+                    onClick = onOpenReelShowcase,
+                    tint = WarmChampagne,
+                    accentBorder = WarmChampagne.copy(alpha = 0.45f),
+                    sizeDp = 34.dp,
+                    testTag = "open_reel_showcase_button"
+                )
+                CrystalIconButton(
+                    icon = Icons.Filled.Tune,
+                    contentDescription = tr("ตั้งค่า", "Settings"),
+                    onClick = onOpenSettings,
+                    tint = TextSecondary,
+                    sizeDp = 34.dp,
+                    testTag = "open_settings_button"
                 )
             }
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            LanguageTogglePill()
-            CrystalIconButton(
-                icon = Icons.Filled.LocalHospital,
-                contentDescription = tr("สุขภาพและประวัติการแพทย์", "Medical & Records"),
-                onClick = onOpenMedical,
-                tint = SoftCoralRose,
-                accentBorder = SoftCoralRose.copy(alpha = 0.45f),
-                sizeDp = 36.dp,
-                testTag = "open_medical_button"
-            )
-            CrystalIconButton(
-                icon = Icons.Filled.MovieFilter,
-                contentDescription = tr("สรุปรายเดือน Reel", "Monthly Reel"),
-                onClick = onOpenReelShowcase,
-                tint = WarmChampagne,
-                accentBorder = WarmChampagne.copy(alpha = 0.45f),
-                sizeDp = 36.dp,
-                testTag = "open_reel_showcase_button"
-            )
-            CrystalIconButton(
-                icon = Icons.Filled.Tune,
-                contentDescription = tr("ตั้งค่า", "Settings"),
-                onClick = onOpenSettings,
-                tint = TextSecondary,
-                sizeDp = 36.dp,
-                testTag = "open_settings_button"
-            )
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(listOf(GotoincOrangeLight, GotoincOrange))
+                    )
+                    .border(2.dp, SpecularBorder, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = initial,
+                    color = Color.White,
+                    fontFamily = ChillaxRoundedDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 19.sp
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = tr("สวัสดี, $firstName", "Hey, $firstName"),
+                    color = TextPrimary,
+                    fontFamily = ChillaxRoundedDisplayFamily,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(1.dp))
+                Text(
+                    text = tr("พร้อมพิชิตเป้าแคลอรี่ & โปรตีนวันนี้หรือยัง!", "Ready for new wins? Crush it!"),
+                    color = TextSecondary,
+                    fontFamily = OutfitBodyFamily,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
+}
+
+private fun rememberFirstName(rawName: String): String {
+    val cleaned = rawName.trim().substringBefore('@').substringBefore(' ').trim()
+    return if (cleaned.isNotBlank()) cleaned else "Pasit"
 }
 
 /**

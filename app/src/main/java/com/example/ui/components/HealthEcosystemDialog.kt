@@ -111,7 +111,7 @@ fun HealthEcosystemDialog(
                 .fillMaxWidth()
                 .heightIn(max = 680.dp),
             cornerRadius = 26.dp,
-            backgroundColor = Color(0xF50B1222),
+            backgroundColor = com.example.ui.theme.CrystalGlassSurface,
             accentGlow = CrystalIce
         ) {
             Column(

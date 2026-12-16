@@ -880,4 +880,27 @@ class ExampleRobolectricTest {
         assertEquals(2, updatedDiff.toDeleteClientIds.size)
         assertEquals(1, updatedDiff.unchangedCount)
     }
+
+    @Test
+    fun testGotoincThemeModeToggleAndPaletteSwitching() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(app)
+            .create(com.example.ui.viewmodel.HealthHubViewModel::class.java)
+
+        vm.setAppThemeMode(com.example.ui.theme.AppThemeMode.DARK)
+        assertEquals(com.example.ui.theme.AppThemeMode.DARK, vm.appThemeMode.value)
+        assertEquals(com.example.ui.theme.AppThemeMode.DARK, com.example.ui.theme.AppThemeController.currentMode)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF121214), com.example.ui.theme.ObsidianDeep)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFFFFFFF), com.example.ui.theme.GotoincDockSurface)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFFF6B2C), com.example.ui.theme.CrystalIce)
+
+        vm.toggleAppThemeMode()
+        assertEquals(com.example.ui.theme.AppThemeMode.LIGHT, vm.appThemeMode.value)
+        assertEquals(com.example.ui.theme.AppThemeMode.LIGHT, com.example.ui.theme.AppThemeController.currentMode)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFF7F8FA), com.example.ui.theme.ObsidianDeep)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF161619), com.example.ui.theme.GotoincDockSurface)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFFF6B2C), com.example.ui.theme.CrystalIce)
+
+        vm.setAppThemeMode(com.example.ui.theme.AppThemeMode.DARK)
+    }
 }

@@ -34,6 +34,8 @@ import com.example.domain.HubLedgerEvent
 import com.example.domain.UpcomingObligation
 import com.example.ui.components.HabitStreakItem
 import com.example.ui.theme.AppLanguage
+import com.example.ui.theme.AppThemeController
+import com.example.ui.theme.AppThemeMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -59,6 +61,9 @@ class HealthHubViewModel @JvmOverloads constructor(
 
     private val _appLanguage = MutableStateFlow(AppLanguage.TH)
     val appLanguage: StateFlow<AppLanguage> = _appLanguage.asStateFlow()
+
+    private val _appThemeMode = MutableStateFlow(AppThemeMode.DARK)
+    val appThemeMode: StateFlow<AppThemeMode> = _appThemeMode.asStateFlow()
 
     private val _selectedDate = MutableStateFlow("2026-10-23")
     val selectedDate: StateFlow<String> = _selectedDate.asStateFlow()
@@ -309,6 +314,12 @@ class HealthHubViewModel @JvmOverloads constructor(
                 "TH" -> _appLanguage.value = AppLanguage.TH
             }
 
+            when (repository.getSetting("app_theme_mode")) {
+                "LIGHT" -> _appThemeMode.value = AppThemeMode.LIGHT
+                else -> _appThemeMode.value = AppThemeMode.DARK
+            }
+            AppThemeController.currentMode = _appThemeMode.value
+
             if (!isRobolectric) {
                 val todayIso = java.time.LocalDate.now().toString()
                 val latestLocal = repository.getLatestSyncedDate()
@@ -329,6 +340,17 @@ class HealthHubViewModel @JvmOverloads constructor(
     fun setAppLanguage(lang: AppLanguage) {
         _appLanguage.value = lang
         viewModelScope.launch { repository.saveSetting("app_language", lang.code) }
+    }
+
+    fun setAppThemeMode(mode: AppThemeMode) {
+        _appThemeMode.value = mode
+        AppThemeController.currentMode = mode
+        viewModelScope.launch { repository.saveSetting("app_theme_mode", mode.code) }
+    }
+
+    fun toggleAppThemeMode() {
+        val next = if (_appThemeMode.value == AppThemeMode.DARK) AppThemeMode.LIGHT else AppThemeMode.DARK
+        setAppThemeMode(next)
     }
 
     fun selectTodayForDirectCapture() {

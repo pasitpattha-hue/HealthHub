@@ -100,11 +100,14 @@ import com.example.ui.theme.CausticSapphireGlow
 import com.example.ui.theme.CausticVioletGlow
 import com.example.ui.theme.ChillaxRoundedDisplayFamily
 import com.example.ui.theme.CrystalGlassElevated
+import com.example.ui.theme.CrystalGlassSurface
 import com.example.ui.theme.CrystalIce
 import com.example.ui.theme.CrystalIceLight
 import com.example.ui.theme.CrystalRimTop
 import com.example.ui.theme.LocalAppLanguage
+import com.example.ui.theme.LocalAppThemeMode
 import com.example.ui.theme.LocalOnLanguageChange
+import com.example.ui.theme.LocalOnThemeModeChange
 import com.example.ui.theme.ObsidianDeep
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -202,6 +205,7 @@ fun MainScreen(
 
     val selectedTabIndex by viewModel.selectedTabIndex.collectAsState()
     val appLanguage by viewModel.appLanguage.collectAsState()
+    val appThemeMode by viewModel.appThemeMode.collectAsState()
     val selectedDate by viewModel.selectedDate.collectAsState()
     val dailySummaries by viewModel.dailySummaries.collectAsState()
     val todayMeals by viewModel.todayMeals.collectAsState()
@@ -336,7 +340,9 @@ fun MainScreen(
 
     CompositionLocalProvider(
         LocalAppLanguage provides appLanguage,
-        LocalOnLanguageChange provides { viewModel.setAppLanguage(it) }
+        LocalOnLanguageChange provides { viewModel.setAppLanguage(it) },
+        LocalAppThemeMode provides appThemeMode,
+        LocalOnThemeModeChange provides { viewModel.setAppThemeMode(it) }
     ) {
         Scaffold(
             modifier = Modifier
@@ -492,7 +498,8 @@ fun MainScreen(
                             lastSheetSyncTime = lastSheetSyncTime,
                             onSyncGoogleSheet = { viewModel.syncWithGoogleSheet() },
                             latestCurveSummary = workoutCurveState.summary,
-                            onOpenWorkoutCurve = { showInsightsModal = true }
+                            onOpenWorkoutCurve = { showInsightsModal = true },
+                            userName = googleAccountName
                         )
 
                         MainScreenTab.AI_LOGGER -> AiLoggerScreen(
@@ -595,6 +602,8 @@ fun MainScreen(
                                 viewModel.addQuickMeal(name, cal, p, c, f, na, type)
                             },
                             onDeleteMeal = { id -> viewModel.deleteMeal(id) },
+                            waterIntakeMl = waterIntakeMl,
+                            onAddWater = { viewModel.addWater(it) },
                             isSheetSyncing = isSheetSyncing,
                             sheetSyncStatus = sheetSyncStatus,
                             lastSheetSyncTime = lastSheetSyncTime,
@@ -623,7 +632,7 @@ fun MainScreen(
                             .fillMaxWidth()
                             .heightIn(max = 640.dp),
                         cornerRadius = 26.dp,
-                        backgroundColor = Color(0xF50B1222),
+                        backgroundColor = CrystalGlassSurface,
                         accentGlow = CrystalIce
                     ) {
                         Column(
@@ -807,7 +816,8 @@ fun DashboardScreen(
     lastSheetSyncTime: String? = null,
     onSyncGoogleSheet: () -> Unit = {},
     latestCurveSummary: com.example.data.health.CurveSummary? = null,
-    onOpenWorkoutCurve: () -> Unit = {}
+    onOpenWorkoutCurve: () -> Unit = {},
+    userName: String = ""
 ) {
     CommandScreen(
         dailySummaries = dailySummaries,
@@ -845,7 +855,8 @@ fun DashboardScreen(
         lastSheetSyncTime = lastSheetSyncTime,
         onSyncGoogleSheet = onSyncGoogleSheet,
         latestCurveSummary = latestCurveSummary,
-        onOpenWorkoutCurve = onOpenWorkoutCurve
+        onOpenWorkoutCurve = onOpenWorkoutCurve,
+        userName = userName
     )
 }
 

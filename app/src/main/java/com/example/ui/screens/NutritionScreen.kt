@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -86,6 +87,7 @@ import com.example.ui.theme.CrystalIceLight
 import com.example.ui.theme.CrystalRimBottom
 import com.example.ui.theme.CrystalRimTop
 import com.example.ui.theme.EmeraldMist
+import com.example.ui.theme.GotoincOrange
 import com.example.ui.theme.LanguageTogglePill
 import com.example.ui.theme.OutfitBodyFamily
 import com.example.ui.theme.SpecularBorder
@@ -93,6 +95,7 @@ import com.example.ui.theme.TextOnCrystal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
+import com.example.ui.theme.ThemeTogglePill
 import com.example.ui.theme.WarmChampagne
 import com.example.ui.theme.tr
 
@@ -124,6 +127,8 @@ fun NutritionScreen(
     onOpenAiMealScanner: () -> Unit = {},
     onAddMeal: (name: String, calories: Int, protein: Double, carbs: Double, fat: Double, sodium: Int, mealType: String) -> Unit,
     onDeleteMeal: (Long) -> Unit,
+    waterIntakeMl: Int = 2250,
+    onAddWater: (Int) -> Unit = {},
     isSheetSyncing: Boolean = false,
     sheetSyncStatus: String? = null,
     lastSheetSyncTime: String? = null,
@@ -132,6 +137,7 @@ fun NutritionScreen(
     val context = LocalContext.current
     var showAddMealDialog by remember { mutableStateOf(false) }
     var periodMode by remember { mutableStateOf(TelemetryPeriodMode.DAILY) }
+    var selectedMealFilter by remember { mutableStateOf(GotoincMealFilter.ALL) }
 
     val weeklyPeriods = remember(dailySummaries, allMeals) {
         buildWeeklyPeriods(dailySummaries, allMeals)
@@ -233,46 +239,89 @@ fun NutritionScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 118.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Crystal Header
+            // Gotoinc Header: Date + Theme/Language + "Your nutrition plan" + circular '+' CTA
             item {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "NUTRITION TELEMETRY",
-                            color = EmeraldMist,
-                            fontFamily = ChillaxRoundedDisplayFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
-                            letterSpacing = 1.2.sp
-                        )
-                        Text(
-                            text = tr("โภชนาการ & สารอาหารรายวัน", "Daily Nutrition & Macros"),
-                            color = TextPrimary,
-                            fontFamily = ChillaxRoundedDisplayFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 20.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = tr(
-                                "ดึงจอลงเพื่อซิงค์จากชีต 2026_HealthHub",
-                                "Pull down to sync from 2026_HealthHub"
-                            ),
+                            text = selectedDate,
                             color = TextSecondary,
                             fontFamily = OutfitBodyFamily,
-                            fontSize = 11.sp
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
                         )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ThemeTogglePill()
+                            LanguageTogglePill()
+                        }
                     }
-                    LanguageTogglePill()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = tr("แผนโภชนาการของคุณ", "Your nutrition plan"),
+                                color = TextPrimary,
+                                fontFamily = ChillaxRoundedDisplayFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 24.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = tr(
+                                    "ดึงจอลงเพื่อซิงค์จาก 2026_HealthHub",
+                                    "Pull down to sync from 2026_HealthHub"
+                                ),
+                                color = TextSecondary,
+                                fontFamily = OutfitBodyFamily,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(GotoincOrange.copy(alpha = 0.12f))
+                                .border(1.25.dp, GotoincOrange, CircleShape)
+                                .clickable { showAddMealDialog = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = tr("เพิ่มมื้ออาหาร", "Add Meal"),
+                                tint = GotoincOrange,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                 }
+            }
+
+            // Gotoinc "Daily goals" 3-Ring Bento Grid (Calories, Protein, Water)
+            item {
+                val calTarget = if (isMultiPeriod) activePeriodSummary.avgCalOut.coerceAtLeast(1800) else activePeriodSummary.calOut.coerceAtLeast(1800)
+                val calActual = if (isMultiPeriod) activePeriodSummary.avgCalIn else activePeriodSummary.calIn
+                val protActual = if (isMultiPeriod) activePeriodSummary.avgProteinG else activePeriodSummary.proteinG
+                GotoincDailyGoalsRingsRow(
+                    caloriesIn = calActual,
+                    caloriesTarget = calTarget,
+                    proteinG = protActual,
+                    waterIntakeMl = waterIntakeMl,
+                    onAddWater = onAddWater
+                )
             }
 
             // Crystal Period Mode Filter (Daily / Weekly / Monthly) + Selector Ribbon
@@ -363,27 +412,42 @@ fun NutritionScreen(
                 )
             }
 
-            // Logged Meals Section
+            // Logged Meals Section (Gotoinc Filter Chips + Categorized Cards)
             item {
                 CrystalSectionHeader(
                     title = when (periodMode) {
-                        TelemetryPeriodMode.DAILY -> tr("รายการอาหารวันนี้ (${activeMeals.size})", "Logged Meals (${activeMeals.size})")
+                        TelemetryPeriodMode.DAILY -> tr("มื้ออาหารวันนี้ (${activeMeals.size})", "Meal (${activeMeals.size})")
                         TelemetryPeriodMode.WEEKLY -> tr("มื้ออาหารในสัปดาห์ (${activeMeals.size})", "Weekly Meals (${activeMeals.size})")
                         TelemetryPeriodMode.MONTHLY -> tr("มื้ออาหารในเดือน (${activeMeals.size})", "Monthly Meals (${activeMeals.size})")
                     },
                     subtitle = tr(activePeriodSummary.periodTitleTh, activePeriodSummary.periodTitleEn),
                     icon = Icons.Filled.Restaurant,
-                    accentColor = EmeraldMist,
+                    accentColor = GotoincOrange,
                     trailing = {
                         CrystalPill(
                             text = "${activeMeals.sumOf { it.calories }} kcal",
-                            accentColor = CrystalIceLight
+                            accentColor = GotoincOrange
                         )
                     }
                 )
             }
 
-            if (activeMeals.isEmpty()) {
+            if (activeMeals.isNotEmpty()) {
+                item {
+                    GotoincMealFilterChipsRow(
+                        selected = selectedMealFilter,
+                        onSelect = { selectedMealFilter = it }
+                    )
+                }
+            }
+
+            val filteredMeals = if (selectedMealFilter == GotoincMealFilter.ALL) {
+                activeMeals
+            } else {
+                activeMeals.filter { resolveMealCategory(it.mealType) == selectedMealFilter }
+            }
+
+            if (filteredMeals.isEmpty()) {
                 item {
                     CrystalCard(
                         modifier = Modifier
@@ -423,8 +487,8 @@ fun NutritionScreen(
                 }
             } else {
                 item {
-                    SwipeableDailyMealsCarousel(
-                        meals = activeMeals.take(30),
+                    GotoincCategorizedMealsList(
+                        meals = filteredMeals.take(30),
                         onDeleteMeal = onDeleteMeal
                     )
                 }

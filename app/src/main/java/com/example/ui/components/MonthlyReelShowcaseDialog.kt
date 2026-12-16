@@ -124,7 +124,7 @@ fun MonthlyReelShowcaseDialog(
     BasicAlertDialog(onDismissRequest = onDismiss) {
         CrystalCard(
             cornerRadius = 26.dp,
-            backgroundColor = Color(0xF50B1222),
+            backgroundColor = com.example.ui.theme.CrystalGlassSurface,
             accentGlow = WarmChampagne,
             modifier = Modifier
                 .imePadding()

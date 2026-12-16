@@ -218,7 +218,7 @@ fun SettingsDialog(
                 .fillMaxWidth()
                 .heightIn(max = 650.dp),
             cornerRadius = 26.dp,
-            backgroundColor = Color(0xF50B1222),
+            backgroundColor = com.example.ui.theme.CrystalGlassSurface,
             accentGlow = CrystalIce
         ) {
             Column(

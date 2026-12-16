@@ -72,7 +72,8 @@ fun CommandScreen(
     lastSheetSyncTime: String? = null,
     onSyncGoogleSheet: () -> Unit = {},
     latestCurveSummary: com.example.data.health.CurveSummary? = null,
-    onOpenWorkoutCurve: () -> Unit = {}
+    onOpenWorkoutCurve: () -> Unit = {},
+    userName: String = ""
 ) {
     val currentSummary = dailySummaries.firstOrNull { it.date == selectedDate }
         ?: dailySummaries.firstOrNull()
@@ -203,7 +204,23 @@ fun CommandScreen(
                     onOpenMedical = onOpenMedical,
                     onOpenReelShowcase = onOpenReelShowcase,
                     onOpenInsights = onOpenInsights,
-                    onOpenSettings = onOpenSettings
+                    onOpenSettings = onOpenSettings,
+                    selectedDate = currentSummary.date,
+                    userName = userName
+                )
+            }
+
+            item {
+                GotoincKpiSparklineStrip(
+                    dailySummaries = dailySummaries,
+                    exactIntake = exactIntake,
+                    exactTdee = exactTdee,
+                    exactProtein = exactProtein,
+                    proteinTarget = proteinTarget,
+                    currentSummary = currentSummary,
+                    latestCurveSummary = latestCurveSummary,
+                    onNavigateToNutrition = onNavigateToNutrition,
+                    onOpenWorkoutCurve = onOpenWorkoutCurve
                 )
             }
 
@@ -251,6 +268,24 @@ fun CommandScreen(
                     exactNetBalance = exactNetBalance,
                     exactStatus = exactStatus,
                     statusAccent = statusAccent
+                )
+            }
+
+            item {
+                GotoincDailyScheduleCard(
+                    waterIntakeMl = waterIntakeMl,
+                    exactProtein = exactProtein,
+                    proteinTarget = proteinTarget,
+                    exactIntake = exactIntake,
+                    exactTdee = exactTdee,
+                    todayMeals = todayMeals,
+                    currentSummary = currentSummary,
+                    latestCurveSummary = latestCurveSummary,
+                    onAddWater = onAddWater,
+                    onOpenQuickAddMeal = { showQuickAddMealDialog = true },
+                    onOpenAiSnap = onOpenAiSnap,
+                    onNavigateToNutrition = onNavigateToNutrition,
+                    onOpenWorkoutCurve = onOpenWorkoutCurve
                 )
             }
 

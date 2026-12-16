@@ -10,7 +10,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
@@ -119,5 +125,33 @@ fun LanguageTogglePill(
                 )
             }
         }
+    }
+}
+
+@Composable
+fun ThemeTogglePill(
+    modifier: Modifier = Modifier,
+    themeMode: AppThemeMode = LocalAppThemeMode.current,
+    onThemeModeChange: (AppThemeMode) -> Unit = LocalOnThemeModeChange.current
+) {
+    val nextMode = if (themeMode == AppThemeMode.DARK) AppThemeMode.LIGHT else AppThemeMode.DARK
+    val isLight = themeMode == AppThemeMode.LIGHT
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = 36.dp, minHeight = 36.dp)
+            .clip(CircleShape)
+            .background(CrystalGlassWell)
+            .border(1.dp, SpecularBorder, CircleShape)
+            .clickable { onThemeModeChange(nextMode) }
+            .padding(8.dp)
+            .testTag("theme_toggle_pill"),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = if (isLight) Icons.Filled.DarkMode else Icons.Filled.LightMode,
+            contentDescription = if (isLight) "Switch to Dark Mode" else "Switch to Light Mode",
+            tint = GotoincOrange,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }

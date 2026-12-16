@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, shell } = require('electron');
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, safeStorage, shell } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -33,6 +33,46 @@ let isQuitting = false;
 const pendingOAuthFlows = new Map();
 const pendingStravaOAuthFlows = new Map();
 
+const SENSITIVE_AUTH_KEYS = new Set([
+  'googleAccessToken',
+  'stravaClientSecret',
+  'stravaRefreshToken',
+  'stravaAccessToken',
+  'geminiApiKey',
+]);
+const ENC_PREFIX = 'enc:v1:';
+
+function canUseSafeStorage() {
+  try {
+    return Boolean(safeStorage && typeof safeStorage.isEncryptionAvailable === 'function' && safeStorage.isEncryptionAvailable());
+  } catch {
+    return false;
+  }
+}
+
+function encryptFieldIfNeeded(key, value) {
+  if (!SENSITIVE_AUTH_KEYS.has(key) || typeof value !== 'string' || !value) return value;
+  if (value.startsWith(ENC_PREFIX)) return value;
+  if (!canUseSafeStorage()) return value;
+  try {
+    return ENC_PREFIX + safeStorage.encryptString(value).toString('base64');
+  } catch {
+    return value;
+  }
+}
+
+function decryptFieldIfNeeded(key, value) {
+  if (!SENSITIVE_AUTH_KEYS.has(key) || typeof value !== 'string' || !value) return value;
+  if (!value.startsWith(ENC_PREFIX)) return value;
+  if (!canUseSafeStorage()) return '';
+  try {
+    const buf = Buffer.from(value.slice(ENC_PREFIX.length), 'base64');
+    return safeStorage.decryptString(buf);
+  } catch {
+    return '';
+  }
+}
+
 function getPrivateAuthPath() {
   try {
     return path.join(app.getPath('userData'), 'healthhub-private-auth.json');
@@ -41,7 +81,7 @@ function getPrivateAuthPath() {
   }
 }
 
-function readPrivateAuthFile() {
+function readRawPrivateAuthDisk() {
   try {
     const filePath = getPrivateAuthPath();
     if (!fs.existsSync(filePath)) return {};
@@ -52,25 +92,41 @@ function readPrivateAuthFile() {
   }
 }
 
+function readPrivateAuthFile() {
+  const raw = readRawPrivateAuthDisk();
+  const decrypted = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const val = decryptFieldIfNeeded(k, v);
+    if (val !== null && val !== undefined && val !== '') {
+      decrypted[k] = val;
+    }
+  }
+  return decrypted;
+}
+
 function writePrivateAuthFile(patch) {
   const filePath = getPrivateAuthPath();
   const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  const current = readPrivateAuthFile();
-  const next = { ...current };
+  const currentDecrypted = readPrivateAuthFile();
+  const nextPlain = { ...currentDecrypted };
   if (patch && typeof patch === 'object') {
     for (const [k, v] of Object.entries(patch)) {
       if (v === null || v === undefined || v === '') {
-        delete next[k];
+        delete nextPlain[k];
       } else {
-        next[k] = v;
+        nextPlain[k] = decryptFieldIfNeeded(k, v);
       }
     }
   }
+  const diskPayload = {};
+  for (const [k, v] of Object.entries(nextPlain)) {
+    diskPayload[k] = encryptFieldIfNeeded(k, v);
+  }
   const tmpPath = `${filePath}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(next, null, 2), 'utf8');
+  fs.writeFileSync(tmpPath, JSON.stringify(diskPayload, null, 2), 'utf8');
   fs.renameSync(tmpPath, filePath);
-  return next;
+  return nextPlain;
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -589,6 +645,14 @@ if (gotSingleInstanceLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    for (const entry of pendingOAuthFlows.values()) {
+      clearTimeout(entry.timer);
+    }
+    pendingOAuthFlows.clear();
+    for (const entry of pendingStravaOAuthFlows.values()) {
+      clearTimeout(entry.timer);
+    }
+    pendingStravaOAuthFlows.clear();
     if (tray) {
       tray.destroy();
       tray = null;

@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { KeyRound, Sparkles } from 'lucide-react';
 import {
   GEMINI_SUPPORTED_MODELS,
   getGeminiKeyLast4,
   getGeminiModel,
+  hydrateGeminiKeyFromDesktopStore,
   removeGeminiApiKey,
   saveGeminiApiKey,
   setGeminiModel,
@@ -17,7 +18,7 @@ interface Props {
   onOpenAdvanced?: () => void;
 }
 
-/** Settings card: Gemini API key (localStorage only), model selector and Health Sync Drive folder override. */
+/** Settings card: Gemini API key (Electron safeStorage / browser localStorage), model selector and Health Sync Drive folder override. */
 export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced }: Props) {
   const [keyInput, setKeyInput] = useState('');
   const [last4, setLast4] = useState(() => getGeminiKeyLast4());
@@ -25,6 +26,16 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
   const [folder, setFolder] = useState(() => getHealthSyncFolderName());
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void hydrateGeminiKeyFromDesktopStore().then(() => {
+      if (!cancelled) setLast4(getGeminiKeyLast4());
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const canTest = keyInput.trim().length > 0 || last4 !== '';
 
@@ -156,7 +167,7 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
 
         <div className="space-y-1.5">
           <label htmlFor="settingGeminiApiKey" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-            Gemini API Key (เก็บเฉพาะในเครื่องนี้ผ่าน localStorage เท่านั้น)
+            Gemini API Key (เข้ารหัสในเครื่องผ่าน Electron safeStorage / เบราว์เซอร์ localStorage)
           </label>
           <input
             id="settingGeminiApiKey"
@@ -232,7 +243,7 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
         </div>
 
         <p className="text-[10px] text-slate-500 leading-relaxed">
-          คีย์ถูกเก็บใน localStorage ของเครื่องนี้เท่านั้น ไม่ถูกส่งไป Google Drive, ไม่รวมใน JSON Backup และไม่เขียนลง healthhub-local.json
+          คีย์ถูกเก็บเฉพาะในเครื่องนี้ (เข้ารหัสผ่าน Electron safeStorage บน Desktop หรือ localStorage บนเว็บ) ไม่ถูกส่งไป Google Drive, ไม่รวมใน JSON Backup และไม่เขียนลง healthhub-local.json
         </p>
       </div>
     );
@@ -254,7 +265,7 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
 
       <div className="space-y-1.5">
         <label htmlFor="settingGeminiApiKey" className="text-xs font-semibold text-slate-300">
-          Gemini API Key (เก็บเฉพาะในเครื่องนี้ผ่าน localStorage เท่านั้น)
+          Gemini API Key (เข้ารหัสในเครื่องผ่าน Electron safeStorage / เบราว์เซอร์ localStorage)
         </label>
         <input
           id="settingGeminiApiKey"
@@ -326,7 +337,7 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
       </div>
 
       <p className="text-[10px] text-slate-500 leading-relaxed">
-        คีย์ถูกเก็บใน localStorage ของเครื่องนี้เท่านั้น ไม่ถูกส่งไป Google Drive, ไม่รวมใน JSON Backup และไม่เขียนลง healthhub-local.json
+        คีย์ถูกเก็บเฉพาะในเครื่องนี้ (เข้ารหัสผ่าน Electron safeStorage บน Desktop หรือ localStorage บนเว็บ) ไม่ถูกส่งไป Google Drive, ไม่รวมใน JSON Backup และไม่เขียนลง healthhub-local.json
       </p>
     </div>
   );

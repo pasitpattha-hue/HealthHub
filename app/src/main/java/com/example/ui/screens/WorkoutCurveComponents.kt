@@ -561,46 +561,43 @@ private fun CurveBadgesRow(s: CurveSummary) {
     val c = s.cadenceDecay
     val r = s.hrRecovery60s
 
-    val driftOk = d.status == MetricStatus.OK && d.pct != null
-    val driftPct = d.pct
+    val driftPct = d.pct?.takeIf { d.status == MetricStatus.OK }
     val driftLabel = when {
-        !driftOk || driftPct == null -> tr("ไม่พอข้อมูล", "N/A")
+        driftPct == null -> tr("ไม่พอข้อมูล", "N/A")
         driftPct < 5 -> tr("คุมได้ดี", "Good")
         driftPct <= 10 -> tr("ปานกลาง", "Moderate")
         else -> tr("ดริฟต์สูง", "High Drift")
     }
     val driftColor = when {
-        !driftOk || driftPct == null -> TextTertiary
+        driftPct == null -> TextTertiary
         driftPct < 5 -> EmeraldMist
         driftPct <= 10 -> WarmChampagne
         else -> SoftCoralRose
     }
 
-    val cadOk = c.status == MetricStatus.OK && c.pct != null
-    val cadPct = c.pct
+    val cadPct = c.pct?.takeIf { c.status == MetricStatus.OK }
     val cadLabel = when {
-        !cadOk || cadPct == null -> tr("ไม่พอข้อมูล", "N/A")
+        cadPct == null -> tr("ไม่พอข้อมูล", "N/A")
         cadPct <= 3 -> tr("คงที่", "Stable")
         cadPct <= 7 -> tr("ล้าเล็กน้อย", "Mild")
         else -> tr("ตกชัด", "Notable")
     }
     val cadColor = when {
-        !cadOk || cadPct == null -> TextTertiary
+        cadPct == null -> TextTertiary
         cadPct <= 3 -> EmeraldMist
         cadPct <= 7 -> WarmChampagne
         else -> SoftCoralRose
     }
 
-    val drop = r.dropBpm
-    val hrrOk = r.status == MetricStatus.OK && drop != null
+    val drop = r.dropBpm?.takeIf { r.status == MetricStatus.OK }
     val hrrLabel = when {
-        !hrrOk || drop == null -> tr("ไม่พอข้อมูล", "N/A")
+        drop == null -> tr("ไม่พอข้อมูล", "N/A")
         drop >= 25 -> tr("ฟื้นตัวดี", "Good")
         drop >= 12 -> tr("พอใช้", "Fair")
         else -> tr("ลดลงน้อย", "Low")
     }
     val hrrColor = when {
-        !hrrOk || drop == null -> TextTertiary
+        drop == null -> TextTertiary
         drop >= 25 -> EmeraldMist
         drop >= 12 -> WarmChampagne
         else -> SoftCoralRose
@@ -609,7 +606,7 @@ private fun CurveBadgesRow(s: CurveSummary) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         BadgeCard(
             title = "Cardiac Drift",
-            value = if (driftOk) curveSigned(driftPct, "%") else "—",
+            value = if (driftPct != null) curveSigned(driftPct, "%") else "—",
             pill = driftLabel, color = driftColor,
             tag = if (d.terrainConfounded) tr("มีผลจากความชัน", "Terrain factor") else null,
             tag2 = null,
@@ -617,7 +614,7 @@ private fun CurveBadgesRow(s: CurveSummary) {
         )
         BadgeCard(
             title = "Cadence Decay",
-            value = if (cadOk) curveSigned(cadPct?.let { -it }, "%") else "—",
+            value = if (cadPct != null) curveSigned(-cadPct, "%") else "—",
             pill = cadLabel, color = cadColor,
             tag = if (c.overstride.flag) tr("ก้าวลงเขายาว", "Overstride") else null,
             tag2 = null,
@@ -625,7 +622,7 @@ private fun CurveBadgesRow(s: CurveSummary) {
         )
         BadgeCard(
             title = "60s HR Recovery",
-            value = if (hrrOk && drop != null) (if (drop >= 0) "-$drop bpm" else "+${-drop} bpm") else "—",
+            value = if (drop != null) (if (drop >= 0) "-$drop bpm" else "+${-drop} bpm") else "—",
             pill = hrrLabel, color = hrrColor,
             tag = if ("peak_near_end" in s.flags) tr("ยอดอยู่ใกล้ท้าย", "Peak near end") else null,
             tag2 = null,

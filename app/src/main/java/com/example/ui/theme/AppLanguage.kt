@@ -138,20 +138,26 @@ fun ThemeTogglePill(
     val isLight = themeMode == AppThemeMode.LIGHT
     Box(
         modifier = modifier
-            .defaultMinSize(minWidth = 36.dp, minHeight = 36.dp)
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .clip(CircleShape)
-            .background(CrystalGlassWell)
-            .border(1.dp, SpecularBorder, CircleShape)
             .clickable { onThemeModeChange(nextMode) }
-            .padding(8.dp)
             .testTag("theme_toggle_pill"),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = if (isLight) Icons.Filled.DarkMode else Icons.Filled.LightMode,
-            contentDescription = if (isLight) "Switch to Dark Mode" else "Switch to Light Mode",
-            tint = GotoincOrange,
-            modifier = Modifier.size(18.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(CrystalGlassWell)
+                .border(1.dp, SpecularBorder, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isLight) Icons.Filled.DarkMode else Icons.Filled.LightMode,
+                contentDescription = if (isLight) "Switch to Dark Mode" else "Switch to Light Mode",
+                tint = GotoincOrange,
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }

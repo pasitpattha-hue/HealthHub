@@ -235,7 +235,7 @@ object CurveFeatureEngine {
         var first: Double? = null
         var second: Double? = null
 
-        if (kmMode && total != null) {
+        if (kmMode) {
             val steps = intArrayOf(1, 2, 5, 10, 25, 50, 100)
             var nStep = 1
             for (st in steps) {
@@ -663,12 +663,12 @@ object CurveFeatureEngine {
             val gr = wmean(p, ids) { p.grade[it] }
             var d: Double? = null
             for (i in ids) if (p.s[i].distanceM != null) d = p.s[i].distanceM
-            val hasPeak = peak != null && ids.contains(peak.i)
+            val peakHr = if (peak != null && ids.contains(peak.i)) ri(peak.value) else null
             out.add(
                 ChartPoint(
                     t = t,
                     dKm = d?.let { r2(it / 1000) },
-                    hr = if (hasPeak && peak != null) ri(peak.value) else hr?.let { ri(it) },
+                    hr = peakHr ?: hr?.let { ri(it) },
                     pace = if (sp != null && sp >= CURVE_CONSTANTS.MIN_SPEED_MPS && 1000 / sp / 60 <= 30) r2(1000 / sp / 60) else null,
                     cad = cad?.let { ri(it) },
                     alt = alt?.let { r1(it) },

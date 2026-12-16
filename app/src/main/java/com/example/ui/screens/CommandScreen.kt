@@ -203,7 +203,6 @@ fun CommandScreen(
                 CommandTopBar(
                     onOpenMedical = onOpenMedical,
                     onOpenReelShowcase = onOpenReelShowcase,
-                    onOpenInsights = onOpenInsights,
                     onOpenSettings = onOpenSettings,
                     selectedDate = currentSummary.date,
                     userName = userName

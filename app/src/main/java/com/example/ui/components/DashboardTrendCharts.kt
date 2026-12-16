@@ -43,6 +43,7 @@ import com.example.data.model.DailySummary
 import com.example.ui.theme.ChillaxRoundedDisplayFamily
 import com.example.ui.theme.ClayLavender
 import com.example.ui.theme.ClaySurfaceBottom
+import com.example.ui.theme.CrystalGlassWell
 import com.example.ui.theme.CrystalIce
 import com.example.ui.theme.EmeraldMist
 import com.example.ui.theme.OutfitBodyFamily
@@ -180,6 +181,8 @@ fun BodyCompTrendChart(
                     .padding(horizontal = 12.dp, vertical = 14.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val gridLineColor = SpecularBorder
+                    val selectedNodeCenterColor = CrystalGlassWell
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -193,7 +196,7 @@ fun BodyCompTrendChart(
                         val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
                         listOf(0.2f, 0.5f, 0.8f).forEach { frac ->
                             drawLine(
-                                color = Color.White.copy(alpha = 0.08f),
+                                color = gridLineColor,
                                 start = Offset(0f, h * frac),
                                 end = Offset(w, h * frac),
                                 strokeWidth = 1.dp.toPx(),
@@ -262,7 +265,7 @@ fun BodyCompTrendChart(
                             offsets.forEachIndexed { idx, pt ->
                                 val isSel = idx == selectedIdx
                                 drawCircle(
-                                    color = if (isSel) Color.White else lineColor,
+                                    color = if (isSel) selectedNodeCenterColor else lineColor,
                                     radius = if (isSel) 5.5.dp.toPx() else 3.8.dp.toPx(),
                                     center = pt
                                 )
@@ -454,7 +457,7 @@ fun SleepRecoveryTrendChart(
                                 .height(64.dp)
                                 .width(14.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = 0.07f)),
+                                .background(CrystalGlassWell),
                             contentAlignment = Alignment.BottomCenter
                         ) {
                             Box(

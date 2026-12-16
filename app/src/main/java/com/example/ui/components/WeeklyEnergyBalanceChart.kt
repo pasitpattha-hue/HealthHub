@@ -58,6 +58,8 @@ import com.example.ui.theme.ChillaxRoundedDisplayFamily
 import com.example.ui.theme.ClayHighlightIce
 import com.example.ui.theme.ClaySurfaceBottom
 import com.example.ui.theme.ClaySurfaceTop
+import com.example.ui.theme.CrystalGlassElevated
+import com.example.ui.theme.CrystalGlassWell
 import com.example.ui.theme.CrystalIce
 import com.example.ui.theme.CrystalIceDark
 import com.example.ui.theme.EmeraldMist
@@ -345,6 +347,8 @@ private fun ClusteredEnergyBarsCanvas(
             .padding(top = 16.dp, bottom = 10.dp, start = 12.dp, end = 12.dp)
     ) {
         // Grid reference lines & Bars drawn via Canvas
+        val gridLineColor = SpecularBorder
+        val baselineColor = SpecularBorder.copy(alpha = 0.6f)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val chartWidth = size.width
             val chartHeight = size.height - 24.dp.toPx() // space for day labels
@@ -357,7 +361,7 @@ private fun ClusteredEnergyBarsCanvas(
             while (currentGridKcal < maxKcal) {
                 val y = chartHeight - (currentGridKcal.toFloat() / maxKcal * chartHeight)
                 drawLine(
-                    color = Color.White.copy(alpha = 0.08f),
+                    color = gridLineColor,
                     start = Offset(0f, y),
                     end = Offset(chartWidth, y),
                     strokeWidth = 1.dp.toPx(),
@@ -368,7 +372,7 @@ private fun ClusteredEnergyBarsCanvas(
 
             // Baseline at y = chartHeight
             drawLine(
-                color = SpecularBorder.copy(alpha = 0.3f),
+                color = baselineColor,
                 start = Offset(0f, chartHeight),
                 end = Offset(chartWidth, chartHeight),
                 strokeWidth = 1.5.dp.toPx()
@@ -512,8 +516,8 @@ private fun EnergyBalanceTooltipCard(
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(
-                        ClaySurfaceTop,
-                        Color(0xFF131D31)
+                        CrystalGlassElevated,
+                        CrystalGlassWell
                     )
                 )
             )
@@ -640,7 +644,7 @@ private fun WeeklySummaryMetricsStrip(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF0D1424))
+            .background(CrystalGlassWell)
             .border(1.dp, SpecularBorder.copy(alpha = 0.15f), RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {

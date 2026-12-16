@@ -6,10 +6,13 @@ import type { CurveSummary } from '../types/health';
 import {
   DEFAULT_GEMINI_MODEL,
   GEMINI_KEY_STORAGE,
+  getGeminiApiKey,
   getGeminiKeyLast4,
   getGeminiModel,
+  hydrateGeminiKeyFromDesktopStore,
   removeGeminiApiKey,
   requestCurveCritique,
+  resetGeminiKeyMemoryForTests,
   saveGeminiApiKey,
   testGeminiConnection,
   validateCritiqueJson,
@@ -29,6 +32,13 @@ const gem = (text: string, status = 200) =>
 describe('geminiCurveCoach', () => {
   beforeEach(() => {
     installMemoryStorage();
+    resetGeminiKeyMemoryForTests();
+    delete (window as { HealthHubDesktop?: unknown }).HealthHubDesktop;
+  });
+
+  afterEach(() => {
+    resetGeminiKeyMemoryForTests();
+    delete (window as { HealthHubDesktop?: unknown }).HealthHubDesktop;
   });
 
   it('uses the Android default model and stores only the key in localStorage', () => {
@@ -95,5 +105,51 @@ describe('geminiCurveCoach', () => {
     const bad = await testGeminiConnection({ apiKey: 'k', fetchImpl: vi.fn(async () => gem('', 403)) as unknown as typeof fetch });
     expect(bad.ok).toBe(false);
     expect(bad.messageTh).toContain('403');
+  });
+
+  it('stores Gemini key in Electron private store and strips plaintext localStorage on Desktop', async () => {
+    const store: Record<string, unknown> = {};
+    const writePrivateAuth = vi.fn(async (patch: Record<string, unknown>) => {
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === null) delete store[k];
+        else store[k] = v;
+      }
+      return { ...store };
+    });
+    const readPrivateAuth = vi.fn(async () => ({ ...store }));
+    window.HealthHubDesktop = { isElectron: true, readPrivateAuth, writePrivateAuth };
+
+    saveGeminiApiKey('  AIzaSyDesktop1234  ');
+    expect(writePrivateAuth).toHaveBeenCalledWith({ geminiApiKey: 'AIzaSyDesktop1234' });
+    expect(localStorage.getItem(GEMINI_KEY_STORAGE)).toBeNull();
+    expect(getGeminiKeyLast4()).toBe('1234');
+    expect(getGeminiApiKey()).toBe('AIzaSyDesktop1234');
+
+    removeGeminiApiKey();
+    expect(writePrivateAuth).toHaveBeenLastCalledWith({ geminiApiKey: null });
+    expect(getGeminiKeyLast4()).toBe('');
+  });
+
+  it('migrates legacy localStorage Gemini key into Electron private store on hydration and critique', async () => {
+    const store: Record<string, unknown> = {};
+    const writePrivateAuth = vi.fn(async (patch: Record<string, unknown>) => {
+      Object.assign(store, patch);
+      return { ...store };
+    });
+    const readPrivateAuth = vi.fn(async () => ({ ...store }));
+    localStorage.setItem(GEMINI_KEY_STORAGE, 'AIzaSyLegacy5678');
+    window.HealthHubDesktop = { isElectron: true, readPrivateAuth, writePrivateAuth };
+
+    const hydrated = await hydrateGeminiKeyFromDesktopStore();
+    expect(hydrated).toBe('AIzaSyLegacy5678');
+    expect(writePrivateAuth).toHaveBeenCalledWith({ geminiApiKey: 'AIzaSyLegacy5678' });
+    expect(localStorage.getItem(GEMINI_KEY_STORAGE)).toBeNull();
+
+    // Also verifies cold start hydration inside requestCurveCritique when memory is reset
+    resetGeminiKeyMemoryForTests();
+    const f = vi.fn(async () => gem(JSON.stringify(good)));
+    const r = await requestCurveCritique(await summary(), { fetchImpl: f as unknown as typeof fetch, online: true });
+    expect(r.critique.source).toBe('gemini');
+    expect(f).toHaveBeenCalledTimes(1);
   });
 });

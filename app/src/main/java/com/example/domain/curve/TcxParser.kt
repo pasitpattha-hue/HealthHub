@@ -193,7 +193,6 @@ object TcxParser {
             if (capturing) {
                 val s = text.toString().trim()
                 val num = s.toDoubleOrNull()?.takeIf { it.isFinite() }
-                val p = parent(0)
                 when (name) {
                     "Time" -> tTime = parseTimeMs(s)
                     "AltitudeMeters" -> tAlt = num
@@ -206,7 +205,6 @@ object TcxParser {
                     "RunCadence" -> tRunCad = num
                 }
                 capturing = false
-                @Suppress("UNUSED_VARIABLE") val unused = p
             }
             when (name) {
                 "TPX" -> inFirstTpx = false

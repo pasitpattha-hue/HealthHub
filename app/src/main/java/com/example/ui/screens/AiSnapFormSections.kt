@@ -29,6 +29,7 @@ import com.example.ui.components.CrystalButton
 import com.example.ui.components.CrystalPill
 import com.example.ui.theme.ChillaxRoundedDisplayFamily
 import com.example.ui.theme.ClaySurfaceBottom
+import com.example.ui.theme.CrystalGlassWell
 import com.example.ui.theme.CrystalIce
 import com.example.ui.theme.EmeraldMist
 import com.example.ui.theme.SoftCoralRose
@@ -124,7 +125,7 @@ internal fun NutritionFormSection(
                         .fillMaxWidth()
                         .height(10.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.08f))
+                        .background(CrystalGlassWell)
                 ) {
                     if (proteinPct > 0) {
                         Box(modifier = Modifier.weight(proteinPct.toFloat().coerceAtLeast(1f)).fillMaxSize().background(EmeraldMist))
@@ -169,7 +170,7 @@ internal fun NutritionFormSection(
                             .fillMaxWidth()
                             .testTag("ai_itemized_macros_list")
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF0A1220))
+                            .background(CrystalGlassWell)
                             .border(1.dp, SpecularBorder.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
                             .padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)

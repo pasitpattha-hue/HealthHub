@@ -62,6 +62,7 @@ import com.example.ui.components.CrystalPill
 import com.example.ui.theme.ChillaxRoundedDisplayFamily
 import com.example.ui.theme.ClaySurfaceBottom
 import com.example.ui.theme.ClaySurfaceTop
+import com.example.ui.theme.CrystalDivider
 import com.example.ui.theme.CrystalGlassElevated
 import com.example.ui.theme.CrystalGlassWell
 import com.example.ui.theme.CrystalIce
@@ -271,14 +272,14 @@ internal fun AiSnapViewfinderCard(
                     .fillMaxWidth()
                     .aspectRatio(16f / 9.5f)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xFF060A13))
+                    .background(CrystalGlassWell)
                     .border(
                         width = 1.dp,
                         brush = Brush.linearGradient(
                             listOf(
                                 if (bmp != null) CrystalIce.copy(alpha = 0.65f) else CrystalIce.copy(alpha = 0.4f),
                                 SpecularBorder,
-                                Color(0x14FFFFFF)
+                                CrystalDivider
                             )
                         ),
                         shape = RoundedCornerShape(20.dp)
@@ -469,8 +470,8 @@ internal fun PresetPill(
             .testTag(testTag)
             .height(34.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF16233B))
-            .border(1.dp, Color(0xFF283B60), RoundedCornerShape(12.dp))
+            .background(CrystalGlassElevated)
+            .border(1.dp, SpecularBorder, RoundedCornerShape(12.dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(color = CrystalIce),
@@ -481,7 +482,7 @@ internal fun PresetPill(
     ) {
         Text(
             text = title,
-            color = Color(0xFFBAE6FD),
+            color = TextPrimary,
             fontFamily = ChillaxRoundedDisplayFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 11.sp,

@@ -739,7 +739,7 @@ private fun MealMacroMiniCell(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF070C17))
+            .background(CrystalGlassWell)
             .border(0.75.dp, CrystalDivider, RoundedCornerShape(10.dp))
             .padding(horizontal = 6.dp, vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally

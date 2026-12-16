@@ -538,45 +538,6 @@ fun CrystalButton(
     }
 }
 
-/**
- * Refractive translucent crystal orb (upgraded from clay orb for atmospheric accent use).
- */
-@Composable
-fun FloatingClayOrb(
-    baseColor: Color,
-    sizeDp: Dp,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier.size(sizeDp)) {
-        if (size.minDimension <= 0f) return@Canvas
-        val radius = (size.minDimension / 2f).coerceAtLeast(1f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.55f),
-                    baseColor.copy(alpha = 0.35f),
-                    baseColor.copy(alpha = 0.12f),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * 0.32f, size.height * 0.28f),
-                radius = radius
-            ),
-            radius = radius
-        )
-        drawCircle(
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.45f),
-                    baseColor.copy(alpha = 0.25f),
-                    Color.Transparent
-                )
-            ),
-            radius = (radius - 1.dp.toPx()).coerceAtLeast(1f),
-            style = Stroke(width = 1.dp.toPx())
-        )
-    }
-}
-
 data class BottomBarItem(
     val title: String,
     val iconEmoji: String,
@@ -829,19 +790,4 @@ private fun StandardBottomTabCell(
             )
         }
     }
-}
-
-@Composable
-fun CrystalFloatingBottomBar(
-    selectedIndex: Int,
-    onTabSelected: (Int) -> Unit,
-    items: List<BottomBarItem>,
-    modifier: Modifier = Modifier
-) {
-    BottomNavigationBar(
-        selectedIndex = selectedIndex,
-        onTabSelected = onTabSelected,
-        items = items,
-        modifier = modifier
-    )
 }

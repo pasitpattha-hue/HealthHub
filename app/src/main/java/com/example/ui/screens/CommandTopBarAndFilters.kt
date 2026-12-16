@@ -81,7 +81,6 @@ private fun formatGotoincTopDate(isoDate: String): String {
 internal fun CommandTopBar(
     onOpenMedical: () -> Unit,
     onOpenReelShowcase: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onOpenInsights: () -> Unit = {},
     onOpenSettings: () -> Unit,
     selectedDate: String = "",
     userName: String = ""

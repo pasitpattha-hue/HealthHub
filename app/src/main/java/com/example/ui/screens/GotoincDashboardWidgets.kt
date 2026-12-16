@@ -19,9 +19,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Restaurant
@@ -443,7 +443,7 @@ internal fun GotoincDailyScheduleCard(
                 String.format(Locale.US, "%.1f km", it / 1000.0)
             }
             GotoincScheduleTaskRow(
-                icon = Icons.Filled.DirectionsRun,
+                icon = Icons.AutoMirrored.Filled.DirectionsRun,
                 iconTint = GotoincSky,
                 title = tr("ฝึกซ้อม & วิ่ง", "Training & Run"),
                 progress = if (currentSummary.activeBurnKcal > 0) (currentSummary.activeBurnKcal / 450f).coerceIn(0f, 1f) else 0f,

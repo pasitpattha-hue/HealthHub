@@ -54,16 +54,82 @@ function ls(): Storage | null {
   }
 }
 
+let memoryGeminiKey: string | null = null;
+
+function hasDesktopPrivateStore(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.HealthHubDesktop?.writePrivateAuth === 'function'
+  );
+}
+
+export function resetGeminiKeyMemoryForTests(): void {
+  memoryGeminiKey = null;
+}
+
 export function getGeminiApiKey(): string {
+  if (hasDesktopPrivateStore() && memoryGeminiKey) {
+    return memoryGeminiKey;
+  }
   return ls()?.getItem(GEMINI_KEY_STORAGE)?.trim() ?? '';
 }
+
 export function saveGeminiApiKey(key: string): void {
   const k = key.trim();
   if (!k) return;
+  if (hasDesktopPrivateStore()) {
+    memoryGeminiKey = k;
+    try {
+      void window.HealthHubDesktop?.writePrivateAuth?.({ geminiApiKey: k });
+    } catch {
+      /* ignore */
+    }
+    ls()?.removeItem(GEMINI_KEY_STORAGE);
+    return;
+  }
   ls()?.setItem(GEMINI_KEY_STORAGE, k);
 }
+
 export function removeGeminiApiKey(): void {
+  memoryGeminiKey = null;
   ls()?.removeItem(GEMINI_KEY_STORAGE);
+  if (hasDesktopPrivateStore()) {
+    try {
+      void window.HealthHubDesktop?.writePrivateAuth?.({ geminiApiKey: null });
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/**
+ * Hydrates Gemini API Key from Electron's safeStorage-encrypted private store into memory,
+ * and migrates any legacy plaintext localStorage key into the encrypted store once.
+ */
+export async function hydrateGeminiKeyFromDesktopStore(): Promise<string> {
+  const readFn = typeof window !== 'undefined' ? window.HealthHubDesktop?.readPrivateAuth : undefined;
+  if (typeof readFn !== 'function') {
+    return getGeminiApiKey();
+  }
+  try {
+    const priv = await readFn();
+    const fromPriv = typeof priv?.geminiApiKey === 'string' ? priv.geminiApiKey.trim() : '';
+    const legacyLs = ls()?.getItem(GEMINI_KEY_STORAGE)?.trim() ?? '';
+    if (fromPriv) {
+      memoryGeminiKey = fromPriv;
+      if (legacyLs) ls()?.removeItem(GEMINI_KEY_STORAGE);
+      return fromPriv;
+    }
+    if (legacyLs) {
+      memoryGeminiKey = legacyLs;
+      await window.HealthHubDesktop?.writePrivateAuth?.({ geminiApiKey: legacyLs });
+      ls()?.removeItem(GEMINI_KEY_STORAGE);
+      return legacyLs;
+    }
+  } catch {
+    /* ignore */
+  }
+  return getGeminiApiKey();
 }
 /** Only the last 4 characters ever leave this module for display. */
 export function getGeminiKeyLast4(): string {
@@ -160,6 +226,9 @@ export async function requestCurveCritique(summary: CurveSummary, opts: RequestC
     critique: buildOfflineCurveCritique(summary, nowIso),
     fallbackReason: reason,
   });
+  if (!opts.apiKey && !getGeminiApiKey()) {
+    await hydrateGeminiKeyFromDesktopStore();
+  }
   const apiKey = (opts.apiKey ?? getGeminiApiKey()).trim();
   if (!apiKey) return offline('no_key');
   const online = opts.online ?? (typeof navigator === 'undefined' ? true : navigator.onLine !== false);
@@ -230,6 +299,9 @@ export interface GeminiTestResult {
 }
 
 export async function testGeminiConnection(opts: { apiKey?: string; model?: string; fetchImpl?: typeof fetch; timeoutMs?: number } = {}): Promise<GeminiTestResult> {
+  if (!opts.apiKey && !getGeminiApiKey()) {
+    await hydrateGeminiKeyFromDesktopStore();
+  }
   const apiKey = (opts.apiKey ?? getGeminiApiKey()).trim();
   const model = opts.model ?? getGeminiModel();
   if (!apiKey) return { ok: false, model, ms: 0, messageTh: 'ยังไม่มี Gemini API Key' };

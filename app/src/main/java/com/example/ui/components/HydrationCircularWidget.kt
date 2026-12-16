@@ -244,6 +244,8 @@ fun HydrationCircularWidget(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Refractive Circular Ring Gauge
+                val trackBg = CrystalGlassWell
+                val trackDivider = CrystalDivider
                 Box(
                     modifier = Modifier
                         .size(116.dp)
@@ -258,7 +260,7 @@ fun HydrationCircularWidget(
 
                         // Recessed track
                         drawArc(
-                            color = Color(0xFF0A1426),
+                            color = trackBg,
                             startAngle = -90f,
                             sweepAngle = 360f,
                             useCenter = false,
@@ -267,7 +269,7 @@ fun HydrationCircularWidget(
                             style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                         )
                         drawArc(
-                            color = CrystalDivider,
+                            color = trackDivider,
                             startAngle = -90f,
                             sweepAngle = 360f,
                             useCenter = false,

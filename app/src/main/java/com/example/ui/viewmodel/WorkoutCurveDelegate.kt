@@ -251,40 +251,34 @@ class WorkoutCurveDelegate(
                 }
 
                 val parsed = withContext(Dispatchers.Default) {
-                    val res = HealthTelemetryFormatter.parseActivityFile(bytes, fileName, ActivitySource.LOCAL)
-                    if (res is ActivityParseResult.Success) {
-                        val summary = HealthTelemetryFormatter.buildCurveSummary(res.session)
-                        val chart = HealthTelemetryFormatter.downsampleCurveForChart(res.session)
-                        Triple(res.session.meta.id, Triple(summary, chart, res.session.warnings), null)
-                    } else {
-                        val fail = res as ActivityParseResult.Failure
-                        Triple("", null, fail)
-                    }
+                    parseOutcome(
+                        res = HealthTelemetryFormatter.parseActivityFile(bytes, fileName, ActivitySource.LOCAL),
+                        overrideSessionId = null
+                    )
                 }
 
-                val fail = parsed.third
-                val ok = parsed.second
-                if (fail != null) {
-                    _state.update {
-                        it.copy(status = CurveLoadStatus.ERROR, errorCode = fail.code, errorDetailTh = fail.messageTh)
+                when (parsed) {
+                    is CurveParseOutcome.Failed -> {
+                        val fail = parsed.failure
+                        _state.update {
+                            it.copy(status = CurveLoadStatus.ERROR, errorCode = fail.code, errorDetailTh = fail.messageTh)
+                        }
                     }
-                } else if (ok != null) {
-                    val key = "local:${parsed.first}"
-                    currentKey = key
-                    val summary = ok.first
-                    val chart = ok.second
-                    val warnings = ok.third
-                    cache.put(CurveCacheStore.Entry(key, summary, chart, null, null, System.currentTimeMillis()))
-                    _state.update {
-                        it.copy(
-                            status = CurveLoadStatus.READY,
-                            summary = summary,
-                            chart = chart,
-                            warnings = warnings,
-                            critique = null
-                        )
+                    is CurveParseOutcome.Ready -> {
+                        val key = "local:${parsed.sessionId}"
+                        currentKey = key
+                        cache.put(CurveCacheStore.Entry(key, parsed.summary, parsed.chart, null, null, System.currentTimeMillis()))
+                        _state.update {
+                            it.copy(
+                                status = CurveLoadStatus.READY,
+                                summary = parsed.summary,
+                                chart = parsed.chart,
+                                warnings = parsed.warnings,
+                                critique = null
+                            )
+                        }
+                        requestCritique(force = false)
                     }
-                    requestCritique(force = false)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -317,29 +311,21 @@ class WorkoutCurveDelegate(
         }
         val bytes = withDriveToken { tk -> HealthHubGoogleDriveClient.downloadActivityFile(tk, file) } ?: return
         val parsed = withContext(Dispatchers.Default) {
-            val res = HealthTelemetryFormatter.parseActivityFile(
-                bytes, file.name, ActivitySource.DRIVE, file.id, file.modifiedTime
+            parseOutcome(
+                HealthTelemetryFormatter.parseActivityFile(
+                    bytes, file.name, ActivitySource.DRIVE, file.id, file.modifiedTime
+                ),
+                overrideSessionId = file.id
             )
-            if (res is ActivityParseResult.Success) {
-                val summary = HealthTelemetryFormatter.buildCurveSummary(res.session)
-                val chart = HealthTelemetryFormatter.downsampleCurveForChart(res.session)
-                Triple(summary, chart, res.session.warnings)
-            } else res
         }
         when (parsed) {
-            is ActivityParseResult.Failure -> _state.update {
-                it.copy(status = CurveLoadStatus.ERROR, errorCode = parsed.code, errorDetailTh = parsed.messageTh)
+            is CurveParseOutcome.Failed -> _state.update {
+                it.copy(status = CurveLoadStatus.ERROR, errorCode = parsed.failure.code, errorDetailTh = parsed.failure.messageTh)
             }
-            is Triple<*, *, *> -> {
-                @Suppress("UNCHECKED_CAST")
-                val summary = parsed.first as CurveSummary
-                @Suppress("UNCHECKED_CAST")
-                val chart = parsed.second as List<ChartPoint>
-                @Suppress("UNCHECKED_CAST")
-                val warnings = parsed.third as List<String>
-                cache.put(CurveCacheStore.Entry(key, summary, chart, null, null, System.currentTimeMillis()))
+            is CurveParseOutcome.Ready -> {
+                cache.put(CurveCacheStore.Entry(key, parsed.summary, parsed.chart, null, null, System.currentTimeMillis()))
                 _state.update {
-                    it.copy(status = CurveLoadStatus.READY, summary = summary, chart = chart, warnings = warnings, critique = null)
+                    it.copy(status = CurveLoadStatus.READY, summary = parsed.summary, chart = parsed.chart, warnings = parsed.warnings, critique = null)
                 }
                 requestCritique(force = false)
             }
@@ -441,27 +427,16 @@ class WorkoutCurveDelegate(
             return
         }
         val parsed = withContext(Dispatchers.Default) {
-            val res = StravaCurveClient.fetchActivitySession(app, item)
-            if (res is ActivityParseResult.Success) {
-                val summary = HealthTelemetryFormatter.buildCurveSummary(res.session)
-                val chart = HealthTelemetryFormatter.downsampleCurveForChart(res.session)
-                Triple(summary, chart, res.session.warnings)
-            } else res
+            parseOutcome(StravaCurveClient.fetchActivitySession(app, item), overrideSessionId = key)
         }
         when (parsed) {
-            is ActivityParseResult.Failure -> _state.update {
-                it.copy(status = CurveLoadStatus.ERROR, errorCode = parsed.code, errorDetailTh = parsed.messageTh)
+            is CurveParseOutcome.Failed -> _state.update {
+                it.copy(status = CurveLoadStatus.ERROR, errorCode = parsed.failure.code, errorDetailTh = parsed.failure.messageTh)
             }
-            is Triple<*, *, *> -> {
-                @Suppress("UNCHECKED_CAST")
-                val summary = parsed.first as CurveSummary
-                @Suppress("UNCHECKED_CAST")
-                val chart = parsed.second as List<ChartPoint>
-                @Suppress("UNCHECKED_CAST")
-                val warnings = parsed.third as List<String>
-                cache.put(CurveCacheStore.Entry(key, summary, chart, null, null, System.currentTimeMillis()))
+            is CurveParseOutcome.Ready -> {
+                cache.put(CurveCacheStore.Entry(key, parsed.summary, parsed.chart, null, null, System.currentTimeMillis()))
                 _state.update {
-                    it.copy(status = CurveLoadStatus.READY, summary = summary, chart = chart, warnings = warnings, critique = null)
+                    it.copy(status = CurveLoadStatus.READY, summary = parsed.summary, chart = parsed.chart, warnings = parsed.warnings, critique = null)
                 }
                 requestCritique(force = false)
             }
@@ -483,6 +458,30 @@ class WorkoutCurveDelegate(
         _state.update { it.copy(critique = critique, critiqueLoading = false) }
         val key = currentKey
         if (critique != null && key != null) runCatching { cache.updateCritique(key, critique, lang.code) }
+    }
+
+    private fun parseOutcome(
+        res: ActivityParseResult,
+        overrideSessionId: String?
+    ): CurveParseOutcome = when (res) {
+        is ActivityParseResult.Success -> CurveParseOutcome.Ready(
+            sessionId = overrideSessionId ?: res.session.meta.id,
+            summary = HealthTelemetryFormatter.buildCurveSummary(res.session),
+            chart = HealthTelemetryFormatter.downsampleCurveForChart(res.session),
+            warnings = res.session.warnings
+        )
+        is ActivityParseResult.Failure -> CurveParseOutcome.Failed(res)
+    }
+
+    private sealed interface CurveParseOutcome {
+        data class Ready(
+            val sessionId: String,
+            val summary: CurveSummary,
+            val chart: List<ChartPoint>,
+            val warnings: List<String>
+        ) : CurveParseOutcome
+
+        data class Failed(val failure: ActivityParseResult.Failure) : CurveParseOutcome
     }
 
     private companion object {

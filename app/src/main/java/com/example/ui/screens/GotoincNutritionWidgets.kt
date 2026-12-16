@@ -428,7 +428,7 @@ private fun GotoincMealItemRow(
             Spacer(modifier = Modifier.height(2.dp))
             IconButton(
                 onClick = onDelete,
-                modifier = Modifier.size(30.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.DeleteOutline,

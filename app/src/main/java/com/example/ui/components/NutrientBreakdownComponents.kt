@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,7 +27,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocalDining
@@ -38,7 +35,6 @@ import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -47,7 +43,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +58,6 @@ import com.example.data.local.MealEntity
 import com.example.data.model.DailySummary
 import com.example.data.model.HealthConstants
 import com.example.ui.theme.ChillaxRoundedDisplayFamily
-import com.example.ui.theme.CrystalDivider
 import com.example.ui.theme.CrystalGlassElevated
 import com.example.ui.theme.CrystalGlassWell
 import com.example.ui.theme.CrystalIce
@@ -72,7 +66,6 @@ import com.example.ui.theme.CrystalRimBottom
 import com.example.ui.theme.CrystalRimTop
 import com.example.ui.theme.CrystalViolet
 import com.example.ui.theme.EmeraldMist
-import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.OutfitBodyFamily
 import com.example.ui.theme.SoftCoralRose
 import com.example.ui.theme.SpecularBorder
@@ -82,8 +75,6 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
 import com.example.ui.theme.WarmChampagne
 import com.example.ui.theme.tr
-import com.example.ui.theme.translateMealType
-import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
@@ -457,331 +448,11 @@ fun SingleNutrientLineRow(
     }
 }
 
-/**
- * Clean, streamlined Swipeable Daily Meals Carousel (eliminates redundant chrome layers).
- */
-@Composable
-fun SwipeableDailyMealsCarousel(
-    meals: List<MealEntity>,
-    onDeleteMeal: (Long) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    if (meals.isEmpty()) return
-    val lang = LocalAppLanguage.current
-    val pagerState = rememberPagerState(pageCount = { meals.size })
-    val coroutineScope = rememberCoroutineScope()
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        // Sleek Meal Selector Pills
-        if (meals.size > 1) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                itemsIndexed(meals) { index, meal ->
-                    val isCurrent = pagerState.currentPage == index
-                    val label = translateMealType(meal.mealType, lang)
-                    val shape = RoundedCornerShape(12.dp)
-                    Box(
-                        modifier = Modifier
-                            .clip(shape)
-                            .background(
-                                if (isCurrent) CrystalIce.copy(alpha = 0.22f)
-                                else CrystalGlassWell
-                            )
-                            .border(
-                                1.dp,
-                                if (isCurrent) CrystalIce.copy(alpha = 0.55f) else CrystalDivider,
-                                shape
-                            )
-                            .clickable {
-                                coroutineScope.launch { pagerState.animateScrollToPage(index) }
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = "${index + 1}. $label",
-                            color = if (isCurrent) CrystalIceLight else TextSecondary,
-                            fontFamily = ChillaxRoundedDisplayFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-
-        HorizontalPager(
-            state = pagerState,
-            pageSpacing = 12.dp,
-            contentPadding = PaddingValues(horizontal = 0.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("daily_meals_horizontal_pager")
-        ) { page ->
-            val meal = meals[page]
-            StructuredMealItemCard(
-                meal = meal,
-                onDeleteMeal = onDeleteMeal,
-                mealIndexBadge = "${page + 1}/${meals.size}"
-            )
-        }
-
-        // Minimal Crystal Pagination Dots
-        if (meals.size > 1) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                repeat(meals.size) { idx ->
-                    val isCurrent = idx == pagerState.currentPage
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 3.dp)
-                            .height(5.dp)
-                            .width(if (isCurrent) 20.dp else 6.dp)
-                            .clip(CircleShape)
-                            .background(if (isCurrent) CrystalIceLight else CrystalDivider)
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Refined Dark Obsidian Crystal Meal Card with clean 4-column macro well.
- */
-@Composable
-fun StructuredMealItemCard(
-    meal: MealEntity,
-    onDeleteMeal: (Long) -> Unit,
-    modifier: Modifier = Modifier,
-    mealIndexBadge: String? = null
-) {
-    val lang = LocalAppLanguage.current
-    val translatedType = translateMealType(meal.mealType, lang)
-    val micros = remember(meal.micronutrientsJson) { parseSingleMealMicronutrients(meal.micronutrientsJson) }
-    var expandedMicros by remember { mutableStateOf(false) }
-
-    CrystalSurfaceWell(
-        modifier = modifier.fillMaxWidth(),
-        cornerRadius = 18.dp,
-        accentColor = CrystalIce
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Top Row: Type pill + Index + Delete
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    CrystalPill(text = translatedType, accentColor = EmeraldMist)
-                    if (mealIndexBadge != null) {
-                        Text(
-                            text = mealIndexBadge,
-                            color = TextTertiary,
-                            fontFamily = OutfitBodyFamily,
-                            fontSize = 11.sp
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = { onDeleteMeal(meal.id) },
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = tr("ลบมื้ออาหาร", "Delete meal"),
-                        tint = SoftCoralRose.copy(alpha = 0.85f),
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-            }
-
-            // Title + Hero Calories
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = meal.name,
-                    color = TextPrimary,
-                    fontFamily = ChillaxRoundedDisplayFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(end = 10.dp)
-                )
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "${meal.calories}",
-                        color = CrystalIceLight,
-                        fontFamily = ChillaxRoundedDisplayFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp
-                    )
-                    Text(
-                        text = "kcal",
-                        color = TextTertiary,
-                        fontFamily = OutfitBodyFamily,
-                        fontSize = 10.sp
-                    )
-                }
-            }
-
-            // 4-Column Macro Breakdown Strip
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                MealMacroMiniCell(
-                    label = tr("โปรตีน", "Protein"),
-                    value = "${formatNutrientNumber(meal.proteinG)}g",
-                    color = EmeraldMist,
-                    modifier = Modifier.weight(1f)
-                )
-                MealMacroMiniCell(
-                    label = tr("คาร์บ", "Carbs"),
-                    value = "${formatNutrientNumber(meal.carbsG)}g",
-                    color = WarmChampagne,
-                    modifier = Modifier.weight(1f)
-                )
-                MealMacroMiniCell(
-                    label = tr("ไขมัน", "Fat"),
-                    value = "${formatNutrientNumber(meal.fatG)}g",
-                    color = CrystalViolet,
-                    modifier = Modifier.weight(1f)
-                )
-                MealMacroMiniCell(
-                    label = tr("โซเดียม", "Na"),
-                    value = "${meal.sodiumMg}mg",
-                    color = if (meal.sodiumMg > 900) SoftCoralRose else TextSecondary,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            if (meal.note.isNotBlank()) {
-                Text(
-                    text = meal.note,
-                    color = TextSecondary,
-                    fontFamily = OutfitBodyFamily,
-                    fontSize = 11.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            if (micros.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { expandedMicros = !expandedMicros }
-                        .padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = tr("สารอาหารย่อย (${micros.size})", "Micronutrients (${micros.size})"),
-                        color = CrystalIce,
-                        fontFamily = ChillaxRoundedDisplayFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.sp
-                    )
-                    Icon(
-                        imageVector = if (expandedMicros) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = null,
-                        tint = TextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                AnimatedVisibility(visible = expandedMicros) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        micros.forEach { (k, v) ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(text = k, color = TextSecondary, fontSize = 11.sp)
-                                Text(text = v, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MealMacroMiniCell(
-    label: String,
-    value: String,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(CrystalGlassWell)
-            .border(0.75.dp, CrystalDivider, RoundedCornerShape(10.dp))
-            .padding(horizontal = 6.dp, vertical = 7.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = label,
-            color = TextTertiary,
-            fontFamily = OutfitBodyFamily,
-            fontSize = 9.sp,
-            maxLines = 1
-        )
-        Text(
-            text = value,
-            color = color,
-            fontFamily = ChillaxRoundedDisplayFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 12.sp,
-            maxLines = 1
-        )
-    }
-}
-
 fun formatNutrientNumber(value: Double): String {
     return if (value % 1.0 == 0.0) {
         value.toInt().toString()
     } else {
         String.format(Locale.US, "%.1f", value)
-    }
-}
-
-fun parseSingleMealMicronutrients(raw: String): List<Pair<String, String>> {
-    if (raw.isBlank()) return emptyList()
-    return raw.split("|").mapNotNull { token ->
-        val idx = token.indexOf('=')
-        if (idx <= 0) return@mapNotNull null
-        val header = token.substring(0, idx).trim()
-        val numStr = token.substring(idx + 1).trim()
-        val unitMatch = Regex("\\((.*?)\\)").find(header)
-        val unit = unitMatch?.groupValues?.getOrNull(1) ?: ""
-        val cleanName = header.replace(Regex("\\s*\\(.*?\\)"), "").trim()
-        val displayVal = if (unit.isNotBlank()) "$numStr $unit" else numStr
-        cleanName to displayVal
     }
 }
 

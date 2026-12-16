@@ -263,9 +263,13 @@ object HealthHubGoogleDriveClient {
             }
         }
 
-    suspend fun saveAppDataConfig(accessToken: String, config: HealthHubDriveAppConfig): Boolean =
+    suspend fun saveAppDataConfig(
+        accessToken: String,
+        config: HealthHubDriveAppConfig,
+        knownFileId: String? = null
+    ): Boolean =
         withContext(Dispatchers.IO) {
-            val existingId = try {
+            val existingId = knownFileId ?: try {
                 readAppDataConfig(accessToken)?.first.orEmpty()
             } catch (e: GoogleAuthExpiredException) {
                 throw e

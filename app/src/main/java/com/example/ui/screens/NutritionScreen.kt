@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Restaurant
@@ -70,8 +72,6 @@ import com.example.ui.components.CrystalPill
 import com.example.ui.components.CrystalSectionHeader
 import com.example.ui.components.CrystalSurfaceWell
 import com.example.ui.components.DailyNutrientLineByLineCard
-import com.example.ui.components.PeriodEnergySummaryStrip
-import com.example.ui.components.SwipeableDailyMealsCarousel
 import com.example.ui.components.TelemetryPeriodMode
 import com.example.ui.components.WeeklyMacronutrientChart
 import com.example.ui.components.buildMonthlyPeriods
@@ -130,14 +130,17 @@ fun NutritionScreen(
     waterIntakeMl: Int = 2250,
     onAddWater: (Int) -> Unit = {},
     isSheetSyncing: Boolean = false,
-    sheetSyncStatus: String? = null,
-    lastSheetSyncTime: String? = null,
-    onSyncGoogleSheet: () -> Unit = {}
+    onSyncGoogleSheet: () -> Unit = {},
+    expandHealthSyncInitial: Boolean = false
 ) {
     val context = LocalContext.current
     var showAddMealDialog by remember { mutableStateOf(false) }
     var periodMode by remember { mutableStateOf(TelemetryPeriodMode.DAILY) }
     var selectedMealFilter by remember { mutableStateOf(GotoincMealFilter.ALL) }
+    var showNutrientMatrix by remember { mutableStateOf(false) }
+    var showHealthSyncCard by remember(expandHealthSyncInitial, hasHealthConnectPermission, isHealthConnectAvailable) {
+        mutableStateOf(expandHealthSyncInitial || (isHealthConnectAvailable && !hasHealthConnectPermission))
+    }
 
     val weeklyPeriods = remember(dailySummaries, allMeals) {
         buildWeeklyPeriods(dailySummaries, allMeals)
@@ -292,7 +295,7 @@ fun NutritionScreen(
                         }
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
                                 .background(GotoincOrange.copy(alpha = 0.12f))
                                 .border(1.25.dp, GotoincOrange, CircleShape)
@@ -322,6 +325,49 @@ fun NutritionScreen(
                     waterIntakeMl = waterIntakeMl,
                     onAddWater = onAddWater
                 )
+            }
+
+            // Compact 1-Row Capture Strip (Camera AI + AI Scanner + Custom Meal)
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CrystalButton(
+                        text = tr("ถ่ายรูป", "Camera"),
+                        icon = Icons.Default.CameraAlt,
+                        isPrimary = true,
+                        onClick = {
+                            val hasPerm = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasPerm) {
+                                cameraLauncher.launch(null)
+                            } else {
+                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        testTag = "nutrition_camera_snap_button"
+                    )
+                    CrystalButton(
+                        text = tr("AI สแกน", "AI Scan"),
+                        icon = Icons.Default.AutoAwesome,
+                        isPrimary = false,
+                        onClick = onOpenAiMealScanner,
+                        modifier = Modifier.weight(1f),
+                        testTag = "nutrition_open_ai_snap_button"
+                    )
+                    CrystalButton(
+                        text = tr("+ กรอกเอง", "+ Custom"),
+                        icon = Icons.Default.Add,
+                        isPrimary = false,
+                        onClick = { showAddMealDialog = true },
+                        modifier = Modifier.weight(1f),
+                        testTag = "nutrition_open_custom_meal_dialog_button"
+                    )
+                }
             }
 
             // Crystal Period Mode Filter (Daily / Weekly / Monthly) + Selector Ribbon
@@ -398,20 +444,6 @@ fun NutritionScreen(
                 }
             }
 
-            // Period Cal In / Cal Out / Cal Deficit Crystal Strip
-            item {
-                PeriodEnergySummaryStrip(periodSummary = activePeriodSummary)
-            }
-
-            // Daily / Weekly / Monthly Nutrient Matrix Card
-            item {
-                DailyNutrientLineByLineCard(
-                    summary = currentSummary,
-                    todayMeals = todayMeals,
-                    periodSummary = activePeriodSummary
-                )
-            }
-
             // Logged Meals Section (Gotoinc Filter Chips + Categorized Cards)
             item {
                 CrystalSectionHeader(
@@ -474,8 +506,8 @@ fun NutritionScreen(
                             )
                             Text(
                                 text = tr(
-                                    "ดึงจอลงเพื่อซิงค์จาก Google Sheet หรือบันทึกมื้ออาหารด้านล่าง",
-                                    "Pull down to sync from Google Sheet or log a meal below"
+                                    "ดึงจอลงเพื่อซิงค์จาก Google Sheet หรือกดถ่ายรูป/เพิ่มมื้อด้านบน",
+                                    "Pull down to sync from Google Sheet or log a meal above"
                                 ),
                                 color = TextSecondary,
                                 fontFamily = OutfitBodyFamily,
@@ -494,97 +526,6 @@ fun NutritionScreen(
                 }
             }
 
-            // Quick Log & Custom Meal Actions
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CrystalButton(
-                        text = tr("เพิ่มมื้ออาหาร (กรอกเอง)", "Log Custom Meal"),
-                        icon = Icons.Default.Add,
-                        isPrimary = true,
-                        onClick = { showAddMealDialog = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        testTag = "nutrition_open_custom_meal_dialog_button"
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CrystalButton(
-                            text = "+ Salmon Bowl",
-                            icon = Icons.Default.Add,
-                            isPrimary = false,
-                            onClick = { onAddMeal("Grilled Salmon Quinoa Bowl", 580, 44.0, 52.0, 18.0, 490, "มื้อกลางวัน") },
-                            modifier = Modifier.weight(1f),
-                            testTag = "nutrition_add_salmon_button"
-                        )
-                        CrystalButton(
-                            text = "+ Greek Yogurt",
-                            icon = Icons.Default.Add,
-                            isPrimary = false,
-                            onClick = { onAddMeal("0% Greek Yogurt & Chia", 190, 22.0, 14.0, 3.0, 85, "อาหารว่าง") },
-                            modifier = Modifier.weight(1f),
-                            testTag = "nutrition_add_yogurt_button"
-                        )
-                    }
-                }
-            }
-
-            // Gemini AI Camera Meal Estimator Card
-            item {
-                CrystalCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("nutrition_gemini_camera_card"),
-                    cornerRadius = 22.dp,
-                    accentGlow = EmeraldMist
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        CrystalSectionHeader(
-                            title = tr("ประเมินอาหารด้วยกล้อง AI", "Gemini AI Meal Scanner"),
-                            subtitle = tr("คำนวณมาโคร Atwater 4-4-9 อัตโนมัติ", "Automatic Atwater 4-4-9 macro breakdown"),
-                            icon = Icons.Default.AutoAwesome,
-                            accentColor = EmeraldMist,
-                            trailing = {
-                                CrystalPill(text = "Gemini 3.8", accentColor = EmeraldMist)
-                            }
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            CrystalButton(
-                                text = tr("ถ่ายรูปอาหาร", "Camera Snap"),
-                                icon = Icons.Default.CameraAlt,
-                                onClick = {
-                                    val hasPerm = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.CAMERA
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (hasPerm) {
-                                        cameraLauncher.launch(null)
-                                    } else {
-                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                                testTag = "nutrition_camera_snap_button"
-                            )
-                            CrystalButton(
-                                text = tr("เปิด AI Scanner", "Open Scanner"),
-                                icon = Icons.Default.AutoAwesome,
-                                isPrimary = false,
-                                onClick = onOpenAiMealScanner,
-                                modifier = Modifier.weight(1f),
-                                testTag = "nutrition_open_ai_snap_button"
-                            )
-                        }
-                    }
-                }
-            }
-
             // Period Macronutrient Breakdown Chart
             if (chartSummaries.isNotEmpty()) {
                 item {
@@ -598,32 +539,108 @@ fun NutritionScreen(
                 }
             }
 
-            // Google Health & Health Connect Bidirectional Sync Card
+            // Collapsible Deep Nutrient Matrix
             item {
-                GoogleHealthSyncCard(
-                    intakeKcal = currentSummary.intakeKcal,
-                    activeBurnKcal = currentSummary.activeBurnKcal,
-                    totalBurnKcal = currentSummary.tdee,
-                    proteinG = currentSummary.proteinG,
-                    carbsG = currentSummary.carbsG,
-                    fatG = currentSummary.fatG,
-                    sodiumMg = currentSummary.sodiumMg,
-                    isSyncing = isGoogleHealthSyncing,
-                    syncStatus = googleHealthSyncStatus,
-                    lastSyncTime = lastGoogleHealthSyncTime,
-                    autoSyncEnabled = autoSyncGoogleHealth,
-                    isHealthConnectAvailable = isHealthConnectAvailable,
-                    hasHealthConnectPermission = hasHealthConnectPermission,
-                    onSyncNow = onSyncToGoogleHealth,
-                    onReadExpenditure = onReadExpenditureFromHealthConnect,
-                    onToggleAutoSync = onToggleAutoSyncGoogleHealth,
-                    onRequestPermissions = onRequestHealthPermissions,
-                    onSyncFullHistory = onSyncFullHistory,
-                    huaweiHealthStatus = huaweiHealthStatus,
-                    isHuaweiHealthSyncing = isHuaweiHealthSyncing,
-                    onConnectHuaweiHealth = onConnectHuaweiHealth,
-                    onSyncHuaweiHistory = onSyncHuaweiHistory
-                )
+                CrystalCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clickable { showNutrientMatrix = !showNutrientMatrix },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CrystalSectionHeader(
+                                title = tr("สารอาหารเชิงลึก (มาโคร & โซเดียม)", "Deep Nutrient Matrix"),
+                                subtitle = tr(activePeriodSummary.periodTitleTh, activePeriodSummary.periodTitleEn),
+                                icon = Icons.Default.Restaurant,
+                                accentColor = EmeraldMist,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = if (showNutrientMatrix) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = null,
+                                tint = TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        AnimatedVisibility(visible = showNutrientMatrix) {
+                            DailyNutrientLineByLineCard(
+                                summary = currentSummary,
+                                todayMeals = todayMeals,
+                                periodSummary = activePeriodSummary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Collapsible Google Health Connect & Huawei HMS Sync Card
+            item {
+                CrystalCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("google_health_sync_card"),
+                    cornerRadius = 22.dp,
+                    accentGlow = EmeraldMist
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val connLabel = when {
+                            !isHealthConnectAvailable -> tr("ไม่พบ HC", "HC Missing")
+                            hasHealthConnectPermission -> tr("เชื่อมต่อแล้ว", "Connected")
+                            else -> tr("รอขอสิทธิ์", "Needs Auth")
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clickable { showHealthSyncCard = !showHealthSyncCard },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CrystalSectionHeader(
+                                title = tr("ซิงค์ Health Connect & Huawei", "Health Connect & Huawei Sync"),
+                                subtitle = if (autoSyncGoogleHealth) "Auto 15m • $connLabel" else connLabel,
+                                icon = Icons.Default.Favorite,
+                                accentColor = EmeraldMist,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = if (showHealthSyncCard) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = null,
+                                tint = TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        AnimatedVisibility(visible = showHealthSyncCard) {
+                            GoogleHealthSyncCard(
+                                intakeKcal = currentSummary.intakeKcal,
+                                activeBurnKcal = currentSummary.activeBurnKcal,
+                                totalBurnKcal = currentSummary.tdee,
+                                proteinG = currentSummary.proteinG,
+                                carbsG = currentSummary.carbsG,
+                                fatG = currentSummary.fatG,
+                                sodiumMg = currentSummary.sodiumMg,
+                                isSyncing = isGoogleHealthSyncing,
+                                syncStatus = googleHealthSyncStatus,
+                                lastSyncTime = lastGoogleHealthSyncTime,
+                                autoSyncEnabled = autoSyncGoogleHealth,
+                                isHealthConnectAvailable = isHealthConnectAvailable,
+                                hasHealthConnectPermission = hasHealthConnectPermission,
+                                onSyncNow = onSyncToGoogleHealth,
+                                onReadExpenditure = onReadExpenditureFromHealthConnect,
+                                onToggleAutoSync = onToggleAutoSyncGoogleHealth,
+                                onRequestPermissions = onRequestHealthPermissions,
+                                onSyncFullHistory = onSyncFullHistory,
+                                huaweiHealthStatus = huaweiHealthStatus,
+                                isHuaweiHealthSyncing = isHuaweiHealthSyncing,
+                                onConnectHuaweiHealth = onConnectHuaweiHealth,
+                                onSyncHuaweiHistory = onSyncHuaweiHistory
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -657,19 +674,10 @@ private fun GoogleHealthSyncCard(
     onConnectHuaweiHealth: () -> Unit = {},
     onSyncHuaweiHistory: () -> Unit = {}
 ) {
-    CrystalCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("google_health_sync_card"),
-        cornerRadius = 24.dp,
-        accentGlow = EmeraldMist
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
             val connectionLabel = when {
                 !isHealthConnectAvailable -> tr("ไม่พบ HC", "HC Missing")
                 hasHealthConnectPermission -> tr("เชื่อมต่อแล้ว", "Connected")
@@ -937,6 +945,5 @@ private fun GoogleHealthSyncCard(
                     testTag = "nutrition_huawei_health_button"
                 )
             }
-        }
     }
 }

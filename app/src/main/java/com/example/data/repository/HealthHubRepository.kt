@@ -447,7 +447,9 @@ class HealthHubRepository(
         if (token != null) {
             try {
                 // 1a. Auto-restore healthhub-config.json from appDataFolder if needed or requested
-                val appConfig = HealthHubGoogleDriveClient.readAppDataConfig(token)?.second
+                val appConfigPair = HealthHubGoogleDriveClient.readAppDataConfig(token)
+                val existingCfgFileId = appConfigPair?.first.orEmpty()
+                val appConfig = appConfigPair?.second
                 if (appConfig != null) {
                     val cfgSheet = GoogleAppsScriptService.extractSpreadsheetId(appConfig.spreadsheetId)
                     if (cfgSheet != HealthConstants.DEFAULT_SPREADSHEET_ID &&
@@ -462,6 +464,16 @@ class HealthHubRepository(
                     }
                     if (appConfig.activeYear >= 2026 && preferDriveRestore) {
                         resolvedYear = appConfig.activeYear
+                    }
+                    if (appConfig.geminiApiKey.isNotBlank() &&
+                        (preferDriveRestore || getSetting("gemini_api_key").isNullOrBlank())
+                    ) {
+                        saveSetting("gemini_api_key", appConfig.geminiApiKey)
+                    }
+                    if (appConfig.geminiModel.isNotBlank() &&
+                        (preferDriveRestore || getSetting("gemini_model").isNullOrBlank())
+                    ) {
+                        saveSetting("gemini_model", appConfig.geminiModel)
                     }
                     appContext?.let { ctx ->
                         StravaCurveClient.saveCredentialsFromDrive(
@@ -511,9 +523,11 @@ class HealthHubRepository(
                             resolvedYear = resolvedYear,
                         )
 
-                        // 1e. Backup healthhub-config.json to appDataFolder after sync (preserving Desktop-bound optional fields)
+                        // 1e. Backup healthhub-config.json to appDataFolder after sync (1-pass PATCH when fileId known)
                         runCatching {
                             val localStrava = appContext?.let { StravaCurveClient.readCredentials(it) }
+                            val localGeminiKey = getSetting("gemini_api_key").orEmpty().ifBlank { appConfig?.geminiApiKey.orEmpty() }
+                            val localGeminiModel = getSetting("gemini_model").orEmpty().ifBlank { appConfig?.geminiModel.orEmpty() }
                             HealthHubGoogleDriveClient.saveAppDataConfig(
                                 accessToken = token,
                                 config = HealthHubDriveAppConfig(
@@ -523,8 +537,8 @@ class HealthHubRepository(
                                     activeYear = resolvedYear,
                                     updatedAt = Instant.now().toString(),
                                     updatedBy = "android",
-                                    geminiApiKey = appConfig?.geminiApiKey.orEmpty(),
-                                    geminiModel = appConfig?.geminiModel.orEmpty(),
+                                    geminiApiKey = localGeminiKey,
+                                    geminiModel = localGeminiModel,
                                     googleClientId = appConfig?.googleClientId.orEmpty(),
                                     githubReadToken = appConfig?.githubReadToken.orEmpty(),
                                     stravaClientId = localStrava?.clientId?.ifBlank { appConfig?.stravaClientId.orEmpty() }
@@ -536,6 +550,7 @@ class HealthHubRepository(
                                     stravaAthleteName = localStrava?.athleteName?.ifBlank { appConfig?.stravaAthleteName.orEmpty() }
                                         ?: appConfig?.stravaAthleteName.orEmpty(),
                                 ),
+                                knownFileId = existingCfgFileId,
                             )
                         }
 

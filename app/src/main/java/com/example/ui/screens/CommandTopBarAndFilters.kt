@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.LocalHospital
-import androidx.compose.material.icons.filled.MovieFilter
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
@@ -80,7 +79,6 @@ private fun formatGotoincTopDate(isoDate: String): String {
 @Composable
 internal fun CommandTopBar(
     onOpenMedical: () -> Unit,
-    onOpenReelShowcase: () -> Unit,
     onOpenSettings: () -> Unit,
     selectedDate: String = "",
     userName: String = ""
@@ -136,15 +134,6 @@ internal fun CommandTopBar(
                     accentBorder = SoftCoralRose.copy(alpha = 0.45f),
                     sizeDp = 34.dp,
                     testTag = "open_medical_button"
-                )
-                CrystalIconButton(
-                    icon = Icons.Filled.MovieFilter,
-                    contentDescription = tr("สรุปรายเดือน Reel", "Monthly Reel"),
-                    onClick = onOpenReelShowcase,
-                    tint = WarmChampagne,
-                    accentBorder = WarmChampagne.copy(alpha = 0.45f),
-                    sizeDp = 34.dp,
-                    testTag = "open_reel_showcase_button"
                 )
                 CrystalIconButton(
                     icon = Icons.Filled.Tune,
@@ -221,54 +210,44 @@ internal fun CommandQuickActionStrip(
     onOpenWorkoutCurve: () -> Unit,
     onOpenIceCard: () -> Unit
 ) {
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("command_quick_action_strip"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            QuickActionTile(
-                label = tr("📸 AI Snap ถ่ายรูปอาหาร", "📸 AI Snap Meal"),
-                isPrimary = true,
-                accent = CrystalIce,
-                testTag = "quick_action_ai_snap",
-                onClick = onOpenAiSnap,
-                modifier = Modifier.weight(1f)
-            )
-            QuickActionTile(
-                label = tr("+ เพิ่มมื้อด่วน", "+ Quick Add Meal"),
-                isPrimary = false,
-                accent = EmeraldMist,
-                testTag = "quick_action_add_meal",
-                onClick = onOpenQuickAddMeal,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            QuickActionTile(
-                label = tr("🏃 กราฟวิ่งล่าสุด", "🏃 Latest Run Curve"),
-                isPrimary = false,
-                accent = CrystalIceLight,
-                testTag = "quick_action_workout_curve",
-                onClick = onOpenWorkoutCurve,
-                modifier = Modifier.weight(1f)
-            )
-            QuickActionTile(
-                label = tr("🆘 บัตรฉุกเฉิน 2 วินาที", "🆘 2-Sec ICE Card"),
-                isPrimary = false,
-                accent = SoftCoralRose,
-                testTag = "quick_action_ice_card",
-                onClick = onOpenIceCard,
-                modifier = Modifier.weight(1f)
-            )
-        }
+        QuickActionTile(
+            label = tr("📸 สแกน", "📸 Snap"),
+            isPrimary = true,
+            accent = CrystalIce,
+            testTag = "quick_action_ai_snap",
+            onClick = onOpenAiSnap,
+            modifier = Modifier.weight(1f)
+        )
+        QuickActionTile(
+            label = tr("+ มื้อด่วน", "+ Meal"),
+            isPrimary = false,
+            accent = EmeraldMist,
+            testTag = "quick_action_add_meal",
+            onClick = onOpenQuickAddMeal,
+            modifier = Modifier.weight(1f)
+        )
+        QuickActionTile(
+            label = tr("🏃 กราฟวิ่ง", "🏃 Curve"),
+            isPrimary = false,
+            accent = CrystalIceLight,
+            testTag = "quick_action_workout_curve",
+            onClick = onOpenWorkoutCurve,
+            modifier = Modifier.weight(1f)
+        )
+        QuickActionTile(
+            label = tr("🆘 ICE", "🆘 ICE"),
+            isPrimary = false,
+            accent = SoftCoralRose,
+            testTag = "quick_action_ice_card",
+            onClick = onOpenIceCard,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 
@@ -301,7 +280,7 @@ private fun QuickActionTile(
             .background(bgBrush)
             .border(1.dp, borderBrush, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 6.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -309,7 +288,7 @@ private fun QuickActionTile(
             color = if (isPrimary) TextOnCrystal else TextPrimary,
             fontFamily = ChillaxRoundedDisplayFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

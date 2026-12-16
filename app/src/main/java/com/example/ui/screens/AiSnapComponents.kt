@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
@@ -58,7 +57,6 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.CategoryType
 import com.example.ui.components.CrystalButton
 import com.example.ui.components.CrystalCard
-import com.example.ui.components.CrystalPill
 import com.example.ui.theme.ChillaxRoundedDisplayFamily
 import com.example.ui.theme.ClaySurfaceBottom
 import com.example.ui.theme.ClaySurfaceTop
@@ -97,107 +95,6 @@ typealias AiSnapFieldChangeCallback = (
     sleepScore: String?,
     sleepHrvMs: String?
 ) -> Unit
-
-@Composable
-internal fun AiSnapQuickMealsCard(
-    activeDate: String,
-    todayMealsCount: Int,
-    onOpenCustomMealDialog: () -> Unit,
-    onAddMeal: (name: String, calories: Int, protein: Double, carbs: Double, fat: Double, sodium: Int, mealType: String) -> Unit
-) {
-    CrystalCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("add_meal_hub_card"),
-        cornerRadius = 22.dp
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = tr("🍽️ เพิ่มมื้ออาหารเข้าวันที่ $activeDate", "🍽️ Log Meal for $activeDate"),
-                    color = EmeraldMist,
-                    fontFamily = ChillaxRoundedDisplayFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
-                )
-                CrystalPill(
-                    text = tr("วันนี้ $todayMealsCount มื้อ", "$todayMealsCount Meals"),
-                    accentColor = CrystalIce
-                )
-            }
-
-            CrystalButton(
-                text = tr("✍️ กรอกเพิ่มมื้ออาหารเอง (ชื่อเมนู + P/C/F)", "✍️ Add Custom Meal (Manual Entry)"),
-                icon = Icons.Default.Add,
-                isPrimary = true,
-                onClick = onOpenCustomMealDialog,
-                modifier = Modifier.fillMaxWidth(),
-                testTag = "ai_hub_open_custom_meal_dialog_button"
-            )
-
-            Text(
-                text = tr("⚡ กดเพิ่มเมนูยอดฮิตใน 1 แตะ:", "⚡ 1-Tap Quick Add Favorites:"),
-                color = TextSecondary,
-                fontSize = 11.sp
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CrystalButton(
-                    text = tr("+ อกไก่ลีน (320)", "+ Lean Chicken (320)"),
-                    icon = Icons.Default.Add,
-                    isPrimary = false,
-                    onClick = {
-                        onAddMeal("อกไก่ย่างลีน + ไข่ต้ม 2 ฟอง", 320, 42.0, 4.0, 9.0, 380, "มื้อเสริมโปรตีน")
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                CrystalButton(
-                    text = tr("+ ข้าวมันไก่ต้ม (530)", "+ Chicken Rice (530)"),
-                    icon = Icons.Default.Add,
-                    isPrimary = false,
-                    onClick = {
-                        onAddMeal("ข้าวมันไก่ต้มลีน (ไม่หนัง)", 530, 34.0, 62.0, 15.0, 780, "มื้อกลางวัน")
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CrystalButton(
-                    text = "+ Salmon Bowl (580)",
-                    icon = Icons.Default.Add,
-                    isPrimary = false,
-                    onClick = {
-                        onAddMeal("Grilled Salmon Quinoa Bowl", 580, 44.0, 52.0, 18.0, 490, "มื้อเย็น")
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                CrystalButton(
-                    text = tr("+ เวย์โปรตีน (130)", "+ Whey Shake (130)"),
-                    icon = Icons.Default.Add,
-                    isPrimary = false,
-                    onClick = {
-                        onAddMeal("Whey Protein Isolate 1.5 Scoop", 130, 27.0, 2.0, 1.0, 95, "อาหารว่าง")
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-    }
-}
 
 @Composable
 internal fun AiSnapViewfinderCard(
@@ -452,39 +349,6 @@ internal fun CategoryChip(
             color = if (isSelected) CrystalIce else TextSecondary,
             fontFamily = ChillaxRoundedDisplayFamily,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-            fontSize = 11.sp,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-internal fun PresetPill(
-    title: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    testTag: String
-) {
-    Box(
-        modifier = modifier
-            .testTag(testTag)
-            .height(34.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(CrystalGlassElevated)
-            .border(1.dp, SpecularBorder, RoundedCornerShape(12.dp))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(color = CrystalIce),
-                onClick = onClick
-            )
-            .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = title,
-            color = TextPrimary,
-            fontFamily = ChillaxRoundedDisplayFamily,
-            fontWeight = FontWeight.Medium,
             fontSize = 11.sp,
             maxLines = 1
         )

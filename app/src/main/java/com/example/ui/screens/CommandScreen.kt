@@ -22,10 +22,7 @@ import com.example.data.model.DeviceSource
 import com.example.data.model.EnergyStatus
 import com.example.data.model.GeminiChatMessage
 import com.example.data.model.HealthConstants
-import com.example.data.model.TomorrowPlanSummary
 import com.example.ui.components.AddCustomMealDialog
-import com.example.ui.components.HabitStreakItem
-import com.example.ui.components.HydrationCircularWidget
 import com.example.ui.components.TelemetryPeriodMode
 import com.example.ui.components.buildMonthlyPeriods
 import com.example.ui.components.buildWeeklyPeriods
@@ -42,34 +39,19 @@ fun CommandScreen(
     allMeals: List<MealEntity> = todayMeals,
     selectedDate: String = "2026-10-23",
     onSelectDate: (String) -> Unit = {},
-    tomorrowPlan: TomorrowPlanSummary? = null,
-    onToggleTomorrowSlot: (String) -> Unit = {},
     geminiChatMessages: List<GeminiChatMessage> = emptyList(),
     isGeminiTyping: Boolean = false,
     onSendGeminiMessage: (String) -> Unit = {},
-    isGoogleHealthSyncing: Boolean = false,
-    googleHealthSyncStatus: String = "พร้อมซิงค์รายการอาหารเข้า Google Health Connect",
-    lastGoogleHealthSyncTime: String? = "23/10/2026, 20:15",
-    onSyncToGoogleHealth: () -> Unit = {},
-    onReadExpenditureFromHealthConnect: () -> Unit = {},
-    habitItems: List<HabitStreakItem> = emptyList(),
     waterIntakeMl: Int = 2250,
     onAddWater: (Int) -> Unit = {},
-    onResetWater: () -> Unit = {},
-    onToggleHabit: (String) -> Unit = {},
     onAddMeal: (name: String, calories: Int, protein: Double, carbs: Double, fat: Double, sodium: Int, mealType: String) -> Unit,
-    onDeleteMeal: (Long) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenInsights: () -> Unit,
     onOpenAiSnap: () -> Unit = {},
-    onOpenEcosystemGuide: () -> Unit = {},
-    onOpenReelShowcase: () -> Unit = {},
     onNavigateToNutrition: () -> Unit = {},
     onOpenMedical: () -> Unit = {},
     onOpenIceCard: () -> Unit = onOpenMedical,
     isSheetSyncing: Boolean = false,
-    sheetSyncStatus: String? = null,
-    lastSheetSyncTime: String? = null,
     onSyncGoogleSheet: () -> Unit = {},
     latestCurveSummary: com.example.data.health.CurveSummary? = null,
     onOpenWorkoutCurve: () -> Unit = {},
@@ -202,7 +184,6 @@ fun CommandScreen(
             item {
                 CommandTopBar(
                     onOpenMedical = onOpenMedical,
-                    onOpenReelShowcase = onOpenReelShowcase,
                     onOpenSettings = onOpenSettings,
                     selectedDate = currentSummary.date,
                     userName = userName
@@ -218,6 +199,24 @@ fun CommandScreen(
                     proteinTarget = proteinTarget,
                     currentSummary = currentSummary,
                     latestCurveSummary = latestCurveSummary,
+                    onNavigateToNutrition = onNavigateToNutrition,
+                    onOpenWorkoutCurve = onOpenWorkoutCurve
+                )
+            }
+
+            item {
+                GotoincDailyScheduleCard(
+                    waterIntakeMl = waterIntakeMl,
+                    exactProtein = exactProtein,
+                    proteinTarget = proteinTarget,
+                    exactIntake = exactIntake,
+                    exactTdee = exactTdee,
+                    todayMeals = todayMeals,
+                    currentSummary = currentSummary,
+                    latestCurveSummary = latestCurveSummary,
+                    onAddWater = onAddWater,
+                    onOpenQuickAddMeal = { showQuickAddMealDialog = true },
+                    onOpenAiSnap = onOpenAiSnap,
                     onNavigateToNutrition = onNavigateToNutrition,
                     onOpenWorkoutCurve = onOpenWorkoutCurve
                 )
@@ -271,44 +270,10 @@ fun CommandScreen(
             }
 
             item {
-                GotoincDailyScheduleCard(
-                    waterIntakeMl = waterIntakeMl,
-                    exactProtein = exactProtein,
-                    proteinTarget = proteinTarget,
-                    exactIntake = exactIntake,
-                    exactTdee = exactTdee,
-                    todayMeals = todayMeals,
-                    currentSummary = currentSummary,
-                    latestCurveSummary = latestCurveSummary,
-                    onAddWater = onAddWater,
-                    onOpenQuickAddMeal = { showQuickAddMealDialog = true },
-                    onOpenAiSnap = onOpenAiSnap,
-                    onNavigateToNutrition = onNavigateToNutrition,
-                    onOpenWorkoutCurve = onOpenWorkoutCurve
-                )
-            }
-
-            item {
                 BentoMetricsRow(
-                    isMultiPeriod = isMultiPeriod,
-                    exactProtein = exactProtein,
-                    proteinTarget = proteinTarget,
-                    proteinPct = proteinPct,
-                    proteinRemaining = proteinRemaining,
-                    activePeriodSummary = activePeriodSummary,
                     currentSummary = currentSummary,
-                    onNavigateToNutrition = onNavigateToNutrition,
                     onOpenInsights = onOpenInsights
                 )
-            }
-
-            if (latestCurveSummary != null) {
-                item {
-                    WorkoutCurveQuickBanner(
-                        latestSummary = latestCurveSummary,
-                        onOpenWorkoutCurve = onOpenWorkoutCurve
-                    )
-                }
             }
 
             item {
@@ -322,39 +287,6 @@ fun CommandScreen(
                     onSelectDate = onSelectDate,
                     onOpenAiSnap = onOpenAiSnap
                 )
-            }
-
-            item {
-                DailyMealsHealthConnectCard(
-                    todayMeals = todayMeals,
-                    currentDate = currentSummary.date,
-                    exactIntake = exactIntake,
-                    exactTdee = exactTdee,
-                    isGoogleHealthSyncing = isGoogleHealthSyncing,
-                    onDeleteMeal = onDeleteMeal,
-                    onOpenAiSnap = onOpenAiSnap,
-                    onSyncToGoogleHealth = onSyncToGoogleHealth,
-                    onOpenEcosystemGuide = onOpenEcosystemGuide
-                )
-            }
-
-            item {
-                HydrationCircularWidget(
-                    waterIntakeMl = waterIntakeMl,
-                    targetMl = 3000,
-                    streakDays = habitItems.firstOrNull { it.id == "habit_hydration" }?.streakDays ?: 6,
-                    onAddWater = onAddWater,
-                    onResetWater = onResetWater
-                )
-            }
-
-            if (tomorrowPlan != null) {
-                item {
-                    TomorrowActionPlanCard(
-                        tomorrowPlan = tomorrowPlan,
-                        onToggleTomorrowSlot = onToggleTomorrowSlot
-                    )
-                }
             }
 
             item {

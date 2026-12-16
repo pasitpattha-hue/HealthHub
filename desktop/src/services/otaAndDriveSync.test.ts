@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { installMemoryStorage } from '../utils/__fixtures__/memoryStorage';
+import { getGeminiApiKey, resetGeminiKeyMemoryForTests } from './geminiCurveCoach';
 import {
   buildDriveConfigPayload,
   parseBatchGetValueRanges,
@@ -20,7 +22,7 @@ describe('otaService', () => {
     expect(normalizeVersionTag('v7.1.0')).toBe('7.1.0');
     expect(normalizeVersionTag(' V7.2.0-beta.1 ')).toBe('7.2.0-beta.1');
 
-    expect(isNewerVersion('7.4.2', HEALTHHUB_DESKTOP_VERSION)).toBe(true);
+    expect(isNewerVersion('7.4.3', HEALTHHUB_DESKTOP_VERSION)).toBe(true);
     expect(isNewerVersion('v7.10.0', '7.2.0')).toBe(true);
     expect(isNewerVersion('v7.1.0', '7.1.0')).toBe(false);
     expect(isNewerVersion('7.0.0', '7.1.0')).toBe(false);
@@ -58,6 +60,8 @@ describe('otaService', () => {
 
 describe('googleSheetsDirectSync & Drive auto-restore', () => {
   afterEach(() => {
+    resetGeminiKeyMemoryForTests();
+    delete (window as { HealthHubDesktop?: unknown }).HealthHubDesktop;
     vi.unstubAllGlobals();
   });
 
@@ -125,6 +129,7 @@ describe('googleSheetsDirectSync & Drive auto-restore', () => {
             activeYear: 2026,
             updatedAt: '2026-12-13T12:00:00Z',
             updatedBy: 'android',
+            geminiApiKey: 'AIzaSyDriveSynced9999',
           }),
           { status: 200 }
         );
@@ -160,6 +165,16 @@ describe('googleSheetsDirectSync & Drive auto-restore', () => {
       return new Response('Unexpected URL: ' + url, { status: 500 });
     });
 
+    installMemoryStorage();
+    const privStore: Record<string, unknown> = {};
+    window.HealthHubDesktop = {
+      isElectron: true,
+      readPrivateAuth: async () => ({ ...privStore }),
+      writePrivateAuth: async (patch) => {
+        Object.assign(privStore, patch);
+        return { ...privStore };
+      },
+    };
     vi.stubGlobal('fetch', fetchMock);
 
     const res = await syncHealthHubViaDirectDrive({
@@ -172,6 +187,14 @@ describe('googleSheetsDirectSync & Drive auto-restore', () => {
 
     expect(res.spreadsheetId).toBe('1RestoredHealthHubSheetId');
     expect(res.discoveredGasUrl).toBe('https://script.google.com/macros/s/AKfycbRestoredHH/exec');
+    expect(getGeminiApiKey()).toBe('AIzaSyDriveSynced9999');
+    expect(privStore.geminiApiKey).toBe('AIzaSyDriveSynced9999');
+    expect(localStorage.getItem('healthhub_gemini_api_key_v1')).toBeNull();
+
+    // 1-pass check: appDataFolder list + media read must each only run ONCE per sync
+    const appDataListCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('spaces=appDataFolder'));
+    expect(appDataListCalls).toHaveLength(1);
+
     const nutritionTable = res.tablesByTab[SHEET_NAMES.nutrition];
     expect(nutritionTable).toBeDefined();
     const meals = parseNutritionData(nutritionTable!.rows, nutritionTable!.cols);

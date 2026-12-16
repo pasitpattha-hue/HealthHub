@@ -80,7 +80,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.data.local.GymExerciseEntity
 import com.example.data.local.MealEntity
 import com.example.data.local.SeedData
 import com.example.data.model.CategoryType
@@ -91,9 +90,6 @@ import com.example.ui.components.BottomBarItem
 import com.example.ui.components.BottomNavigationBar
 import com.example.ui.components.CrystalCard
 import com.example.ui.components.CrystalIconButton
-import com.example.ui.components.HabitStreakItem
-import com.example.ui.components.HealthEcosystemDialog
-import com.example.ui.components.MonthlyReelShowcaseDialog
 import com.example.ui.components.SettingsDialog
 import com.example.ui.theme.CausticEmeraldGlow
 import com.example.ui.theme.CausticSapphireGlow
@@ -112,7 +108,6 @@ import com.example.ui.theme.ObsidianDeep
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.tr
-import com.example.ui.viewmodel.AiSnapFormState
 import com.example.ui.viewmodel.HealthHubViewModel
 
 const val ROUTE_DASHBOARD = "dashboard"
@@ -210,7 +205,6 @@ fun MainScreen(
     val dailySummaries by viewModel.dailySummaries.collectAsState()
     val todayMeals by viewModel.todayMeals.collectAsState()
     val allMeals by viewModel.allMeals.collectAsState()
-    val tomorrowPlan by viewModel.tomorrowPlan.collectAsState()
     val geminiChatMessages by viewModel.geminiChatMessages.collectAsState()
     val isGeminiTyping by viewModel.isGeminiTyping.collectAsState()
     val allWorkouts by viewModel.allWorkouts.collectAsState()
@@ -220,8 +214,6 @@ fun MainScreen(
     val currentGymExercises by viewModel.currentGymExercises.collectAsState()
     val aiSnapForm by viewModel.aiSnapForm.collectAsState()
     val showSettingsDialog by viewModel.showSettingsDialog.collectAsState()
-    val showEcosystemDialog by viewModel.showEcosystemDialog.collectAsState()
-    val showReelShowcaseDialog by viewModel.showReelShowcaseDialog.collectAsState()
     val showMedicalScreen by viewModel.showMedicalScreen.collectAsState()
     val activeYear by viewModel.activeYear.collectAsState()
     val medicalVisits by viewModel.medicalVisits.collectAsState()
@@ -246,7 +238,6 @@ fun MainScreen(
     val isTestingAi by viewModel.isTestingAi.collectAsState()
     val aiConnectionStatus by viewModel.aiConnectionStatus.collectAsState()
     val snackbarMessage by viewModel.snackbarMessage.collectAsState()
-    val habitItems by viewModel.habitStreakItems.collectAsState()
     val waterIntakeMl by viewModel.waterIntakeMl.collectAsState()
     val isGoogleHealthSyncing by viewModel.isGoogleHealthSyncing.collectAsState()
     val googleHealthSyncStatus by viewModel.googleHealthSyncStatus.collectAsState()
@@ -254,11 +245,9 @@ fun MainScreen(
     val autoSyncGoogleHealth by viewModel.autoSyncGoogleHealth.collectAsState()
     val isHealthConnectAvailable by viewModel.isHealthConnectAvailable.collectAsState()
     val hasHealthConnectPermission by viewModel.hasHealthConnectPermission.collectAsState()
-    val healthConnectSdkStatus by viewModel.healthConnectSdkStatus.collectAsState()
     val pendingHealthPermissionRequest by viewModel.pendingHealthPermissionRequest.collectAsState()
     val huaweiHealthStatus by viewModel.huaweiHealthStatus.collectAsState()
     val isHuaweiHealthSyncing by viewModel.isHuaweiHealthSyncing.collectAsState()
-    val huaweiHealthSyncMessage by viewModel.huaweiHealthSyncMessage.collectAsState()
     val pendingHuaweiAuthIntent by viewModel.pendingHuaweiAuthIntent.collectAsState()
 
     val healthConnectPermissionLauncher = rememberLauncherForActivityResult(
@@ -275,7 +264,7 @@ fun MainScreen(
 
     LaunchedEffect(openEcosystemOnStart) {
         if (openEcosystemOnStart) {
-            viewModel.openEcosystemDialog()
+            viewModel.selectTab(MainScreenTab.NUTRITION.index)
         }
     }
 
@@ -454,36 +443,23 @@ fun MainScreen(
                     label = "main_screen_tab_transition"
                 ) { activeTab ->
                     when (activeTab) {
-                        MainScreenTab.DASHBOARD -> DashboardScreen(
+                        MainScreenTab.DASHBOARD -> CommandScreen(
                             dailySummaries = dailySummaries,
                             todayMeals = todayMeals,
                             allMeals = allMeals,
                             selectedDate = selectedDate,
                             onSelectDate = { viewModel.selectDate(it) },
-                            tomorrowPlan = tomorrowPlan,
-                            onToggleTomorrowSlot = { viewModel.toggleTomorrowScheduleSlot(it) },
                             geminiChatMessages = geminiChatMessages,
                             isGeminiTyping = isGeminiTyping,
                             onSendGeminiMessage = { viewModel.sendGeminiChatMessage(it) },
-                            isGoogleHealthSyncing = isGoogleHealthSyncing,
-                            googleHealthSyncStatus = googleHealthSyncStatus,
-                            lastGoogleHealthSyncTime = lastGoogleHealthSyncTime,
-                            onSyncToGoogleHealth = { viewModel.syncIntakeCaloriesToGoogleHealth(selectedDate) },
-                            onReadExpenditureFromHealthConnect = { viewModel.readDailyCaloricExpenditureFromHealthConnect(selectedDate) },
-                            habitItems = habitItems,
                             waterIntakeMl = waterIntakeMl,
                             onAddWater = { viewModel.addWater(it) },
-                            onResetWater = { viewModel.resetWater() },
-                            onToggleHabit = { viewModel.toggleHabit(it) },
                             onAddMeal = { name, cal, p, c, f, na, type ->
                                 viewModel.addQuickMeal(name, cal, p, c, f, na, type)
                             },
-                            onDeleteMeal = { id -> viewModel.deleteMeal(id) },
                             onOpenSettings = { viewModel.openSettingsDialog() },
                             onOpenInsights = { showInsightsModal = true },
                             onOpenAiSnap = { viewModel.selectTab(MainScreenTab.AI_LOGGER.index) },
-                            onOpenEcosystemGuide = { viewModel.openEcosystemDialog() },
-                            onOpenReelShowcase = { viewModel.openReelShowcaseDialog() },
                             onNavigateToNutrition = { viewModel.selectTab(MainScreenTab.NUTRITION.index) },
                             onOpenMedical = {
                                 medicalInitialSubTab = 0
@@ -494,28 +470,16 @@ fun MainScreen(
                                 viewModel.openMedicalScreen()
                             },
                             isSheetSyncing = isSheetSyncing,
-                            sheetSyncStatus = sheetSyncStatus,
-                            lastSheetSyncTime = lastSheetSyncTime,
                             onSyncGoogleSheet = { viewModel.syncWithGoogleSheet() },
                             latestCurveSummary = workoutCurveState.summary,
                             onOpenWorkoutCurve = { showInsightsModal = true },
                             userName = googleAccountName
                         )
 
-                        MainScreenTab.AI_LOGGER -> AiLoggerScreen(
+                        MainScreenTab.AI_LOGGER -> AiSnapScreen(
                             formState = aiSnapForm,
-                            dailySummaries = dailySummaries,
-                            todayMeals = todayMeals,
-                            allMeals = allMeals,
-                            selectedDate = selectedDate,
-                            onSelectDate = { viewModel.selectDate(it) },
-                            onAddMeal = { name, cal, p, c, f, na, type ->
-                                viewModel.addQuickMeal(name, cal, p, c, f, na, type)
-                            },
-                            onDeleteMeal = { id -> viewModel.deleteMeal(id) },
                             onImageSelected = { viewModel.onImageSelected(it) },
                             onClearImage = { viewModel.clearAiImage() },
-                            onLoadPreset = { cat, bmp -> viewModel.loadPresetSample(cat, bmp) },
                             onAnalyze = { viewModel.analyzeImage() },
                             onReanalyzeTitle = { viewModel.reanalyzeNutritionFromTitle() },
                             onRecalculateMacros = { viewModel.recalculateCaloriesFromMacros() },
@@ -575,6 +539,7 @@ fun MainScreen(
                             dailySummaries = dailySummaries,
                             selectedDate = selectedDate,
                             onSelectDate = { viewModel.selectDate(it) },
+                            expandHealthSyncInitial = openEcosystemOnStart,
                             isGoogleHealthSyncing = isGoogleHealthSyncing,
                             googleHealthSyncStatus = googleHealthSyncStatus,
                             lastGoogleHealthSyncTime = lastGoogleHealthSyncTime,
@@ -605,12 +570,10 @@ fun MainScreen(
                             waterIntakeMl = waterIntakeMl,
                             onAddWater = { viewModel.addWater(it) },
                             isSheetSyncing = isSheetSyncing,
-                            sheetSyncStatus = sheetSyncStatus,
-                            lastSheetSyncTime = lastSheetSyncTime,
                             onSyncGoogleSheet = { viewModel.syncWithGoogleSheet() }
                         )
 
-                        MainScreenTab.MICROCYCLE -> MicrocycleScreen(
+                        MainScreenTab.MICROCYCLE -> GymPlanScreen(
                             selectedDayCode = selectedGymDay,
                             exercises = currentGymExercises,
                             onSelectDay = { viewModel.selectGymDay(it) },
@@ -748,197 +711,6 @@ fun MainScreen(
                     onDismiss = { viewModel.closeSettingsDialog() }
                 )
             }
-
-            if (showEcosystemDialog) {
-                HealthEcosystemDialog(
-                    isSyncing = isGoogleHealthSyncing,
-                    syncStatusMessage = googleHealthSyncStatus,
-                    isHealthConnectAvailable = isHealthConnectAvailable,
-                    hasHealthConnectPermission = hasHealthConnectPermission,
-                    healthConnectSdkStatus = healthConnectSdkStatus,
-                    onRequestPermissions = { viewModel.requestHealthConnectPermissions() },
-                    onSyncAll = { viewModel.syncIntakeCaloriesToGoogleHealth(selectedDate) },
-                    onSyncFullHistory = { viewModel.syncAllHistoryToHealthConnect(replaceExisting = true, silent = false) },
-                    huaweiHealthStatus = huaweiHealthStatus,
-                    isHuaweiHealthSyncing = isHuaweiHealthSyncing,
-                    huaweiHealthSyncMessage = huaweiHealthSyncMessage,
-                    onConnectHuaweiHealth = { viewModel.connectHuaweiHealth() },
-                    onSyncHuaweiHistory = { viewModel.syncAllHistoryToHuaweiHealth(silent = false) },
-                    onDismiss = { viewModel.closeEcosystemDialog() }
-                )
-            }
-
-            if (showReelShowcaseDialog) {
-                MonthlyReelShowcaseDialog(
-                    dailySummaries = dailySummaries,
-                    allWorkouts = allWorkouts,
-                    onDismiss = { viewModel.closeReelShowcaseDialog() }
-                )
-            }
         }
     }
-}
-
-@Composable
-fun DashboardScreen(
-    dailySummaries: List<DailySummary>,
-    todayMeals: List<MealEntity>,
-    allMeals: List<MealEntity> = todayMeals,
-    selectedDate: String = "2026-10-23",
-    onSelectDate: (String) -> Unit = {},
-    tomorrowPlan: com.example.data.model.TomorrowPlanSummary? = null,
-    onToggleTomorrowSlot: (String) -> Unit = {},
-    geminiChatMessages: List<com.example.data.model.GeminiChatMessage> = emptyList(),
-    isGeminiTyping: Boolean = false,
-    onSendGeminiMessage: (String) -> Unit = {},
-    isGoogleHealthSyncing: Boolean = false,
-    googleHealthSyncStatus: String = "พร้อมซิงค์รายการอาหารเข้า Google Health Connect",
-    lastGoogleHealthSyncTime: String? = "23/10/2026, 20:15",
-    onSyncToGoogleHealth: () -> Unit = {},
-    onReadExpenditureFromHealthConnect: () -> Unit = {},
-    habitItems: List<HabitStreakItem> = emptyList(),
-    waterIntakeMl: Int = 2250,
-    onAddWater: (Int) -> Unit = {},
-    onResetWater: () -> Unit = {},
-    onToggleHabit: (String) -> Unit = {},
-    onAddMeal: (name: String, calories: Int, protein: Double, carbs: Double, fat: Double, sodium: Int, mealType: String) -> Unit,
-    onDeleteMeal: (Long) -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenInsights: () -> Unit,
-    onOpenAiSnap: () -> Unit = {},
-    onOpenEcosystemGuide: () -> Unit = {},
-    onOpenReelShowcase: () -> Unit = {},
-    onNavigateToNutrition: () -> Unit = {},
-    onOpenMedical: () -> Unit = {},
-    onOpenIceCard: () -> Unit = onOpenMedical,
-    isSheetSyncing: Boolean = false,
-    sheetSyncStatus: String? = null,
-    lastSheetSyncTime: String? = null,
-    onSyncGoogleSheet: () -> Unit = {},
-    latestCurveSummary: com.example.data.health.CurveSummary? = null,
-    onOpenWorkoutCurve: () -> Unit = {},
-    userName: String = ""
-) {
-    CommandScreen(
-        dailySummaries = dailySummaries,
-        todayMeals = todayMeals,
-        allMeals = allMeals,
-        selectedDate = selectedDate,
-        onSelectDate = onSelectDate,
-        tomorrowPlan = tomorrowPlan,
-        onToggleTomorrowSlot = onToggleTomorrowSlot,
-        geminiChatMessages = geminiChatMessages,
-        isGeminiTyping = isGeminiTyping,
-        onSendGeminiMessage = onSendGeminiMessage,
-        isGoogleHealthSyncing = isGoogleHealthSyncing,
-        googleHealthSyncStatus = googleHealthSyncStatus,
-        lastGoogleHealthSyncTime = lastGoogleHealthSyncTime,
-        onSyncToGoogleHealth = onSyncToGoogleHealth,
-        onReadExpenditureFromHealthConnect = onReadExpenditureFromHealthConnect,
-        habitItems = habitItems,
-        waterIntakeMl = waterIntakeMl,
-        onAddWater = onAddWater,
-        onResetWater = onResetWater,
-        onToggleHabit = onToggleHabit,
-        onAddMeal = onAddMeal,
-        onDeleteMeal = onDeleteMeal,
-        onOpenSettings = onOpenSettings,
-        onOpenInsights = onOpenInsights,
-        onOpenAiSnap = onOpenAiSnap,
-        onOpenEcosystemGuide = onOpenEcosystemGuide,
-        onOpenReelShowcase = onOpenReelShowcase,
-        onNavigateToNutrition = onNavigateToNutrition,
-        onOpenMedical = onOpenMedical,
-        onOpenIceCard = onOpenIceCard,
-        isSheetSyncing = isSheetSyncing,
-        sheetSyncStatus = sheetSyncStatus,
-        lastSheetSyncTime = lastSheetSyncTime,
-        onSyncGoogleSheet = onSyncGoogleSheet,
-        latestCurveSummary = latestCurveSummary,
-        onOpenWorkoutCurve = onOpenWorkoutCurve,
-        userName = userName
-    )
-}
-
-@Composable
-fun AiLoggerScreen(
-    formState: AiSnapFormState,
-    dailySummaries: List<DailySummary> = emptyList(),
-    todayMeals: List<MealEntity> = emptyList(),
-    allMeals: List<MealEntity> = emptyList(),
-    selectedDate: String? = null,
-    onSelectDate: (String) -> Unit = {},
-    onAddMeal: (name: String, calories: Int, protein: Double, carbs: Double, fat: Double, sodium: Int, mealType: String) -> Unit = { _, _, _, _, _, _, _ -> },
-    onDeleteMeal: (Long) -> Unit = {},
-    onImageSelected: (android.graphics.Bitmap) -> Unit,
-    onClearImage: () -> Unit = {},
-    onLoadPreset: (CategoryType, android.graphics.Bitmap) -> Unit = { _, _ -> },
-    onAnalyze: () -> Unit,
-    onReanalyzeTitle: () -> Unit = onAnalyze,
-    onRecalculateMacros: () -> Unit = {},
-    onCategoryChanged: (CategoryType) -> Unit,
-    onFieldChanged: (
-        title: String?,
-        calories: String?,
-        protein: String?,
-        carbs: String?,
-        fat: String?,
-        sodium: String?,
-        workoutType: String?,
-        distanceKm: String?,
-        durationMin: String?,
-        activeBurnKcal: String?,
-        avgHr: String?,
-        elevationDPlus: String?,
-        sourceDevice: String?,
-        weightKg: String?,
-        bodyFatPct: String?,
-        smmKg: String?,
-        aptCm: String?,
-        sleepDurationHours: String?,
-        sleepScore: String?,
-        sleepHrvMs: String?
-    ) -> Unit,
-    onSaveAndSync: () -> Unit
-) {
-    AiSnapScreen(
-        formState = formState,
-        dailySummaries = dailySummaries,
-        todayMeals = todayMeals,
-        allMeals = allMeals,
-        selectedDate = selectedDate,
-        onSelectDate = onSelectDate,
-        onAddMeal = onAddMeal,
-        onDeleteMeal = onDeleteMeal,
-        onImageSelected = onImageSelected,
-        onClearImage = onClearImage,
-        onLoadPreset = onLoadPreset,
-        onAnalyze = onAnalyze,
-        onReanalyzeTitle = onReanalyzeTitle,
-        onRecalculateMacros = onRecalculateMacros,
-        onCategoryChanged = onCategoryChanged,
-        onFieldChanged = onFieldChanged,
-        onSaveAndSync = onSaveAndSync
-    )
-}
-
-@Composable
-fun MicrocycleScreen(
-    selectedDayCode: String,
-    exercises: List<GymExerciseEntity>,
-    onSelectDay: (String) -> Unit,
-    onToggleExercise: (GymExerciseEntity) -> Unit,
-    onUpdateSetCount: (GymExerciseEntity, Int) -> Unit,
-    isSheetSyncing: Boolean = false,
-    onSyncGoogleSheet: () -> Unit = {}
-) {
-    GymPlanScreen(
-        selectedDayCode = selectedDayCode,
-        exercises = exercises,
-        onSelectDay = onSelectDay,
-        onToggleExercise = onToggleExercise,
-        onUpdateSetCount = onUpdateSetCount,
-        isSheetSyncing = isSheetSyncing,
-        onSyncGoogleSheet = onSyncGoogleSheet
-    )
 }

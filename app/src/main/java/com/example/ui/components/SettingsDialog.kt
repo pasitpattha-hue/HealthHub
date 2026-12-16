@@ -693,53 +693,62 @@ fun SettingsDialog(
                             )
                         }
 
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            GeminiService.SUPPORTED_MODELS.forEach { option ->
-                                val isSelected = geminiModelInput == option.id
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = 48.dp)
-                                        .clickable { geminiModelInput = option.id }
-                                        .testTag("settings_ai_model_${option.id}"),
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (isSelected) EmeraldMist.copy(alpha = 0.14f) else CrystalGlassWell,
-                                    border = BorderStroke(
-                                        width = if (isSelected) 1.5.dp else 1.dp,
-                                        color = if (isSelected) EmeraldMist else SpecularBorder
-                                    )
+                        val modelRows = GeminiService.SUPPORTED_MODELS.chunked(2)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            modelRows.forEach { rowOptions ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier.weight(1f)
+                                    rowOptions.forEach { option ->
+                                        val isSelected = geminiModelInput == option.id
+                                        Surface(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .defaultMinSize(minHeight = 52.dp)
+                                                .clickable { geminiModelInput = option.id }
+                                                .testTag("settings_ai_model_${option.id}"),
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (isSelected) EmeraldMist.copy(alpha = 0.14f) else CrystalGlassWell,
+                                            border = BorderStroke(
+                                                width = if (isSelected) 1.5.dp else 1.dp,
+                                                color = if (isSelected) EmeraldMist else SpecularBorder
+                                            )
                                         ) {
-                                            Text(
-                                                text = option.label,
-                                                color = if (isSelected) EmeraldMist else TextPrimary,
-                                                fontFamily = OutfitBodyFamily,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 12.sp
-                                            )
-                                            CrystalPill(
-                                                text = tr(option.badgeTh, option.badgeEn),
-                                                accentColor = if (option.id == GeminiService.DEFAULT_GEMINI_MODEL) EmeraldMist else CrystalIce
-                                            )
-                                        }
-                                        if (isSelected) {
-                                            Icon(
-                                                imageVector = Icons.Filled.CheckCircle,
-                                                contentDescription = null,
-                                                tint = EmeraldMist,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    CrystalPill(
+                                                        text = tr(option.badgeTh, option.badgeEn),
+                                                        accentColor = if (option.id == GeminiService.DEFAULT_GEMINI_MODEL) EmeraldMist else CrystalIce
+                                                    )
+                                                    if (isSelected) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.CheckCircle,
+                                                            contentDescription = null,
+                                                            tint = EmeraldMist,
+                                                            modifier = Modifier.size(15.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = option.label,
+                                                    color = if (isSelected) EmeraldMist else TextPrimary,
+                                                    fontFamily = OutfitBodyFamily,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
                                 }

@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.GymExerciseEntity
 import com.example.ui.components.CrystalButton
 import com.example.ui.components.CrystalCard
-import com.example.ui.components.CrystalPill
 import com.example.ui.components.CrystalProgressBar
 import com.example.ui.components.CrystalSurfaceWell
 import com.example.ui.theme.ChillaxRoundedDisplayFamily
@@ -379,6 +378,34 @@ fun GymPlanScreen(
                                     )
                                 }
 
+                                if (exercises.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = tr("ความคืบหน้าเซ็ตวันนี้", "Session Set Volume"),
+                                                color = TextSecondary,
+                                                fontFamily = OutfitBodyFamily,
+                                                fontSize = 11.sp
+                                            )
+                                            Text(
+                                                text = "$totalSetsDone / $totalSetsTarget ${tr("เซ็ต", "sets")} • $doneCount/${exercises.size} ${tr("ท่า", "ex")}",
+                                                color = GotoincOrange,
+                                                fontFamily = ChillaxRoundedDisplayFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                        CrystalProgressBar(
+                                            progress = sessionProgress,
+                                            accentColor = if (sessionProgress >= 1f) EmeraldMist else GotoincOrange,
+                                            height = 6.dp
+                                        )
+                                    }
+                                }
+
                                 val allSetsDone = focusedExercise.completedSets >= focusedExercise.totalSets || focusedExercise.isCompleted
                                 CrystalButton(
                                     text = if (allSetsDone) tr("ครบแล้ว ✓", "Completed ✓") else tr("ลุยเลย! (+1 เซ็ต)", "Go! (+1 Set)"),
@@ -396,74 +423,6 @@ fun GymPlanScreen(
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                     testTag = "gotoinc_exercise_go_button"
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Session Hero Crystal Card
-            item {
-                CrystalCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    accentGlow = if (doneCount == exercises.size && exercises.isNotEmpty()) EmeraldMist else CrystalIce
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                CrystalPill(text = selectedDayCode, accentColor = CrystalIce)
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = sessionTitle,
-                                    color = TextPrimary,
-                                    fontFamily = ChillaxRoundedDisplayFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 18.sp
-                                )
-                            }
-                            CrystalPill(
-                                text = tr(
-                                    "เสร็จ $doneCount/${exercises.size} ท่า",
-                                    "$doneCount/${exercises.size} Done"
-                                ),
-                                accentColor = if (doneCount == exercises.size && exercises.isNotEmpty()) EmeraldMist else WarmChampagne
-                            )
-                        }
-
-                        if (exercises.isNotEmpty()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = tr("ความคืบหน้าเซ็ตทั้งหมด", "Total Set Volume"),
-                                        color = TextSecondary,
-                                        fontFamily = OutfitBodyFamily,
-                                        fontSize = 11.sp
-                                    )
-                                    Text(
-                                        text = "$totalSetsDone / $totalSetsTarget ${tr("เซ็ต", "sets")}",
-                                        color = CrystalIceLight,
-                                        fontFamily = ChillaxRoundedDisplayFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp
-                                    )
-                                }
-                                CrystalProgressBar(
-                                    progress = sessionProgress,
-                                    accentColor = if (sessionProgress >= 1f) EmeraldMist else CrystalIce,
-                                    height = 8.dp
                                 )
                             }
                         }

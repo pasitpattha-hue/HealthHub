@@ -74,12 +74,6 @@ class HealthHubViewModel @JvmOverloads constructor(
     private val _showSettingsDialog = MutableStateFlow(false)
     val showSettingsDialog: StateFlow<Boolean> = _showSettingsDialog.asStateFlow()
 
-    private val _showEcosystemDialog = MutableStateFlow(false)
-    val showEcosystemDialog: StateFlow<Boolean> = _showEcosystemDialog.asStateFlow()
-
-    private val _showReelShowcaseDialog = MutableStateFlow(false)
-    val showReelShowcaseDialog: StateFlow<Boolean> = _showReelShowcaseDialog.asStateFlow()
-
     private val _showMedicalScreen = MutableStateFlow(false)
     val showMedicalScreen: StateFlow<Boolean> = _showMedicalScreen.asStateFlow()
 
@@ -408,10 +402,6 @@ class HealthHubViewModel @JvmOverloads constructor(
     fun selectGymDay(dayCode: String) { _selectedGymDay.value = dayCode }
     fun openSettingsDialog() { _showSettingsDialog.value = true }
     fun closeSettingsDialog() { _showSettingsDialog.value = false }
-    fun openEcosystemDialog() { _showEcosystemDialog.value = true }
-    fun closeEcosystemDialog() { _showEcosystemDialog.value = false }
-    fun openReelShowcaseDialog() { _showReelShowcaseDialog.value = true }
-    fun closeReelShowcaseDialog() { _showReelShowcaseDialog.value = false }
     fun openMedicalScreen() { _showMedicalScreen.value = true }
     fun closeMedicalScreen() { _showMedicalScreen.value = false }
 
@@ -583,6 +573,18 @@ class HealthHubViewModel @JvmOverloads constructor(
             }
             if (outcome.restoredActiveYear != null && outcome.restoredActiveYear != activeYear.value) {
                 medicalDelegate.switchActiveYear(outcome.restoredActiveYear)
+            }
+            val syncedGeminiKey = repository.getSetting("gemini_api_key").orEmpty().trim()
+            val syncedGeminiModel = repository.getSetting("gemini_model").orEmpty().trim()
+                .ifBlank { _geminiModel.value.ifBlank { GeminiService.DEFAULT_GEMINI_MODEL } }
+            if (syncedGeminiKey.isNotBlank() && syncedGeminiKey != _geminiApiKey.value) {
+                _geminiApiKey.value = syncedGeminiKey
+            }
+            if (syncedGeminiModel != _geminiModel.value) {
+                _geminiModel.value = syncedGeminiModel
+            }
+            if (syncedGeminiKey.isNotBlank()) {
+                geminiService.setRuntimeConfig(syncedGeminiKey, syncedGeminiModel)
             }
             _lastSheetSyncTime.value = repository.getLastSheetSyncTime()
             val latest = repository.getLatestSyncedDate()

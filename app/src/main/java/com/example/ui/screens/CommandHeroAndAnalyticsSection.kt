@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,7 +33,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.health.CurveSummary
 import com.example.data.local.MealEntity
 import com.example.data.model.DailySummary
 import com.example.data.model.EnergyStatus
@@ -260,14 +258,7 @@ internal fun HeroEnergyBalanceCard(
 
 @Composable
 internal fun BentoMetricsRow(
-    isMultiPeriod: Boolean,
-    exactProtein: Double,
-    proteinTarget: Double,
-    proteinPct: Float,
-    proteinRemaining: Double,
-    activePeriodSummary: PeriodEnergyNutritionSummary,
     currentSummary: DailySummary,
-    onNavigateToNutrition: () -> Unit,
     onOpenInsights: () -> Unit
 ) {
     val tabularStyle = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
@@ -276,83 +267,6 @@ internal fun BentoMetricsRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        CrystalCard(
-            modifier = Modifier
-                .weight(1f)
-                .defaultMinSize(minHeight = 48.dp),
-            cornerRadius = 22.dp,
-            accentGlow = EmeraldMist,
-            onClick = onNavigateToNutrition
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (isMultiPeriod) tr("โปรตีนเฉลี่ย/วัน", "Avg Protein/d") else tr("เป้าหมายโปรตีน", "Protein Target"),
-                        color = TextSecondary,
-                        fontFamily = OutfitBodyFamily,
-                        fontSize = 11.sp
-                    )
-                    CrystalPill(
-                        text = "${(proteinPct * 100).toInt()}%",
-                        accentColor = if (exactProtein >= proteinTarget) EmeraldMist else CrystalIce
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = formatNutrientNumber(exactProtein),
-                        color = EmeraldMist,
-                        fontFamily = ChillaxRoundedDisplayFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 26.sp,
-                        style = tabularStyle
-                    )
-                    Text(
-                        text = "/ ${HealthConstants.TARGET_PROTEIN_G} g",
-                        color = TextTertiary,
-                        fontFamily = OutfitBodyFamily,
-                        fontSize = 12.sp,
-                        style = tabularStyle,
-                        modifier = Modifier.padding(bottom = 3.dp)
-                    )
-                }
-                CrystalProgressBar(
-                    progress = proteinPct,
-                    accentColor = EmeraldMist,
-                    height = 8.dp
-                )
-                Text(
-                    text = if (isMultiPeriod) {
-                        tr(
-                            "ถึงเป้า ${activePeriodSummary.proteinGoalDays}/${activePeriodSummary.daysCount} วัน • รวม ${formatNutrientNumber(activePeriodSummary.proteinG)}g",
-                            "Goal ${activePeriodSummary.proteinGoalDays}/${activePeriodSummary.daysCount}d • Total ${formatNutrientNumber(activePeriodSummary.proteinG)}g"
-                        )
-                    } else if (proteinRemaining <= 0.5) {
-                        tr("ครบเป้ากล้ามเนื้อวันนี้แล้ว", "Daily target achieved")
-                    } else {
-                        tr("ขาดอีก ${formatNutrientNumber(proteinRemaining)} g", "${formatNutrientNumber(proteinRemaining)}g remaining")
-                    },
-                    color = if (proteinRemaining <= 0.5) EmeraldMist else TextSecondary,
-                    fontFamily = OutfitBodyFamily,
-                    fontSize = 11.sp,
-                    style = tabularStyle,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
         CrystalCard(
             modifier = Modifier
                 .weight(1f)
@@ -374,7 +288,7 @@ internal fun BentoMetricsRow(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = tr("ร่างกาย & APT", "Body & APT"),
+                        text = tr("น้ำหนัก & APT", "Body & APT"),
                         color = TextSecondary,
                         fontFamily = OutfitBodyFamily,
                         fontSize = 11.sp
@@ -415,70 +329,73 @@ internal fun BentoMetricsRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+
+        CrystalCard(
+            modifier = Modifier
+                .weight(1f)
+                .defaultMinSize(minHeight = 48.dp)
+                .testTag("sleep_recovery_kpi_card"),
+            cornerRadius = 22.dp,
+            accentGlow = EmeraldMist,
+            onClick = onOpenInsights
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = tr("การนอน & ฟื้นตัว", "Sleep & HRV"),
+                        color = TextSecondary,
+                        fontFamily = OutfitBodyFamily,
+                        fontSize = 11.sp
+                    )
+                    CrystalPill(
+                        text = "HRV ${currentSummary.sleepHrvMs}ms",
+                        accentColor = EmeraldMist
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "${currentSummary.sleepScore}",
+                        color = EmeraldMist,
+                        fontFamily = ChillaxRoundedDisplayFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 24.sp,
+                        style = tabularStyle
+                    )
+                    Text(
+                        text = "/ 100",
+                        color = TextTertiary,
+                        fontFamily = OutfitBodyFamily,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(bottom = 3.dp)
+                    )
+                }
                 Text(
-                    text = "HRV ${currentSummary.sleepHrvMs}ms • Sleep ${currentSummary.sleepScore}",
-                    color = CrystalViolet,
+                    text = tr(
+                        "เผาผลาญ ${currentSummary.activeBurnKcal} kcal • แตะดูกราฟ",
+                        "Active ${currentSummary.activeBurnKcal} kcal • Tap lab"
+                    ),
+                    color = TextSecondary,
                     fontFamily = OutfitBodyFamily,
-                    fontWeight = FontWeight.Medium,
                     fontSize = 11.sp,
                     style = tabularStyle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-        }
-    }
-}
-
-@Composable
-internal fun WorkoutCurveQuickBanner(
-    latestSummary: CurveSummary?,
-    onOpenWorkoutCurve: () -> Unit
-) {
-    if (latestSummary == null) return
-    CrystalCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("workout_curve_quick_banner"),
-        cornerRadius = 20.dp,
-        accentGlow = CrystalIce,
-        onClick = onOpenWorkoutCurve
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.weight(1f).padding(end = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = tr("📈 วิเคราะห์กราฟวิ่งล่าสุดในแคช", "📈 Latest Workout Curve"),
-                    color = TextPrimary,
-                    fontFamily = ChillaxRoundedDisplayFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = curveBannerSubtitle(latestSummary),
-                    color = TextSecondary,
-                    fontFamily = OutfitBodyFamily,
-                    fontSize = 11.sp,
-                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            CrystalPill(
-                text = tr("ดูกราฟ", "Inspect"),
-                accentColor = CrystalIce
-            )
         }
     }
 }

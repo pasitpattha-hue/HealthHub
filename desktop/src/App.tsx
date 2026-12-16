@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BedDouble,
-  Clapperboard,
   Cloud,
   Dumbbell,
   Footprints,
@@ -11,7 +10,6 @@ import {
   Plus,
   RefreshCw,
   ScanLine,
-  Share2,
   SlidersHorizontal,
   Stethoscope,
   Sun,
@@ -19,8 +17,6 @@ import {
 } from 'lucide-react';
 import { ToastContainer } from './components/ToastContainer';
 import { AddMealModal } from './components/modals/AddMealModal';
-import { EcosystemModal } from './components/modals/EcosystemModal';
-import { ReelModal } from './components/modals/ReelModal';
 import { SettingsModal } from './components/modals/SettingsModal';
 import { BodycompView } from './components/views/BodycompView';
 import { GymView } from './components/views/GymView';
@@ -197,8 +193,6 @@ export function App() {
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isAddMealOpen, setIsAddMealOpen] = useState(false);
-  const [isEcosystemOpen, setIsEcosystemOpen] = useState(false);
-  const [isReelOpen, setIsReelOpen] = useState(false);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastCounterRef = useRef(0);
@@ -611,8 +605,6 @@ export function App() {
       if (e.key === 'Escape') {
         setIsSettingsOpen(false);
         setIsAddMealOpen(false);
-        setIsEcosystemOpen(false);
-        setIsReelOpen(false);
       }
     };
     document.addEventListener('keydown', onKeyDown);
@@ -876,7 +868,7 @@ export function App() {
           })}
         </nav>
 
-        <div className="p-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+        <div className="p-3 border-t border-slate-100 dark:border-slate-800">
           <button
             type="button"
             onClick={() => setIsAddMealOpen(true)}
@@ -885,24 +877,6 @@ export function App() {
             <Plus className="w-4 h-4" />
             <span>บันทึกมื้ออาหาร</span>
           </button>
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => setIsEcosystemOpen(true)}
-              className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium cursor-pointer"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-              <span>Ecosystem</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsReelOpen(true)}
-              className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium cursor-pointer"
-            >
-              <Clapperboard className="w-3.5 h-3.5" />
-              <span>สรุป Reel</span>
-            </button>
-          </div>
         </div>
       </aside>
 
@@ -1226,14 +1200,6 @@ export function App() {
         defaultDate={selectedDate}
         onClose={() => setIsAddMealOpen(false)}
         onSubmit={(meal) => void handleSubmitMeal(meal)}
-      />
-      <EcosystemModal isOpen={isEcosystemOpen} onClose={() => setIsEcosystemOpen(false)} />
-      <ReelModal
-        isOpen={isReelOpen}
-        dates={dates}
-        telemetry={telemetry}
-        onClose={() => setIsReelOpen(false)}
-        onToast={showToast}
       />
     </div>
   );

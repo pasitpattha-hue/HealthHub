@@ -2,6 +2,12 @@ import type { MealEntry, RawSheetRow } from '../types/health';
 import { DEFAULT_SPREADSHEET_ID, SHEET_NAMES } from '../utils/constants';
 import { isPlaceholderGasUrl } from '../utils/format';
 import type { ParsedGvizTable } from '../utils/parsers';
+import {
+  getGeminiApiKey,
+  getGeminiModel,
+  saveGeminiApiKey,
+  setGeminiModel,
+} from './geminiCurveCoach';
 
 export const HEALTHHUB_DRIVE_CONFIG_FILENAME = 'healthhub-config.json';
 export const HEALTHHUB_DRIVE_FOLDER_NAME = 'HealthHub';
@@ -207,14 +213,17 @@ export async function readDriveAppConfig(
 
 export async function saveDriveAppConfig(
   accessToken: string,
-  config: HealthHubDriveAppConfig
+  config: HealthHubDriveAppConfig,
+  knownFileId?: string | null
 ): Promise<boolean> {
   const payload = buildDriveConfigPayload(config);
-  let existingId = '';
-  try {
-    existingId = (await readDriveAppConfig(accessToken))?.fileId || '';
-  } catch (err) {
-    if (err instanceof GoogleAuthExpiredError) throw err;
+  let existingId = typeof knownFileId === 'string' ? knownFileId : '';
+  if (knownFileId === undefined) {
+    try {
+      existingId = (await readDriveAppConfig(accessToken))?.fileId || '';
+    } catch (err) {
+      if (err instanceof GoogleAuthExpiredError) throw err;
+    }
   }
 
   if (existingId) {
@@ -561,18 +570,18 @@ export async function syncHealthHubViaDirectDrive(params: {
       targetYear = appCfg.config.activeYear;
     }
     try {
+      if (
+        appCfg.config.geminiApiKey &&
+        (preferDriveRestore || !getGeminiApiKey())
+      ) {
+        saveGeminiApiKey(appCfg.config.geminiApiKey);
+      }
       if (typeof localStorage !== 'undefined') {
-        if (
-          appCfg.config.geminiApiKey &&
-          (preferDriveRestore || !localStorage.getItem('healthhub_gemini_api_key_v1'))
-        ) {
-          localStorage.setItem('healthhub_gemini_api_key_v1', appCfg.config.geminiApiKey);
-        }
         if (
           appCfg.config.geminiModel &&
           (preferDriveRestore || !localStorage.getItem('healthhub_gemini_model_v1'))
         ) {
-          localStorage.setItem('healthhub_gemini_model_v1', appCfg.config.geminiModel);
+          setGeminiModel(appCfg.config.geminiModel);
         }
         if (
           appCfg.config.googleClientId &&
@@ -647,8 +656,8 @@ export async function syncHealthHubViaDirectDrive(params: {
         return '';
       }
     };
-    const geminiKey = lsGet('healthhub_gemini_api_key_v1');
-    const geminiModel = lsGet('healthhub_gemini_model_v1');
+    const geminiKey = getGeminiApiKey();
+    const geminiModel = getGeminiModel();
     const googleClientId = lsGet('healthhub_google_client_id');
     const githubReadToken = lsGet('healthhub_github_token');
     let stravaObj: {
@@ -664,22 +673,26 @@ export async function syncHealthHubViaDirectDrive(params: {
       stravaObj = {};
     }
 
-    await saveDriveAppConfig(accessToken, {
-      schemaVersion: 1,
-      spreadsheetId: targetSheetId,
-      gasUrl: targetGasUrl,
-      activeYear: targetYear,
-      updatedAt: new Date().toISOString(),
-      updatedBy: 'desktop',
-      ...(geminiKey ? { geminiApiKey: geminiKey } : {}),
-      ...(geminiModel ? { geminiModel } : {}),
-      ...(googleClientId ? { googleClientId } : {}),
-      ...(githubReadToken ? { githubReadToken } : {}),
-      ...(stravaObj.clientId?.trim() ? { stravaClientId: stravaObj.clientId.trim() } : {}),
-      ...(stravaObj.clientSecret?.trim() ? { stravaClientSecret: stravaObj.clientSecret.trim() } : {}),
-      ...(stravaObj.refreshToken?.trim() ? { stravaRefreshToken: stravaObj.refreshToken.trim() } : {}),
-      ...(stravaObj.athleteName?.trim() ? { stravaAthleteName: stravaObj.athleteName.trim() } : {}),
-    });
+    await saveDriveAppConfig(
+      accessToken,
+      {
+        schemaVersion: 1,
+        spreadsheetId: targetSheetId,
+        gasUrl: targetGasUrl,
+        activeYear: targetYear,
+        updatedAt: new Date().toISOString(),
+        updatedBy: 'desktop',
+        ...(geminiKey ? { geminiApiKey: geminiKey } : {}),
+        ...(geminiModel ? { geminiModel } : {}),
+        ...(googleClientId ? { googleClientId } : {}),
+        ...(githubReadToken ? { githubReadToken } : {}),
+        ...(stravaObj.clientId?.trim() ? { stravaClientId: stravaObj.clientId.trim() } : {}),
+        ...(stravaObj.clientSecret?.trim() ? { stravaClientSecret: stravaObj.clientSecret.trim() } : {}),
+        ...(stravaObj.refreshToken?.trim() ? { stravaRefreshToken: stravaObj.refreshToken.trim() } : {}),
+        ...(stravaObj.athleteName?.trim() ? { stravaAthleteName: stravaObj.athleteName.trim() } : {}),
+      },
+      appCfg ? appCfg.fileId : null
+    );
   } catch {
     // non-fatal config backup error
   }
@@ -716,15 +729,19 @@ export async function backupStravaConfigToDrive(accessToken: string): Promise<bo
       updatedAt: new Date().toISOString(),
       updatedBy: 'desktop',
     };
-    return await saveDriveAppConfig(accessToken, {
-      ...base,
-      updatedAt: new Date().toISOString(),
-      updatedBy: 'desktop',
-      stravaClientId: strava.clientId.trim(),
-      stravaClientSecret: strava.clientSecret.trim(),
-      stravaRefreshToken: strava.refreshToken.trim(),
-      ...(strava.athleteName?.trim() ? { stravaAthleteName: strava.athleteName.trim() } : {}),
-    });
+    return await saveDriveAppConfig(
+      accessToken,
+      {
+        ...base,
+        updatedAt: new Date().toISOString(),
+        updatedBy: 'desktop',
+        stravaClientId: strava.clientId.trim(),
+        stravaClientSecret: strava.clientSecret.trim(),
+        stravaRefreshToken: strava.refreshToken.trim(),
+        ...(strava.athleteName?.trim() ? { stravaAthleteName: strava.athleteName.trim() } : {}),
+      },
+      existing ? existing.fileId : null
+    );
   } catch {
     return false;
   }

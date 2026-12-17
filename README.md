@@ -1,109 +1,120 @@
-# ⚡ HealthHub (`2026_HealthHub` v7.0.0 Command Center)
+# HealthHub — Personal Metabolic, Running Curve & Medical Suite (v7.4.3)
 
-ระบบติดตามและวิเคราะห์สุขภาพ โภชนาการ การออกกำลังกาย องค์ประกอบร่างกาย และประวัติการรักษาพยาบาลแบบครบวงจร รองรับทั้ง **Android Native (`app/`, Jetpack Compose + Material 3 + Room v7 + Health Connect + Gemini AI)** และ **Desktop Command Center (`desktop/`, Electron + React 19 + TypeScript + Vite)** เชื่อมต่อข้อมูลผ่าน Google Sheets / Apps Script และส่งออก `HUB_OUTBOX` สู่ Money Expense
+![Release](https://img.shields.io/badge/Version-v7.4.3-FF6B2C?style=flat-square)
+![Architecture](https://img.shields.io/badge/Architecture-Local--First%20%E2%80%A2%20Zero%20Server-0EA5E9?style=flat-square)
+![Android](https://img.shields.io/badge/Android-8.0--16%20%E2%80%A2%20Jetpack%20Compose-3DDC84?style=flat-square)
+![Desktop](https://img.shields.io/badge/Desktop-Windows%20Electron%20%2B%20React%2019-6366F1?style=flat-square)
+![Privacy](https://img.shields.io/badge/Privacy-100%25%20User--Owned%20Data-F59E0B?style=flat-square)
 
----
+**HealthHub** คือศูนย์บัญชาการสุขภาพ โภชนาการ การวิ่ง-เวท และข้อมูลการแพทย์แบบ **Local-First 100%** สำหรับ **Android (Jetpack Compose)** และ **Windows Desktop (Electron + React)** — ซิงค์ข้ามอุปกรณ์ตรงเข้า **Google Drive (`YYYY_HealthHub`)** และ **Health Connect** โดยไม่มีเซิร์ฟเวอร์กลาง ข้อมูลทุกอย่างเป็นของคุณ 100%
 
-## 📁 โครงสร้างโปรเจกต์ (Project Structure)
-
-| โฟลเดอร์ / ไฟล์ | หน้าที่ |
-| :--- | :--- |
-| `app/` | แอป **Android Native** (Jetpack Compose, Room DB v7 พร้อม Explicit Migrations `1..7`, Health Connect, Huawei Health, Gemini Camera Meal Analyzer, `MedicalScreen`, `VaccineReminderWorker`) |
-| `desktop/` | แอป **Desktop Command Center (Electron + React 19 + TypeScript + Vite + Recharts)** พร้อม Build เป็น `HealthHub Crystal.exe` |
-| `start-desktop.*` | ตัวเปิดใช้งานบนเครื่อง (`start-desktop.bat` / `.ps1` / `.vbs` / `.pyw`) เรียก `desktop/release/win-unpacked/HealthHub Crystal.exe` หรือโหมดพัฒนาใน `desktop/` (ลบโฟลเดอร์ `web/` รุ่นเก่าออกแล้ว) |
-| `desktop/Create-Desktop-Shortcut.bat` | สคริปต์สร้าง Shortcut ของแอป Desktop |
+> **HealthHub** unifies daily energy balance (`BMR + NEAT + TEF + Active Burn`), Gemini AI meal photo scanning, zero-dependency `.fit`/`.tcx`/`.gpx` & Strava Workout Curve Intelligence, bidirectional Health Connect sync, offline 2-Sec Emergency ICE Card, and 2-way Google Drive (`YYYY_HealthHub` 14-tab workbook) sync across Android and Windows Desktop — with **$0 server cost** and zero third-party data lock-in.
 
 ---
 
-## ✨ ฟีเจอร์หลัก (Key Features v7.0.0)
+## 📸 ภาพตัวอย่างหน้าจอจริง (Screenshots)
 
-### Android Native (`app/`)
-1. **Priority Daily Command Center (`CommandScreen` + `CommandTopBarAndFilters` / `CommandHeroAndAnalyticsSection` / `CommandMealsAndCoachSection`):** สรุปพลังงานประจำวัน (Intake vs TDEE = BMR + NEAT + TEF + Active), โปรตีน, โซเดียม, น้ำดื่ม, คะแนนการนอน และทางลัดเข้าสู่ Medical & 2-Sec ICE
-2. **Gemini Camera Meal Analyzer (`AiSnapScreen` + `AiSnapComponents` / `AiSnapFormSections`):** ถ่ายภาพหรือเลือกรูปอาหารส่งให้ Gemini API วิเคราะห์แคลอรีและสารอาหารอัตโนมัติ พร้อมคำนวณ Atwater 4-4-9
-3. **Medical & Records + 2-Sec Offline ICE (`MedicalScreen` + `VaccineReminderWorker`):** บันทึกพบแพทย์ & เคลมประกัน, ยาต่อเนื่อง, วัคซีน + แจ้งเตือนเข็มกระตุ้นผ่าน WorkManager, ผลตรวจเลือด (`LAB_RESULTS`), และบัตรฉุกเฉินออฟไลน์ 2 วินาที (`ICE_PROFILE`)
-4. **Bidirectional Health Connect Sync (`GoogleHealthSyncManager` + `HealthConnectNutritionMapper` / `HealthConnectLedgerStore`):** อ่านพลังงานเผาผลาญจาก Health Connect และบันทึกมื้ออาหาร/น้ำหนัก/น้ำดื่มกลับลงระบบ
-5. **DateNormalizer (`util/DateNormalizer.kt`):** แปลงวันที่แบบผสมทั้ง `DD/MM/YYYY`, `YYYY-MM-DD`, `Date(Y,M,D)` และเลข Serial ของ Excel/Google Sheets (เช่น `46361.0` → `2026-12-05`)
+### 📱 Android — Gotoinc Dual-Theme Bento UI (Dark Charcoal & Light Pastel)
+| Command Dashboard (Dark Charcoal) | Command Dashboard (Light Pastel) | 3-Ring Nutrition & Macros |
+|---|---|---|
+| <img src="docs/screenshots/android-gotoinc-dark.png" alt="Android Dark Bento Dashboard" width="260" /> | <img src="docs/screenshots/android-gotoinc-light.png" alt="Android Light Pastel Dashboard" width="260" /> | <img src="docs/screenshots/android-nutrition-rings.png" alt="Android 3-Ring Nutrition Tracker" width="260" /> |
 
-### Desktop App (`desktop/`)
-- **7 มุมมองหลัก:** `OverviewView`, `NutritionView`, `WorkoutView`, `BodycompView`, `SleepView`, `GymView` และ **`MedicalView`** (แยก Sub-tabs: Visits/Claims, Medications, Vaccines, Lab Results, 2-Sec ICE Card)
-- **Shared Hub Contract (`HUB_OUTBOX` & `UPCOMING_OBLIGATIONS`):** ส่งออกค่ารักษาพยาบาล/ยา/วัคซีน (`type='expense'`, `taxCategory='health_insurance'`) และเงินเคลมประกันสุขภาพ (`type='income'`) พร้อมรายการนัดหมาย/วัคซีนเข็มกระตุ้น (`sourceApp='health_hub'`, ทศนิยม 2 ตำแหน่ง)
-- **Yearly Rollover & Year Switcher (`2026_HealthHub` ↔ `2027_HealthHub`):** ยกยอด Profile/Goals, WeeklyPlan (`GYM_CHECKLIST`), ยาต่อเนื่อง (`isOngoing`), ประวัติวัคซีน, บัตร ICE และ Lab Baselines ล่าสุด ไปยังปีใหม่ พร้อมเริ่ม Log รายวันใหม่
-- **1-Click Export & Backup:** รองรับ **Export Excel Workbook (`.xls` SpreadsheetML ครบ 13 แท็บ)**, **Export Multi-Tab CSV (`.csv` UTF-8 BOM)** และ **Export/Import JSON Backup (`healthhub_backup.json`)** ในหน้า Settings
+### 💻 Windows Desktop — Overview, Workout Curve & 2-Sec ICE Medical Hub
+| ภาพรวมพลังงาน & มาโคร 7 วัน | Workout Curve (.fit / .tcx / .gpx / Strava) | Medical Hub, ICE & Money Expense Outbox |
+|---|---|---|
+| ![Desktop Overview](docs/screenshots/desktop-overview.png) | ![Desktop Workout Curve](docs/screenshots/desktop-workout-curve.png) | ![Desktop Medical ICE](docs/screenshots/desktop-medical-ice.png) |
 
 ---
 
-## 🖥️ การใช้งานประจำวันบน PC (Desktop)
+## ✨ จุดเด่นหลัก (Key Features)
 
-1. **เปิดใช้งานแอป Desktop ที่ Build ไว้แล้ว:**
-   - รัน `desktop\release\win-unpacked\HealthHub Crystal.exe` หรือสร้าง Shortcut ผ่าน `desktop\Create-Desktop-Shortcut.bat`
-2. **รันโหมดพัฒนา / ทดสอบจาก Source (`desktop/`):**
-   ```bash
-   cd desktop
-   npm install
-   npm run dev           # รัน Web Dev Server (Vite)
-   npm run desktop:dev   # Build และเปิดผ่าน Electron
-   npm run desktop:build # Build เป็น Windows app ใน desktop/release/
-   ```
+- **🔥 Gotoinc Dual-Theme Bento & Gemini AI Meal Snap:** หน้าจอ Android โทน Charcoal Dark (`#121214`) และ Light Pastel (`#F7F8FA`) พร้อมคาร์ด KPI กราฟ Bezier, วงแหวน `Calories / Protein / Water` และ AI สแกนรูปอาหารแยกแคลอรี่-โปรตีน-โซเดียมแบบ 2 ภาษา (`TH / EN`)
+- **📈 Zero-Dep Workout Curve Intelligence (`.fit` / `.tcx` / `.gpx` + Strava):** ตัวถอดรหัส binary `.fit` / XML `.tcx` / `.gpx` แบบ pure Kotlin + TypeScript (Parity 27/27 fixtures) พร้อม **Garmin `8-bit -> 16-bit` stride scaling**, กราฟ Pace/HR/Cadence/Altitude, **Cardiac Drift**, **Grade-Classified Splits**, **Cadence Decay**, **60s HR Recovery** และโค้ชวิเคราะห์ฟอร์มวิ่งทั้งโหมด Gemini AI และ Heuristic Offline
+- **⌚ Smartwatch & Ecosystem Integration:** รองรับนำเข้าไฟล์วิ่งจาก Google Drive (`Health Sync Activities`), **Strava API v3**, **Health Connect** แบบ 2 ทิศทาง และ **Huawei Health Kit** พร้อมระบบ `Demo Mode` อัตโนมัติทันทีที่เปิดใช้งานครั้งแรก
+- **🏥 Medical Hub, 2-Sec Offline ICE Card & `HUB_OUTBOX`:** รวมประวัติพบแพทย์ เคลมประกัน ยา วัคซีน ผลแล็บ และ **บัตรฉุกเฉิน 2 วินาทีแบบออฟไลน์** พร้อมคำนวณค่าใช้จ่ายสุทธิและส่ง `HUB_OUTBOX` เชื่อมต่อระบบบัญชีส่วนตัว
+- **🔐 Electron `safeStorage` + 1-Pass Drive Config Sync:** เข้ารหัส OAuth & Gemini API Key ด้วย OS Credential Protection (`enc:v1:`) และสำรอง `healthhub-config.json` ไว้ใน Google Drive `appDataFolder` ส่วนตัวของคุณเพื่อ Restore ข้ามเครื่องอัตโนมัติ
 
 ---
 
-## 📈 Workout Curve Intelligence (.fit / .tcx)
+## 🏗️ สถาปัตยกรรม Local-First (Zero Central Server)
 
-วิเคราะห์ "พฤติกรรมของกราฟ" ของแต่ละเซสชัน (ไม่ใช่แค่ค่า Max/Min/Avg) จากไฟล์ที่ Health Sync ส่งออกไป Google Drive
+```mermaid
+flowchart LR
+    subgraph Devices["📱💻 อุปกรณ์ของผู้ใช้ (Local-First 100%)"]
+        AND["Android App (Compose Material 3)\nRoom SQLite v7 + Health Connect + HMS"]
+        WIN["Windows Desktop (Electron + React 19)\nOS safeStorage (enc:v1) + Recharts"]
+    end
 
-**Workflow:** Huawei Watch GT6 → Huawei Health → Health Sync → Google Drive (`Health Sync Activities/*.fit|*.tcx`) → HealthHub (Desktop แท็บ Workout / Android Insights) → สรุป `hh.curve.v1` (splits, cardiac drift, terrain, cadence decay, 60s HR recovery) → Gemini AI Coach (หรือโค้ชออฟไลน์เมื่อไม่มีคีย์/เน็ต)
+    subgraph Cloud["☁️ บัญชีส่วนตัวของผู้ใช้ (Direct OAuth 2.0)"]
+        GD["Google Drive & Sheets\n(YYYY_HealthHub 14 Tabs + appDataFolder)"]
+        ST["Strava API v3\n(OAuth + Streams)"]
+        AI["Gemini API (BYOK)\n(or Offline Heuristic Coach)"]
+    end
 
-- **ตั้งค่าต้นทาง (Huawei Watch GT6 → Health Sync → Google Drive):** ซิงค์กิจกรรมจากนาฬิกาเข้าแอป **Huawei Health** แล้วตั้งค่าแอป **Health Sync** บนมือถือให้เชื่อมต้นทาง Huawei Health และเปิดส่งออกไฟล์กิจกรรม (`.fit` หรือ `.tcx` รวมถึง `.gz`) อัตโนมัติไปยัง **Google Drive** (ไฟล์จะถูกเก็บในโฟลเดอร์ `Health Sync Activities` ของบัญชี Google นั้น)
-- **ตัวอ่านไฟล์:** FIT decoder และ TCX parser เขียนเองแบบ zero-dependency (TypeScript + Kotlin) ผลลัพธ์ JSON เหมือนกันทุก byte (ดู `desktop/src/utils/__fixtures__/curve/expected/` และ `CurveParityTest`)
-- **Desktop (`WorkoutView`):** เข้าสู่ระบบด้วยบัญชี **Gmail (Google OAuth)** เดียวกับที่เชื่อม Health Sync แล้วเปิดแท็บ **วิ่ง & คาร์ดิโอ (`Workout`)** กด `Sync .fit/.tcx จาก Drive` เพื่อเลือกโหลดไฟล์จากรายการล่าสุด หรือใช้ปุ่ม `เลือกไฟล์ในเครื่อง` / ลากไฟล์ `.fit` / `.tcx` / `.gz` ลงกล่อง Dropzone ได้ทันที (ไฟล์สูงสุด 50 MB และใช้งาน Dropzone ได้แม้ยังไม่ล็อกอิน Drive)
-- **Android (`Insights` → `Workout` & แบนเนอร์หน้า `Command`):** เข้าสู่ระบบด้วย **Gmail (Google OAuth)** เดียวกัน เปิดหน้า **Insights → แท็บ Workout** แล้วกด `ซิงค์ .fit/.tcx จาก Drive` แอปจะดึงรายการไฟล์ โหลดเซสชันล่าสุดให้อัตโนมัติ และสลับดูไฟล์อื่นได้จากแถบ `ไฟล์ล่าสุด` (`Recent files`) พร้อมแบนเนอร์ลัด (`ดูกราฟ` / `Inspect`) บนหน้า `Command` เมื่อมีกราฟล่าสุดในแคช
-- **โฟลเดอร์ Google Drive:** ค้นหาโฟลเดอร์ `Health Sync Activities` เป็นค่าเริ่มต้น หากไม่พบจะค้นหาไฟล์ `.fit` / `.tcx` ทั้งไดรฟ์อัตโนมัติ (บน Desktop เปลี่ยนชื่อโฟลเดอร์ได้ใน `Settings → AI Coach (Gemini) & Health Sync Drive`)
-- **Gemini AI Coach & โหมดออฟไลน์ (ไม่บังคับใส่คีย์):**
-  - **Desktop:** ตั้งค่าคีย์ใน `Settings → AI Coach (Gemini) & Health Sync Drive` (รองรับเลือกโมเดลและปุ่มทดสอบการเชื่อมต่อ) เก็บเฉพาะใน `localStorage` ของเครื่องนี้ ส่งผ่าน header `x-goog-api-key` เท่านั้น ไม่ลง URL / `healthhub-local.json` / JSON Backup และไม่ต้องตั้ง environment variable
-  - **Android:** ตั้งค่าคีย์ในหน้า `Settings` ของแอป (หรือ `GEMINI_API_KEY` ตอน Build)
-  - **Offline Fallback:** หากไม่ได้ใส่คีย์ คีย์ขัดข้อง หรือออฟไลน์ ทั้ง Desktop และ Android จะสลับไปใช้โค้ชวิเคราะห์เชิงกฎ (Deterministic Offline Heuristic Coach) อัตโนมัติพร้อมป้ายกำกับโหมดออฟไลน์
-- **ความเป็นส่วนตัว:** ใช้สิทธิ์อ่านไฟล์แบบ `drive.readonly` ส่งให้ Gemini เฉพาะ JSON สรุป `hh.curve.v1` (ไม่มีพิกัด GPS ไม่มีชื่อไฟล์) และไม่เขียนข้อมูลกราฟกลับไป Google Sheets / Room (Room ยังเป็น v7)
-- **ข้อควรระวัง:** ค่า Cardiac Drift / Cadence Decay / HR Recovery เป็นตัวชี้วัดเชิงพฤติกรรมการฝึก ไม่ใช่เกณฑ์วินิจฉัยทางการแพทย์
+    OTA["GitHub Releases OTA\n(.apk + portable .zip)"]
 
-สร้างไฟล์ทดสอบ/ค่าคาดหวังใหม่หลังแก้อัลกอริทึม (ต้อง bump schema เป็น `hh.curve.v2` หากเปลี่ยนความหมาย):
+    AND <-->|"Direct Sheets/Drive API v4"| GD
+    WIN <-->|"Direct Sheets/Drive API v4"| GD
+    AND -.->|"Workout Streams"| ST
+    WIN -.->|"Workout Streams"| ST
+    AND -.->|"Direct BYOK / Offline"| AI
+    WIN -.->|"Direct BYOK / Offline"| AI
+    OTA -.->|"1-Tap Self Update"| AND
+    OTA -.->|"Release Check"| WIN
+```
 
+---
+
+## 🚀 เริ่มต้นใช้งานใน 3 ขั้นตอน (Quick Start)
+
+1. **ดาวน์โหลดและเปิดใช้งานทันที (มาพร้อม Demo Data ในตัว):**
+   - **Android (API 26–36):** ดาวน์โหลดไฟล์ `HealthHub-v*-android.apk` ล่าสุดจาก [GitHub Releases](https://github.com/pasitpattha-hue/HealthHub/releases/latest)
+   - **Windows Desktop:** แตกไฟล์ `HealthHub-v*-pc-portable.zip` แล้วเปิดใช้งาน หรือรันโหมดพัฒนา `cd desktop && npm install && npm run desktop:dev` *(เปิดมาจะมีข้อมูลตัวอย่าง Demo Data ให้ลองเล่นทุกหน้าจอทันที)*
+2. **เชื่อมต่อ Google Drive ส่วนตัว (`YYYY_HealthHub`):**
+   - เข้า **ตั้งค่า (Settings)** → ใส่ Web/Android OAuth Client ID ของคุณแล้ว **เข้าสู่ระบบด้วย Gmail** — ระบบจะสร้างไฟล์ **`2026_HealthHub`** (14 แท็บ) ใน Google Drive ของคุณให้อัตโนมัติ พร้อม Sync ข้ามมือถือ ↔ คอม
+3. **เปิด AI & Workout Curve (ไม่บังคับ):**
+   - วาง **Gemini API Key** ของคุณเอง (BYOK) เพื่อเปิดกล้องสแกนอาหารและ AI โค้ชกราฟวิ่ง (หากไม่ใส่ ระบบยังมีโค้ช Heuristic Offline ให้ครบ)
+   - โยนไฟล์ `.fit` / `.tcx` / `.gpx` จากนาฬิกา หรือเชื่อม **Strava / Health Sync** บน Google Drive ได้ทันที
+
+---
+
+## 📊 โครงสร้างข้อมูล 14 แท็บ (`YYYY_HealthHub` Workbook Schema)
+
+| # | Sheet Tab | หน้าที่หลัก |
+|---|---|---|
+| 1 | `📊 DASHBOARD` | สรุปแคลอรี่รับเข้า/เผาผลาญรายวัน และ Target Progress |
+| 2 | `🥗 NUTRITION` | บันทึกมื้ออาหาร มาโคร 6 ตัว โซเดียม และไมโครนิวเทรียนท์ |
+| 3 | `🏃 WORKOUT` | Telemetry วิ่ง/เวท 20 คอลัมน์ (Pace, HR, Cadence, GCT, Power) |
+| 4 | `⚖️ BODYCOMP` | น้ำหนัก %ไขมัน มวลกล้ามเนื้อ SMM และมุมกระดูกเชิงกราน APT |
+| 5 | `😴 SLEEP` | คะแนนการนอน Deep/Light/REM Sleep, HRV, Resting HR และ SpO₂ |
+| 6–7 | `💪 GYM_CHECKLIST` / `📅 WEEKLY_PLAN` | ตาราง Microcycle เวทเทรนนิ่ง น้ำหนักจริง และบันทึกเซ็ต/RPE |
+| 8–11 | `🏥 MEDICAL_VISITS` / `💊 MEDICATIONS` / `💉 VACCINES` / `🧪 LAB_RESULTS` | ประวัติพบแพทย์ เคลมประกัน ยา วัคซีน และผลตรวจเลือด |
+| 12 | `🆘 ICE_PROFILE` | บัตรข้อมูลฉุกเฉิน 2 วินาที (กรุ๊ปเลือด ประวัติแพ้ ผู้ติดต่อ ประกัน) |
+| 13–14 | `🔗 HUB_OUTBOX` / `📅 UPCOMING_OBLIGATIONS` | Outbox ค่าใช้จ่ายสุขภาพ (ลดหย่อนภาษี) และแจ้งเตือนนัดแพทย์/วัคซีน |
+
+---
+
+<details>
+<summary><strong>⚙️ สำหรับนักพัฒนา: Build, Verification & การตั้งค่า OAuth / OTA ส่วนตัว</strong></summary>
+
+### Build & Test Commands
 ```powershell
+# Desktop (Typecheck, Oxlint, 112+ Vitest tests incl. 27/27 Curve Parity, Production Vite Build)
 cd desktop
-$env:CURVE_WRITE_FIXTURES='1'; npx vitest run src/utils/curveParity.test.ts; Remove-Item Env:\CURVE_WRITE_FIXTURES
+npm ci
+npm run typecheck && npm run lint && npm test && npm run build
+
+# Android (Unit Tests + Robolectric + Release APK)
+$env:JAVA_HOME = "<ANDROID_STUDIO_JBR_PATH>"
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+.\gradlew.bat testDebugUnitTest assembleRelease
 ```
 
-## 🛠️ Build Toolchain & คำสั่งตรวจสอบ (Android & Desktop)
+### Private OAuth & Environment Setup (Zero Secrets Committed)
+- คัดลอก [`.env.example`](.env.example) เป็น `.env` (gitignored) หากต้องการฝังค่าเริ่มต้นใน build ส่วนตัว
+- สร้าง **Google Cloud OAuth Client** (`External / Testing` + Test User เป็นอีเมลของคุณเอง ไม่ต้องผ่าน App Verification สำหรับใช้ส่วนตัว):
+  - Scopes: `drive.appdata`, `drive.file`, `drive.readonly`, `spreadsheets`, `userinfo.email`, `userinfo.profile`
+  - Desktop Redirect URI: `http://127.0.0.1:4183/oauth2callback`
+- เอกสารสถาปัตยกรรมเชิงลึก: [`docs/ARCHITECTURE_CURVE_ENGINE.md`](docs/ARCHITECTURE_CURVE_ENGINE.md) และ [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md)
 
-### Android Toolchain (`app/`)
-| Component | Version |
-| :--- | :--- |
-| **Gradle** | `9.8.0` |
-| **Android Gradle Plugin (AGP)** | `9.1.1` |
-| **Kotlin / Compose Compiler** | `2.2.10` |
-| **KSP / Google Services / Secrets** | `2.3.5` / `4.5.0` / `2.0.1` |
-| **Compile / Target SDK** | `API 36.1` (`minSdk = 26`, `JDK 21`) |
-
-### คำสั่ง Build & Test
-```bash
-# Desktop (TypeScript + Oxlint + Vitest + Vite + Electron Build)
-cd desktop
-npm run typecheck
-npm run lint
-npm test
-npm run desktop:build
-```
-
-```powershell
-# Android (กรณีใช้ Android Studio JBR บน Windows)
-$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
-$env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
-.\gradlew.bat testDebugUnitTest assembleDebug
-```
-
----
-
-## 🔒 ความปลอดภัยและข้อมูลส่วนตัว (Privacy Notice)
-
-- ไฟล์ `.env`, `.env.local`, `desktop/healthhub-local.json`, `debug.keystore`, `local.properties`, `app/google-services.json`, `release-artifacts/` และ Build Outputs ถูกกันไว้ใน `.gitignore` แล้ว
-- Android ใช้ `android:allowBackup="false"`, `network_security_config.xml` (บังคับ HTTPS เป็นค่าเริ่มต้น อนุญาต HTTP เฉพาะ `localhost` / `127.0.0.1` / `10.0.2.2`) และ Room Explicit `Migration` (เวอร์ชัน 1→7 ไม่ลบฐานข้อมูลเดิมเมื่ออัปเกรด)
-- ชุดข้อมูลเริ่มต้นใน [SeedData.kt](app/src/main/java/com/example/data/local/SeedData.kt) และค่า `YOUR_GOOGLE_SPREADSHEET_ID` ใน Repository เป็น **Dummy Data** ทั้งหมด — กรุณาใส่ Google Sheet URL และ `GEMINI_API_KEY` ของคุณเองใน `.env`, `desktop/healthhub-local.json` (gitignored) หรือหน้า Settings ของแอปเมื่อใช้งานจริง
+</details>

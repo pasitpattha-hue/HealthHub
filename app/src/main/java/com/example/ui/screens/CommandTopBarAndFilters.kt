@@ -196,7 +196,7 @@ internal fun CommandTopBar(
 
 private fun rememberFirstName(rawName: String): String {
     val cleaned = rawName.trim().substringBefore('@').substringBefore(' ').trim()
-    return if (cleaned.isNotBlank()) cleaned else "Pasit"
+    return if (cleaned.isNotBlank()) cleaned else "Athlete"
 }
 
 /**

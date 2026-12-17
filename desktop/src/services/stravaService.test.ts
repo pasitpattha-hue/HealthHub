@@ -24,7 +24,7 @@ describe('stravaService', () => {
 
   it('converts Strava streams (latlng, alt, hr, cadence, moving) into NormalizedSession & CurveSummary', () => {
     const item: StravaActivityItem = {
-      id: 21341031069,
+      id: 9000123456,
       name: 'Doi Suthep Trail Run',
       type: 'Run',
       sportType: 'TrailRun',
@@ -114,7 +114,7 @@ describe('stravaService', () => {
           access_token: 'fresh_strava_access',
           refresh_token: 'ref_rotated_2',
           expires_at: Math.floor(Date.now() / 1000) + 7200,
-          athlete: { firstname: 'Pasit', lastname: 'Run' },
+          athlete: { firstname: 'Alex', lastname: 'Runner' },
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
@@ -126,7 +126,7 @@ describe('stravaService', () => {
 
     const updated = getStoredStravaAuth();
     expect(updated?.refreshToken).toBe('ref_rotated_2');
-    expect(updated?.athleteName).toBe('Pasit Run');
+    expect(updated?.athleteName).toBe('Alex Runner');
     expect(localStorage.getItem(STRAVA_AUTH_STORAGE_KEY)).toContain('ref_rotated_2');
 
     clearStravaAuth();

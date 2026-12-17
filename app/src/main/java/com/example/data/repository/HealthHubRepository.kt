@@ -693,7 +693,11 @@ class HealthHubRepository(
                         )
                 ) {
                     val primaryHospital = data.medicalVisits
-                        .firstOrNull { it.hospital.contains("สมิติเวช") || it.hospital.contains("รพ.") }
+                        .firstOrNull {
+                            it.hospital.contains("โรงพยาบาล") ||
+                                it.hospital.contains("รพ.") ||
+                                it.hospital.contains("Hospital", ignoreCase = true)
+                        }
                         ?.hospital
                         ?: data.medicalVisits.firstOrNull()?.hospital
                         ?: SeedData.initialIceProfile.socialSecurityHospital

@@ -70,6 +70,7 @@ import {
 } from './utils/parsers';
 import { extractAvailablePeriods, getActivePeriodContext } from './utils/telemetry';
 import { isPlaceholderGasUrl } from './utils/format';
+import { createDemoTelemetryState } from './utils/demoSeed';
 import { executeYearlyRollover } from './utils/yearlyRollover';
 import {
   clearStoredGoogleAuth,
@@ -364,6 +365,16 @@ export function App() {
         }
 
         if (shouldFallbackToGviz) {
+          const hasConfiguredSheet = Boolean(
+            fallbackSheetId &&
+              fallbackSheetId.trim() !== '' &&
+              fallbackSheetId.trim() !== DEFAULT_SPREADSHEET_ID
+          );
+          if (!hasConfiguredSheet && isPlaceholderGasUrl(resolvedGas)) {
+            applyTelemetryState(createDemoTelemetryState(resolvedYear));
+            setLastSyncLabel('โหมดตัวอย่าง (Demo Data) — เชื่อม Gmail ในตั้งค่าเพื่อซิงค์จริง');
+            return;
+          }
           const [
             dashRes,
             nutRes,

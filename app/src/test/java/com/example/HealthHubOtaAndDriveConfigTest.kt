@@ -86,7 +86,7 @@ class HealthHubOtaAndDriveConfigTest {
             stravaClientId = "123456",
             stravaClientSecret = "demo-strava-secret",
             stravaRefreshToken = "demo-strava-refresh",
-            stravaAthleteName = "Pasit Runner",
+            stravaAthleteName = "Alex Runner",
         )
         val json = HealthHubGoogleDriveClient.serializeDriveConfigJson(original)
         val parsed = HealthHubGoogleDriveClient.parseDriveConfigJson(json)

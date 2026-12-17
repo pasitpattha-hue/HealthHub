@@ -186,8 +186,8 @@ class AiSnapAndSheetSyncBugFixTest {
             "⚖️ BODYCOMP" to (
                 "Date,Source,Weight (kg),Body Fat (%),Body Fat (kg),Skeletal Muscle Mass (kg),Lean Body Mass (kg),Visceral Fat Level," +
                     "C8,C9,C10,Body Water (%),C12,C13,C14,C15,C16,C17,C18,C19,BMR (kcal),C21,C22,C23,Anterior Pelvic Tilt (cm)\n" +
-                    "23/11/2026,VISBODY,75.4,24.4,18.4,30.9,57.0,9,-,-,-,54.8,-,-,-,-,-,-,-,-,1620,-,-,-,9.4\n" +
-                    "01/12/2026,Huawei Scale 3 BLE,75.05,23.2,17.4,30.8,57.6,8,-,-,-,55.2,-,-,-,-,-,-,-,-,1627,-,-,-,-"
+                    "23/11/2026,VISBODY,70.4,19.4,13.7,30.9,56.7,7,-,-,-,56.8,-,-,-,-,-,-,-,-,1610,-,-,-,8.0\n" +
+                    "01/12/2026,Huawei Scale 3 BLE,70.05,18.9,13.2,31.0,56.8,6,-,-,-,57.2,-,-,-,-,-,-,-,-,1627,-,-,-,-"
                 ),
             "😴 SLEEP" to """
                 Date,Bedtime,Wake Up,Total Sleep,Sleep Score,Deep Sleep (min / %),Light,REM,Awake,Cont,Breath,Avg Sleep HR,HRV (ms),SpO2,Resp,Notes
@@ -201,16 +201,16 @@ class AiSnapAndSheetSyncBugFixTest {
             "🧪 LAB_RESULTS" to (
                 "Lab_ID,Date,Collected_DateTime,Received_DateTime,Reported_DateTime,Authorised_DateTime,Printed_DateTime,Hospital_Name," +
                     "Addr,Location_Unit,Room,Dept,Doctor,Patient,Sex,DOB,Age,HN,Lab_Episode,Panel_Name,Acc,Spec,Test_Name,Result,Unit,Flag,Status,Reference_Range,Ref_Min,Ref_Max\n" +
-                    "LAB-01,30/11/2026,-,-,-,-,-,Samitivej Hospital,-,(SSH) Cardiology Unit,-,-,-,-,-,-,-,-,1812,Lipid,-,-,HDL-Cholesterol,36,mg/dL,L,Below reference range,>40,40,-\n" +
-                    "LAB-02,30/11/2026,-,-,-,-,-,Samitivej Hospital,-,(SSH) Cardiology Unit,-,-,-,-,-,-,-,-,1812,Lipid,-,-,LDL Direct,148,mg/dL,H,Above reference range (Borderline high),<130,0,130"
+                    "LAB-01,30/11/2026,-,-,-,-,-,Metro General Hospital,-,(MGH) Wellness Unit,-,-,-,-,-,-,-,-,1900,Lipid,-,-,HDL-Cholesterol,36,mg/dL,L,Below reference range,>40,40,-\n" +
+                    "LAB-02,30/11/2026,-,-,-,-,-,Metro General Hospital,-,(MGH) Wellness Unit,-,-,-,-,-,-,-,-,1900,Lipid,-,-,LDL Direct,148,mg/dL,H,Above reference range (Borderline high),<130,0,130"
                 ),
             "💊 MEDICATIONS" to (
                 "Med_ID,Start_Date,End_Date,Visit_ID,Hospital_Name,Prescribing_Doctor,Phase_Setting,Medication_Name,Generic_Active_Ingredient,Dose,Route,Frequency,Duration_Days,Indication_Purpose,Is_Ongoing,Status,Source_File_URL,Notes\n" +
-                    "MED-01,13/04/2026,15/04/2026,VIS-01,Mountain Hospital,Dr. B,Discharge Home Med,Tab. Nexprofast,Esomeprazole,40 mg,PO (กิน),OD (วันละ 1 ครั้ง),3,Gastric protection,False,Completed,-,Before meal"
+                    "MED-01,13/04/2026,15/04/2026,VIS-01,Mountain Hospital,Dr. B,Discharge Home Med,Tab. GastroDemo,Omeprazole,40 mg,PO (กิน),OD (วันละ 1 ครั้ง),3,Gastric protection,False,Completed,-,Before meal"
                 ),
             "🏥 MEDICAL_VISITS" to (
                 "Visit_ID,Date,Time,Hospital_Name,Location_Unit,Department,Doctor,HN,Lab_Episode,Patient_Age,Visit_Type,Chief_Complaint_Panel,Key_Findings_Summary,Total_Cost_THB,Claim_Amount_THB,Claim_Status,Attachment_URL,Notes\n" +
-                    "VIS-01,30/11/2026,10:25,Samitivej Hospital,(SSH) Cardiology Unit,Biochemistry,Dr. A,HN1,1812194707,32,Outpatient Checkup,Lipid set,Chol 196 / HDL 36 / LDL 148,0,0,-,-,Annual check"
+                    "VIS-01,30/11/2026,10:25,Metro General Hospital,(MGH) Wellness Unit,Biochemistry,Dr. A,HN1,1900200030,30,Outpatient Checkup,Lipid set,Chol 196 / HDL 36 / LDL 148,0,0,-,-,Annual check"
                 ),
             // Simulate Google gviz returning DASHBOARD CSV when 🆘 ICE_PROFILE does not exist
             "🆘 ICE_PROFILE" to """
@@ -222,9 +222,9 @@ class AiSnapAndSheetSyncBugFixTest {
         val parsed = gas.parseCsvMapToSheetData(csvMap)
         assertEquals(1627, parsed.activeBmrKcal)
 
-        // APT carry-forward: 01/12/2026 Huawei Scale '-' must keep 0.0 on entity and carry forward 9.4 cm in dailyLogs
+        // APT carry-forward: 01/12/2026 Huawei Scale '-' must keep 0.0 on entity and carry forward 8.0 cm in dailyLogs
         val dec13Log = parsed.dailyLogs.first { it.date == "2026-12-13" }
-        assertEquals(9.4, dec13Log.aptCm, 0.01)
+        assertEquals(8.0, dec13Log.aptCm, 0.01)
         assertEquals(62, dec13Log.proteinG) // 18.7 + 42.9 = 61.6 -> rounded to 62
 
         // Sleep <3h nap must not fabricate 80 score / 85 HRV
@@ -240,17 +240,17 @@ class AiSnapAndSheetSyncBugFixTest {
         assertEquals("HDL-Cholesterol", parsed.labResults[0].metricName)
         assertEquals(36.0, parsed.labResults[0].value, 0.01)
         assertEquals("mg/dL", parsed.labResults[0].unit)
-        assertEquals("Samitivej Hospital", parsed.labResults[0].facility)
+        assertEquals("Metro General Hospital", parsed.labResults[0].facility)
         assertEquals("abnormal", parsed.labResults[0].status)
         assertEquals("borderline", parsed.labResults[1].status)
 
         // 18-col Medications
         assertEquals(1, parsed.medications.size)
-        assertEquals("Tab. Nexprofast (Esomeprazole)", parsed.medications[0].name)
+        assertEquals("Tab. GastroDemo (Omeprazole)", parsed.medications[0].name)
         assertEquals("40 mg • PO (กิน)", parsed.medications[0].dosage)
         assertEquals("VIS-01", parsed.medications[0].linkedVisitId)
 
-        // 18-col Medical visits (Lab_Episode 1812194707 must NOT leak into claimAmount!)
+        // 18-col Medical visits (Lab_Episode 1900200030 must NOT leak into claimAmount!)
         assertEquals(1, parsed.medicalVisits.size)
         assertEquals(0.0, parsed.medicalVisits[0].claimAmount, 0.01)
         assertEquals("none", parsed.medicalVisits[0].insuranceClaimStatus)

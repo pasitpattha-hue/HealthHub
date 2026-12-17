@@ -1,7 +1,7 @@
 # Deployment & Release-Readiness Record: HealthHub Workout Curve Intelligence (`2026_HealthHub`)
 
 - **Role:** Role 6 — DevOps / Release Engineer
-- **Repository:** `D:\Develop\HealthHub` (branch `main`, baseline commit `43cb909`, releasing `v7.2.0` / `versionCode = 70200`)
+- **Repository:** `HealthHub` (branch `main`, baseline commit `43cb909`, releasing `v7.2.0` / `versionCode = 70200`)
 - **Schema & Feature Scope:** Workout Curve Intelligence (`.fit` / `.tcx` / `.gz`, schema `hh.curve.v1`) across Desktop (`desktop/`) and Android (`app/`)
 - **QA Gate Status:** **PASS / GO for `v7.2.0`** (`docs/qa-report.md` §1–§10, Fix Cycle 2/3 + post-DevOps `assembleRelease` & `:app:lintVitalRelease` audit)
 - **Release Execution Scope:** Applied `v7.2.0` (`versionCode = 70200`) bump across `desktop/package.json`, `desktop/src/services/otaService.ts`, `desktop/src/services/otaAndDriveSync.test.ts`, and `app/build.gradle.kts`, added `.gitattributes` LF/binary fixture enforcement, and updated rollback storage key names (`DOC-01`) prior to tagging `v7.2.0`.
@@ -21,7 +21,7 @@
 ## 2. Desktop Verification (`desktop/`)
 
 - **Toolchain:** Node `v26.13.1`, npm `11.20.0`, TypeScript, Oxlint, Vitest `v3.2.7`, Vite `v6.4.6`
-- **Command Run:** `cd D:\Develop\HealthHub\desktop && npm run typecheck && npm run lint && npm test && npm run build`
+- **Command Run:** `cd desktop && npm run typecheck && npm run lint && npm test && npm run build`
 
 | Check | Command | Result | Observed Output |
 |---|---|---|---|
@@ -46,7 +46,7 @@
 
 ## 3. Android Verification (`app/`)
 
-- **Toolchain:** `JAVA_HOME = C:\Program Files\Android\Android Studio\jbr`, `ANDROID_HOME = %LOCALAPPDATA%\Android\Sdk`, Gradle `9.8.0`, AGP `9.1.1`, Kotlin `2.2.10`, Compile/Target SDK `API 36.1` (`minSdk = 26`)
+- **Toolchain:** `JAVA_HOME = <ANDROID_STUDIO_JBR_PATH>`, `ANDROID_HOME = %LOCALAPPDATA%\Android\Sdk`, Gradle `9.8.0`, AGP `9.1.1`, Kotlin `2.2.10`, Compile/Target SDK `API 36.1` (`minSdk = 26`)
 - **Command Run:** `.\gradlew.bat testDebugUnitTest assembleDebug --console=plain`
 - **Build Outcome:** **BUILD SUCCESSFUL in 20s** (`51` actionable tasks: `2` executed, `49` up-to-date)
 
@@ -103,7 +103,7 @@ All 8 protected files show **0 diff lines** against `43cb909` (`git diff 43cb909
 1. Review working-tree changes (`git status` and `git diff`), then stage and commit on `main`.
 2. Optional local Windows Electron sanity build:
    ```powershell
-   cd D:\Develop\HealthHub\desktop
+   cd desktop
    npm ci
    npm run desktop:build
    ```

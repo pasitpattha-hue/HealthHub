@@ -119,7 +119,7 @@ class GpxAndStravaCurveTest {
         val activitiesJson = """
             [
               {
-                "id": 21341031069,
+                "id": 9000123456,
                 "name": "Outdoor Run Trail",
                 "type": "Run",
                 "sport_type": "TrailRun",
@@ -139,7 +139,7 @@ class GpxAndStravaCurveTest {
         val parsedList = StravaCurveClient.parseActivitiesResponse(activitiesJson)
         assertEquals(1, parsedList.size)
         val item: StravaActivityItem = parsedList.first()
-        assertEquals(21341031069L, item.id)
+        assertEquals(9000123456L, item.id)
         assertEquals(161, item.avgHr)
         assertEquals(79, item.avgCadence)
 

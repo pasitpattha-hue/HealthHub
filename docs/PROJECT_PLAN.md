@@ -1,6 +1,6 @@
 # Project Plan: HealthHub Workout Curve Intelligence (`2026_HealthHub`)
 
-- **Repository:** `https://github.com/pasitpattha-hue/HealthHub` (`D:\Develop\HealthHub`)
+- **Repository:** `https://github.com/pasitpattha-hue/HealthHub`
 - **Audited Baseline:** Commit `43cb909` (`main` branch, `v7.1.0`)
 - **Owner / Role:** Project Manager (Role 1)
 - **Data Pipeline:** `Huawei Watch GT6 -> Huawei Health -> Health Sync -> (1) Health Connect + (2) Google Drive Auto-Export (.fit & .tcx second-by-second streams: timestamp, heart_rate, speed, cadence, altitude, distance)`

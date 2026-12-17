@@ -1,7 +1,7 @@
 # Test Plan: HealthHub Workout Curve Intelligence (`2026_HealthHub`)
 
 - **Owner:** Role 5 — QA / QC Engineer
-- **Repository:** `D:\Develop\HealthHub` (Branch: `main`, Audited Baseline: `43cb909`, v7.1.0)
+- **Repository:** `HealthHub` (Branch: `main`, Audited Baseline: `43cb909`, v7.1.0)
 - **Verification Baselines (Single Source of Truth):**
   - `docs/PROJECT_PLAN.md` (including §6 Locked Human Gate Decisions, 2026-12-14)
   - `docs/ARCHITECTURE_CURVE_ENGINE.md` (`hh.curve.v1` contract, normalization, algorithms, Drive/Gemini/cache contracts)

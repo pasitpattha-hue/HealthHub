@@ -29,7 +29,7 @@ export const DEFAULT_ICE_PROFILE: IceProfile = {
   emergencyContactPhone: '080-000-0000',
   insurancePolicyNo: 'HEALTH-DEMO-2026',
   insuranceHotline: '1766',
-  socialSecurityHospital: 'รพ.สมิติเวชศรีราชา (Samitivej Sriracha Hospital)',
+  socialSecurityHospital: 'โรงพยาบาลตามสิทธิ (Demo Hospital)',
 };
 
 export const SHEET_NAMES = {

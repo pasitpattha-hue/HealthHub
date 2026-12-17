@@ -33,21 +33,21 @@ describe('HealthHub v6.4 expanded sheet schema parsers', () => {
     const rows = [
       makeRow([
         'LAB-20261130-03', '2026-11-30', '', '2026-11-30 10:30', '2026-11-30 10:53',
-        '', '', 'Samitivej Hospital', '', '(SSH) Cardiology Unit', '', 'Biochemistry',
-        'Dr. A', 'Sample Patient', 'M', '1994-01-01', 32, 'HN-1', '1812000001', 'Lipid Set',
+        '', '', 'Metro General Hospital', '', '(MGH) Wellness Unit', '', 'Biochemistry',
+        'Dr. A', 'Sample Patient', 'M', '1996-01-01', 30, 'HN-1', '1900200030', 'Lipid Set',
         '', 'Blood', 'HDL-Cholesterol', 36, 'mg/dL', 'L', 'Below reference range', '>40', 40, '-',
       ]),
       makeRow([
         'LAB-20261130-04', '2026-11-30', '', '2026-11-30 10:30', '2026-11-30 10:53',
-        '', '', 'Samitivej Hospital', '', '(SSH) Cardiology Unit', '', 'Biochemistry',
-        'Dr. A', 'Sample Patient', 'M', '1994-01-01', 32, 'HN-1', '1812000001', 'Lipid Set',
+        '', '', 'Metro General Hospital', '', '(MGH) Wellness Unit', '', 'Biochemistry',
+        'Dr. A', 'Sample Patient', 'M', '1996-01-01', 30, 'HN-1', '1900200030', 'Lipid Set',
         '', 'Blood', 'LDL Direct', 148, 'mg/dL', 'H', 'Above reference range (Borderline high)', '<130', 0, 130,
       ]),
     ];
 
     const parsed = parseLabResultsData(rows, cols);
     expect(parsed).toHaveLength(2);
-    expect(parsed[0].facility).toBe('Samitivej Hospital');
+    expect(parsed[0].facility).toBe('Metro General Hospital');
     expect(parsed[0].metricName).toBe('HDL-Cholesterol');
     expect(parsed[0].value).toBe(36);
     expect(parsed[0].unit).toBe('mg/dL');
@@ -68,7 +68,7 @@ describe('HealthHub v6.4 expanded sheet schema parsers', () => {
     ];
     const raw = [
       'MED-01', '2026-04-13', '2026-04-15', 'VIS-01', 'Mountain Clinic', 'Dr. B',
-      'Discharge Home Med (PO)', 'Tab. Nexprofast', 'Esomeprazole', '40 mg', 'PO (กิน)',
+      'Discharge Home Med (PO)', 'Tab. GastroDemo', 'Omeprazole', '40 mg', 'PO (กิน)',
       'OD (วันละ 1 ครั้ง)', 3, 'Gastric protection', 'False', 'Completed', '', 'Before breakfast',
     ];
     const row: Record<string, unknown> = { _raw: raw };
@@ -76,7 +76,7 @@ describe('HealthHub v6.4 expanded sheet schema parsers', () => {
 
     const meds = parseMedicationsData([row as never], cols);
     expect(meds).toHaveLength(1);
-    expect(meds[0].name).toBe('Tab. Nexprofast (Esomeprazole)');
+    expect(meds[0].name).toBe('Tab. GastroDemo (Omeprazole)');
     expect(meds[0].dosage).toBe('40 mg • PO (กิน)');
     expect(meds[0].schedule).toBe('OD (วันละ 1 ครั้ง)');
     expect(meds[0].linkedVisitId).toBe('VIS-01');
@@ -90,8 +90,8 @@ describe('HealthHub v6.4 expanded sheet schema parsers', () => {
       'Key_Findings_Summary', 'Total_Cost_THB', 'Claim_Amount_THB', 'Claim_Status', 'Attachment_URL', 'Notes',
     ];
     const raw = [
-      'VIS-20261130-01', '2026-11-30', '10:25', 'Samitivej Hospital', '(SSH) Cardiology Unit',
-      'Biochemistry', 'Dr. Somkid', 'HN-01', '1812194707', 32, 'Outpatient / Lab Checkup',
+      'VIS-20261130-01', '2026-11-30', '10:25', 'Metro General Hospital', '(MGH) Wellness Unit',
+      'Biochemistry', 'Dr. Demo', 'HN-01', '1900200030', 30, 'Outpatient / Lab Checkup',
       'Lipid panel check', 'Chol 196, TG 55, HDL 36, LDL 148', 0, 0, '-', '', 'Fasting checkup',
     ];
     const row: Record<string, unknown> = { _raw: raw };

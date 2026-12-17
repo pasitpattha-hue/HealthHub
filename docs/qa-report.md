@@ -1,7 +1,7 @@
 # QA / QC Verification Report: HealthHub Workout Curve Intelligence (`2026_HealthHub`)
 
 - **Reviewer:** Role 5 — QA / QC Engineer
-- **Repository:** `D:\Develop\HealthHub` (`main`, baseline `43cb909`, v7.1.0)
+- **Repository:** `HealthHub` (`main`, baseline `43cb909`, v7.1.0)
 - **Verification Baselines:** `docs/PROJECT_PLAN.md`, `docs/ARCHITECTURE_CURVE_ENGINE.md`, `docs/UI_SPEC_WORKOUT_CURVE.md`, `docs/test-plan.md`
 - **Fix Cycle:** Cycle 2 of max 3 (Cycle 1 FAIL preserved below; Cycle 2 PASS)
 - **Report Date:** 2026-12-14
@@ -62,10 +62,10 @@
 
 ## 4. Verification Suites Executed & Exact Results
 
-### 4.1 Desktop (`D:\Develop\HealthHub\desktop`)
+### 4.1 Desktop (`desktop/`)
 Command executed after final test edits:
 ```powershell
-Set-Location 'D:\Develop\HealthHub\desktop'
+Set-Location 'desktop'
 npm run typecheck
 npm run lint
 npm test
@@ -83,13 +83,13 @@ npm run build
 - `desktop/src/utils/parsers.test.ts` (9 tests total: 5 existing sheet parser tests intact + 4 new `parseActivityFile` tests via `./parsers` covering `.fit` flat & steep trail parsing, 1-foot cadence doubling, `.tcx` `ns3:TPX` + `.tcx.gz` equivalence via content sniffing, pause segments / CRC mismatch / truncation warnings, and `EMPTY_FILE` / `UNSUPPORTED_FORMAT` / `XML_INVALID` / XXE `<!DOCTYPE` error mapping).
 - `desktop/src/utils/telemetry.test.ts` (10 tests total: 6 existing energy/reel tests intact + 4 new `telemetry.ts` export tests covering flat vs. hill repeats, >50 m `terrainConfounded` climb, Cardiac Drift EF decoupling / `too_short` / `hr_dropout`, `positive_split` / `negative_split` / `late_fade`, cadence decay & downhill overstride, 60s HR recovery + `peak_near_end`, `downsampleForChart` pause gap breaks, and `hh.curve.v1` JSON privacy).
 
-### 4.2 Android (`D:\Develop\HealthHub`)
+### 4.2 Android (`app/`)
 Command executed after final test edits:
 ```powershell
-$env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+$env:JAVA_HOME = '<ANDROID_STUDIO_JBR_PATH>'
 $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
-Set-Location 'D:\Develop\HealthHub'
+# From repository root:
 .\gradlew.bat testDebugUnitTest --rerun-tasks assembleDebug --console=plain
 ```
 
@@ -196,7 +196,7 @@ Verified against local Vite dev server (`http://127.0.0.1:5173/`, stopped and ta
 - Uploaded `overstride_downhill.fit` immediately from the post-auth-banner state: `WorkoutCurvePanel` transitioned cleanly to loaded curve view with Recharts chart, badges, splits, and offline critique card.
 
 ### 9.4 Cycle 2/3 Final Automated Suites & Hygiene Check
-- **Desktop (`cd D:\Develop\HealthHub\desktop && npm run typecheck && npm run lint && npm test && npm run build`):**
+- **Desktop (`cd desktop && npm run typecheck && npm run lint && npm test && npm run build`):**
   - `tsc --noEmit`: **0 errors**
   - `oxlint src`: **0 warnings, 0 errors** across 66 files (96 rules)
   - `vitest run`: **17 test files passed (17), 100 tests passed (100)** (including `curveUi.test.tsx` 6/6 and `curveParity.test.ts` across 23 fixtures)
@@ -211,7 +211,7 @@ Verified against local Vite dev server (`http://127.0.0.1:5173/`, stopped and ta
 
 ## 10. Independent Post-DevOps Re-Audit (Release Build & Cross-Doc Check)
 
-- **Audit Scope:** Post-DevOps independent verification of `D:\Develop\HealthHub` (`main`, uncommitted working tree on baseline `43cb909`), including `README.md`, `docs/deployment.md`, `docs/PROJECT_PLAN.md`, Android release build + lint (`assembleRelease` / `:app:lintVitalRelease`), Electron `main.cjs` static bundle compatibility, secret hygiene, and cross-file edge cases.
+- **Audit Scope:** Post-DevOps independent verification of `HealthHub` (`main`, uncommitted working tree on baseline `43cb909`), including `README.md`, `docs/deployment.md`, `docs/PROJECT_PLAN.md`, Android release build + lint (`assembleRelease` / `:app:lintVitalRelease`), Electron `main.cjs` static bundle compatibility, secret hygiene, and cross-file edge cases.
 
 ### 10.1 Fresh Automated & Release Build Matrix
 

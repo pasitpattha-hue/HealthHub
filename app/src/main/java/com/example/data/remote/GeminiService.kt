@@ -128,12 +128,17 @@ class GeminiService {
 
     companion object {
         private const val TAG = "GeminiService"
-        const val DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
+        private const val MODELS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
+        const val DEFAULT_GEMINI_MODEL = "gemini-flash-latest"
         private val FALLBACK_MODELS = listOf(
-            "gemini-4-hydrogen",
-            "gemini-3-flash-preview",
-            "gemini-3.1-flash-lite",
-            "gemini-3.8-flash"
+            "gemini-flash-latest",
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite"
+        )
+        private val LEGACY_DEAD_MODELS = setOf("gemini-4-hydrogen", "gemini-3.8-flash")
+        private val EXCLUDED_MODEL_REGEX = Regex(
+            "(?:^|-)(?:tts|embedding|aqa|lyria|veo|imagen|robotics|computer-use|native-audio)(?:$|-)",
+            RegexOption.IGNORE_CASE
         )
 
         data class AiModelOption(
@@ -147,38 +152,113 @@ class GeminiService {
 
         val SUPPORTED_MODELS: List<AiModelOption> = listOf(
             AiModelOption(
-                id = "gemini-4-hydrogen",
-                label = "Gemini 4 Hydrogen",
-                badgeTh = "แนะนำ",
-                badgeEn = "Recommended",
-                descTh = "เร็ว & ฉลาดสุด (~1.3s) เหมาะกับวิเคราะห์อาหาร + โค้ชสุขภาพ",
-                descEn = "Fastest & smartest (~1.3s) for food vision + health coach"
-            ),
-            AiModelOption(
-                id = "gemini-3-flash-preview",
-                label = "Gemini 3 Flash Preview",
-                badgeTh = "เสถียร",
-                badgeEn = "Stable",
-                descTh = "สมดุลดี วิเคราะห์รูปภาพและแมโครแม่นยำ",
-                descEn = "Balanced speed and accurate food & macro vision"
-            ),
-            AiModelOption(
-                id = "gemini-3.1-flash-lite",
-                label = "Gemini 3.1 Flash Lite",
-                badgeTh = "ประหยัด",
-                badgeEn = "Lite",
-                descTh = "ตอบไว ประหยัดโควต้า API",
-                descEn = "Lightweight, fast responses with lower quota usage"
-            ),
-            AiModelOption(
-                id = "gemini-3.8-flash",
-                label = "Gemini 3.8 Flash",
-                badgeTh = "Legacy",
-                badgeEn = "Legacy",
-                descTh = "รุ่นเดิม (สลับอัตโนมัติหากช้า/Timeout)",
-                descEn = "Legacy flash model (auto-fallbacks on timeout)"
+                id = "gemini-flash-latest",
+                label = "Gemini Flash Latest",
+                badgeTh = "อัตโนมัติ",
+                badgeEn = "Auto",
+                descTh = "เลือก Gemini Flash รุ่นล่าสุดจาก Google AI อัตโนมัติ",
+                descEn = "Automatically tracks the latest Gemini Flash release from Google AI"
             )
         )
+
+        fun normalizeModelId(raw: String?): String {
+            val cleaned = raw?.trim().orEmpty()
+            return if (cleaned.isBlank() || LEGACY_DEAD_MODELS.contains(cleaned.lowercase())) {
+                DEFAULT_GEMINI_MODEL
+            } else {
+                cleaned
+            }
+        }
+
+        private fun scoreModelId(id: String): Double {
+            if (id == DEFAULT_GEMINI_MODEL) return 10_000.0
+            if (id.endsWith("-latest")) return 9_000.0
+            val verMatch = Regex("""gemini-(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE).find(id)
+            val ver = (verMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: 0.0) * 100.0
+            val flashBonus = if (id.contains("flash", ignoreCase = true)) 30.0 else 0.0
+            val stableBonus = if (id.contains("preview", ignoreCase = true) || id.contains("exp", ignoreCase = true)) 0.0 else 10.0
+            return ver + flashBonus + stableBonus
+        }
+
+        fun parseAvailableModelsJson(jsonBody: String): List<AiModelOption> {
+            val root = runCatching { JSONObject(jsonBody) }.getOrNull() ?: return emptyList()
+            val arr = root.optJSONArray("models") ?: return emptyList()
+            val seen = linkedSetOf<String>()
+            val out = mutableListOf<AiModelOption>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("name").removePrefix("models/").trim()
+                if (id.isBlank() || !seen.add(id)) continue
+                if (!id.startsWith("gemini", ignoreCase = true)) continue
+                if (EXCLUDED_MODEL_REGEX.containsMatchIn(id)) continue
+                val methods = obj.optJSONArray("supportedGenerationMethods") ?: continue
+                val supportsGenerate = (0 until methods.length()).any { idx ->
+                    methods.optString(idx) == "generateContent"
+                }
+                if (!supportsGenerate) continue
+
+                val displayName = obj.optString("displayName").trim().ifBlank { id }
+                val desc = obj.optString("description").trim()
+                val (badgeTh, badgeEn) = when {
+                    id.endsWith("-latest") -> "อัตโนมัติ" to "Auto"
+                    id.contains("lite", ignoreCase = true) -> "ประหยัด" to "Lite"
+                    id.contains("pro", ignoreCase = true) -> "Pro" to "Pro"
+                    id.contains("flash", ignoreCase = true) -> "เร็ว" to "Flash"
+                    else -> "Gemini" to "Gemini"
+                }
+                out.add(
+                    AiModelOption(
+                        id = id,
+                        label = displayName,
+                        badgeTh = badgeTh,
+                        badgeEn = badgeEn,
+                        descTh = desc,
+                        descEn = desc
+                    )
+                )
+            }
+            return out.sortedWith(compareByDescending<AiModelOption> { scoreModelId(it.id) }.thenBy { it.id })
+        }
+
+        fun serializeModelOptionsJson(models: List<AiModelOption>): String {
+            val arr = JSONArray()
+            for (m in models) {
+                arr.put(
+                    JSONObject().apply {
+                        put("id", m.id)
+                        put("label", m.label)
+                        put("badgeTh", m.badgeTh)
+                        put("badgeEn", m.badgeEn)
+                        put("descTh", m.descTh)
+                        put("descEn", m.descEn)
+                    }
+                )
+            }
+            return arr.toString()
+        }
+
+        fun deserializeModelOptionsJson(raw: String?): List<AiModelOption> {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isBlank()) return emptyList()
+            val arr = runCatching { JSONArray(trimmed) }.getOrNull() ?: return emptyList()
+            val out = mutableListOf<AiModelOption>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").trim()
+                if (id.isBlank()) continue
+                out.add(
+                    AiModelOption(
+                        id = id,
+                        label = obj.optString("label").trim().ifBlank { id },
+                        badgeTh = obj.optString("badgeTh").trim().ifBlank { "Gemini" },
+                        badgeEn = obj.optString("badgeEn").trim().ifBlank { "Gemini" },
+                        descTh = obj.optString("descTh").trim(),
+                        descEn = obj.optString("descEn").trim()
+                    )
+                )
+            }
+            return out
+        }
 
         /**
          * Automatically calculates macronutrient caloric breakdown, percentages, net carbs,
@@ -242,8 +322,7 @@ class GeminiService {
 
     fun setRuntimeConfig(apiKey: String?, modelId: String?) {
         runtimeApiKeyOverride = apiKey?.trim().orEmpty()
-        val candidate = modelId?.trim().orEmpty()
-        selectedModelId = if (candidate.isNotBlank()) candidate else DEFAULT_GEMINI_MODEL
+        selectedModelId = normalizeModelId(modelId)
     }
 
     fun getSelectedModel(): String = selectedModelId
@@ -286,26 +365,63 @@ class GeminiService {
         val errorMessage: String? = null
     )
 
+    private fun fetchAvailableModelsSync(apiKey: String): Result<List<AiModelOption>> {
+        val request = Request.Builder()
+            .url("$MODELS_ENDPOINT?pageSize=100")
+            .header("x-goog-api-key", apiKey)
+            .get()
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    return Result.failure(IllegalStateException("ค้นหาโมเดลไม่สำเร็จ (HTTP ${response.code})"))
+                }
+                val parsed = parseAvailableModelsJson(body)
+                if (parsed.isEmpty()) {
+                    Result.failure(IllegalStateException("ไม่พบโมเดลที่รองรับ generateContent ในบัญชีนี้"))
+                } else {
+                    Result.success(parsed)
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("เชื่อมต่อ Google AI ไม่สำเร็จ: ${e.message ?: e::class.java.simpleName}"))
+        }
+    }
+
+    suspend fun fetchAvailableModels(apiKeyOverride: String? = null): Result<List<AiModelOption>> = withContext(Dispatchers.IO) {
+        val apiKey = resolveGeminiApiKey(apiKeyOverride)
+        if (apiKey.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("ไม่พบ Gemini API Key (กรุณาใส่ในตั้งค่าขั้นสูงหรือ .env)"))
+        }
+        fetchAvailableModelsSync(apiKey)
+    }
+
     private fun executeGenerateContent(
         apiKey: String,
         requestJson: JSONObject,
         preferredModel: String = selectedModelId,
         allowFallback: Boolean = true
     ): GenerateCallResult {
+        val normalizedPreferred = normalizeModelId(preferredModel)
         val candidates = if (allowFallback) {
-            (listOf(preferredModel) + FALLBACK_MODELS).distinct()
+            (listOf(normalizedPreferred) + FALLBACK_MODELS).distinct().toMutableList()
         } else {
-            listOf(preferredModel)
+            mutableListOf(normalizedPreferred)
         }
         val payload = requestJson.toString()
         var lastCode = 0
         var lastBody = ""
         var lastError: String? = null
+        var liveDiscoveryTried = false
+        var idx = 0
 
-        for (model in candidates) {
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+        while (idx < candidates.size) {
+            val model = candidates[idx++]
+            val url = "$MODELS_ENDPOINT/$model:generateContent"
             val request = Request.Builder()
                 .url(url)
+                .header("x-goog-api-key", apiKey)
                 .post(payload.toRequestBody("application/json".toMediaType()))
                 .build()
             try {
@@ -328,12 +444,21 @@ class GeminiService {
                 lastError = e.message ?: e::class.java.simpleName
                 Log.w(TAG, "Model $model exception: $lastError, trying fallback if available")
             }
+
+            if (allowFallback && idx >= candidates.size && !liveDiscoveryTried) {
+                liveDiscoveryTried = true
+                fetchAvailableModelsSync(apiKey).getOrNull()?.let { discovered ->
+                    for (option in discovered.take(4)) {
+                        if (!candidates.contains(option.id)) candidates.add(option.id)
+                    }
+                }
+            }
         }
         return GenerateCallResult(
             success = false,
             httpCode = lastCode,
             body = lastBody,
-            modelUsed = preferredModel,
+            modelUsed = normalizedPreferred,
             errorMessage = lastError
         )
     }
@@ -373,9 +498,9 @@ class GeminiService {
     }
 
     /**
-     * Dedicated multimodal pipeline that sends a camera-captured meal photo to the Gemini API
-     * (`gemini-3.8-flash`) with a structured JSON responseSchema to estimate calorie and
-     * macronutrient content (Protein, Carbohydrates, Fat, Sodium, Sugar, Portion Size, and Ingredients).
+     * Dedicated multimodal pipeline that sends a camera-captured meal photo to the active Gemini model
+     * (`gemini-flash-latest` or user-selected model) with a structured JSON responseSchema to estimate
+     * calorie and macronutrient content (Protein, Carbohydrates, Fat, Sodium, Sugar, Portion Size, and Ingredients).
      */
     suspend fun estimateMealFromCameraPhoto(
         bitmap: Bitmap?,

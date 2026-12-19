@@ -54,16 +54,45 @@ class GeminiCurveCritiqueTest {
             )
         ).toString()
         val good = """{"headlineTh":"h","pacingTh":"p","terrainTh":"t","fatigueTh":"f","recommendationsTh":["a","b"]}"""
-        val ok = svc.parseCurveCritiqueResponse(body(good), "gemini-4-hydrogen")
+        val ok = svc.parseCurveCritiqueResponse(body(good), "gemini-flash-latest")
         assertNotNull(ok)
         assertEquals("gemini", ok!!.source)
-        assertEquals("gemini-4-hydrogen", ok.model)
+        assertEquals("gemini-flash-latest", ok.model)
         assertNull(svc.parseCurveCritiqueResponse(body("""{"headlineTh":"h","pacingTh":"","terrainTh":"t","fatigueTh":"f","recommendationsTh":["a"]}"""), "m"))
         assertNull(svc.parseCurveCritiqueResponse(body("""{"headlineTh":"h","pacingTh":"p","terrainTh":"t","fatigueTh":"f","recommendationsTh":["a","b","c","d"]}"""), "m"))
         assertNull(svc.parseCurveCritiqueResponse(body("""{"headlineTh":"h","pacingTh":"p","terrainTh":"t","fatigueTh":"f","recommendationsTh":[]}"""), "m"))
         assertNull(svc.parseCurveCritiqueResponse(body("not json"), "m"))
         assertNull(svc.parseCurveCritiqueResponse(body("""{"headlineTh":"${"x".repeat(601)}","pacingTh":"p","terrainTh":"t","fatigueTh":"f","recommendationsTh":["a"]}"""), "m"))
         assertNull(svc.parseCurveCritiqueResponse("{}", "m"))
+    }
+
+    @Test
+    fun dynamicGeminiModelsNormalizeLegacyDeadIdsFilterNonChatAndRoundTripCache() {
+        assertEquals("gemini-flash-latest", GeminiService.normalizeModelId("gemini-4-hydrogen"))
+        assertEquals("gemini-flash-latest", GeminiService.normalizeModelId("gemini-3.8-flash"))
+        assertEquals("gemini-flash-latest", GeminiService.normalizeModelId("   "))
+        assertEquals("gemini-2.5-pro", GeminiService.normalizeModelId("gemini-2.5-pro"))
+
+        val apiPayload = """
+            {
+              "models": [
+                {"name": "models/embedding-001", "supportedGenerationMethods": ["embedContent"]},
+                {"name": "models/gemini-2.5-flash-tts", "displayName": "TTS", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-2.5-pro", "displayName": "Gemini 2.5 Pro", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-flash-latest", "displayName": "Gemini Flash Latest", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-3-flash-preview", "displayName": "Gemini 3 Flash Preview", "supportedGenerationMethods": ["generateContent"]}
+              ]
+            }
+        """.trimIndent()
+        val parsed = GeminiService.parseAvailableModelsJson(apiPayload)
+        assertEquals(
+            listOf("gemini-flash-latest", "gemini-3-flash-preview", "gemini-2.5-pro"),
+            parsed.map { it.id }
+        )
+        val roundTripped = GeminiService.deserializeModelOptionsJson(
+            GeminiService.serializeModelOptionsJson(parsed)
+        )
+        assertEquals(parsed.map { it.id }, roundTripped.map { it.id })
     }
 }
 

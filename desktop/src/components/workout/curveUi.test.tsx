@@ -192,4 +192,36 @@ describe('WorkoutCurvePanel interactive Drive sync & abort regressions (BUG-1B-0
     expect(syncBtn().disabled).toBe(false);
     expect(host!.querySelector('[data-testid="curve-badges"]')).not.toBeNull();
   });
+
+  it('groups .fit + .tcx duplicates and filters Drive sessions cleanly by selected date', async () => {
+    const files: DriveActivityFile[] = [
+      { id: 'f17', name: '2026.12.17 20.06-TRAINING.fit', mimeType: 'application/octet-stream', sizeBytes: 7057, modifiedTime: '2026-12-17T15:57:17Z', format: 'fit', gzipped: false },
+      { id: 't17', name: '2026.12.17 20.06-TRAINING.tcx', mimeType: 'application/xml', sizeBytes: 70681, modifiedTime: '2026-12-17T15:57:21Z', format: 'tcx', gzipped: false },
+      { id: 'f14', name: '2026.12.14 16.34-RUNNING.fit', mimeType: 'application/octet-stream', sizeBytes: 24000, modifiedTime: '2026-12-14T10:30:00Z', format: 'fit', gzipped: false },
+    ];
+    mockGetToken.mockReturnValue('valid-token');
+    mockListDrive.mockResolvedValue({ files, nextPageToken: null, searchedWholeDrive: false });
+
+    await act(async () => {
+      root!.render(<WorkoutCurvePanel />);
+    });
+
+    const syncBtn = Array.from(host!.querySelectorAll('button')).find((b) => b.textContent?.includes('Sync .fit/.tcx จาก Drive'))!;
+    await act(async () => {
+      syncBtn.click();
+    });
+
+    // Auto-selects newest date (17 ธ.ค.) and deduplicates 20.06-TRAINING (.fit primary + TCX alt)
+    expect(host!.textContent).toContain('2026.12.17 20.06-TRAINING.fit');
+    expect(host!.textContent).not.toContain('2026.12.14 16.34-RUNNING.fit');
+    expect(host!.textContent).toContain('1 / 2 เซสชัน');
+
+    // Switch to 14 ธ.ค.
+    const dec14Btn = Array.from(host!.querySelectorAll('button')).find((b) => b.textContent?.includes('14 ธ.ค.'))!;
+    await act(async () => {
+      dec14Btn.click();
+    });
+    expect(host!.textContent).toContain('2026.12.14 16.34-RUNNING.fit');
+    expect(host!.textContent).not.toContain('2026.12.17 20.06-TRAINING.fit');
+  });
 });

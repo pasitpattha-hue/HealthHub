@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react';
-import { KeyRound, Sparkles } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { KeyRound, RefreshCw, Sparkles } from 'lucide-react';
 import {
+  DEFAULT_GEMINI_MODEL,
+  fetchAvailableGeminiModels,
   GEMINI_SUPPORTED_MODELS,
+  getCachedGeminiModels,
   getGeminiKeyLast4,
   getGeminiModel,
   hydrateGeminiKeyFromDesktopStore,
@@ -10,6 +13,7 @@ import {
   setGeminiModel,
   testGeminiConnection,
 } from '../../services/geminiCurveCoach';
+import type { GeminiModelOption } from '../../services/geminiCurveCoach';
 import { getHealthSyncFolderName, HEALTH_SYNC_FOLDER_NAME, setHealthSyncFolderName } from '../../services/driveActivityFiles';
 
 interface Props {
@@ -18,34 +22,75 @@ interface Props {
   onOpenAdvanced?: () => void;
 }
 
-/** Settings card: Gemini API key (Electron safeStorage / browser localStorage), model selector and Health Sync Drive folder override. */
+/** Settings card: Gemini API key (Electron safeStorage / browser localStorage), live model discovery and Health Sync Drive folder override. */
 export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced }: Props) {
   const [keyInput, setKeyInput] = useState('');
   const [last4, setLast4] = useState(() => getGeminiKeyLast4());
   const [model, setModel] = useState(() => getGeminiModel());
+  const [availableModels, setAvailableModels] = useState<GeminiModelOption[]>(() => {
+    const cached = getCachedGeminiModels();
+    return cached.length > 0 ? cached : [...GEMINI_SUPPORTED_MODELS];
+  });
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [modelNote, setModelNote] = useState<string | null>(null);
   const [folder, setFolder] = useState(() => getHealthSyncFolderName());
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
 
+  const discoverModels = useCallback(
+    async (explicitKey?: string, silent = false) => {
+      setLoadingModels(true);
+      if (!silent) setModelNote(null);
+      const res = await fetchAvailableGeminiModels({ apiKey: explicitKey?.trim() || undefined });
+      setLoadingModels(false);
+      if (res.models.length > 0) {
+        setAvailableModels(res.models);
+        const current = getGeminiModel();
+        if (current !== DEFAULT_GEMINI_MODEL && !res.models.some((m) => m.id === current)) {
+          setModel(res.models[0].id);
+          setGeminiModel(res.models[0].id);
+        }
+      }
+      if (res.ok) {
+        setModelNote(`พบ ${res.models.length} โมเดลจาก Google AI`);
+      } else if (!silent && res.errorTh) {
+        setModelNote(res.errorTh);
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     let cancelled = false;
-    void hydrateGeminiKeyFromDesktopStore().then(() => {
-      if (!cancelled) setLast4(getGeminiKeyLast4());
+    void hydrateGeminiKeyFromDesktopStore().then((hydratedKey) => {
+      if (cancelled) return;
+      const l4 = getGeminiKeyLast4();
+      setLast4(l4);
+      if (hydratedKey || l4) {
+        void discoverModels(hydratedKey || undefined, true);
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [discoverModels]);
+
+  const selectOptions = useMemo(() => {
+    if (availableModels.some((m) => m.id === model)) return availableModels;
+    return [{ id: model, label: model, tag: 'เลือกอยู่' }, ...availableModels];
+  }, [availableModels, model]);
 
   const canTest = keyInput.trim().length > 0 || last4 !== '';
 
   const save = () => {
-    if (!keyInput.trim()) return;
-    saveGeminiApiKey(keyInput);
+    const trimmed = keyInput.trim();
+    if (!trimmed) return;
+    saveGeminiApiKey(trimmed);
     setKeyInput('');
     setLast4(getGeminiKeyLast4());
     setTestResult(null);
-    onToast('บันทึก Gemini API Key ในเครื่องนี้แล้ว', 'success');
+    onToast('บันทึก Gemini API Key ในเครื่องนี้แล้ว กำลังค้นหาโมเดล...', 'success');
+    void discoverModels(trimmed, false);
   };
 
   const remove = () => {
@@ -104,14 +149,26 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
             }}
             className="crystal-input flex-1 rounded-xl px-3 py-2 text-xs focus-visible:ring-2 focus-visible:ring-emerald-500"
           >
-            {GEMINI_SUPPORTED_MODELS.map((m) => (
+            {selectOptions.map((m) => (
               <option key={m.id} value={m.id}>
-                {m.label} — {m.tag}
+                {m.id} — {m.label} ({m.tag})
               </option>
             ))}
           </select>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {canTest && (
+              <button
+                type="button"
+                onClick={() => void discoverModels(keyInput.trim() || undefined, false)}
+                disabled={loadingModels}
+                className="crystal-btn-ghost rounded-xl px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-emerald-500"
+                title="ดึงรายชื่อโมเดลสดจาก Google AI (/v1beta/models)"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingModels ? 'animate-spin' : ''}`} />
+                <span>{loadingModels ? 'กำลังค้นหา...' : 'ค้นหาโมเดล'}</span>
+              </button>
+            )}
             {last4 && (
               <button
                 type="button"
@@ -134,6 +191,10 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
             )}
           </div>
         </div>
+
+        {modelNote && (
+          <p className="text-[11px] text-slate-600 dark:text-slate-400">{modelNote}</p>
+        )}
 
         {testResult && (
           <p
@@ -299,9 +360,20 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
       </div>
 
       <div className="space-y-1.5">
-        <label htmlFor="settingGeminiModel" className="text-xs font-semibold text-slate-300">
-          โมเดล Gemini สำหรับวิเคราะห์กราฟ
-        </label>
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="settingGeminiModel" className="text-xs font-semibold text-slate-300">
+            โมเดล Gemini สำหรับวิเคราะห์กราฟ
+          </label>
+          <button
+            type="button"
+            onClick={() => void discoverModels(keyInput.trim() || undefined, false)}
+            disabled={!canTest || loadingModels}
+            className="crystal-btn-ghost rounded-lg px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3 h-3 ${loadingModels ? 'animate-spin' : ''}`} />
+            <span>{loadingModels ? 'กำลังค้นหา...' : 'ค้นหาโมเดล'}</span>
+          </button>
+        </div>
         <select
           id="settingGeminiModel"
           value={model}
@@ -311,12 +383,13 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
           }}
           className="crystal-input w-full rounded-xl px-3 py-2 text-xs focus-visible:ring-2 focus-visible:ring-emerald-500"
         >
-          {GEMINI_SUPPORTED_MODELS.map((m) => (
+          {selectOptions.map((m) => (
             <option key={m.id} value={m.id}>
-              {m.label} — {m.tag}
+              {m.id} — {m.label} ({m.tag})
             </option>
           ))}
         </select>
+        {modelNote && <p className="text-[11px] text-slate-400">{modelNote}</p>}
       </div>
 
       <div className="space-y-1.5">

@@ -4,18 +4,31 @@ import { serializeCurveSummary } from '../utils/curveEngine';
 
 export const GEMINI_KEY_STORAGE = 'healthhub_gemini_api_key_v1';
 export const GEMINI_MODEL_STORAGE = 'healthhub_gemini_model_v1';
-/** Mirrors Android GeminiService.DEFAULT_GEMINI_MODEL / FALLBACK_MODELS / SUPPORTED_MODELS. */
-export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
-export const GEMINI_FALLBACK_MODELS = ['gemini-4-hydrogen', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'] as const;
-export const GEMINI_SUPPORTED_MODELS: Array<{ id: string; label: string; tag: string }> = [
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', tag: 'แนะนำ' },
-  { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview', tag: 'เสถียร' },
-  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite', tag: 'ประหยัด' },
-  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', tag: 'Legacy' },
+export const GEMINI_MODELS_CACHE_STORAGE = 'healthhub_gemini_models_cache_v1';
+/** Evergreen Google alias so newly released Gemini models work automatically without code edits. */
+export const DEFAULT_GEMINI_MODEL = 'gemini-flash-latest';
+export const GEMINI_FALLBACK_MODELS = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
+
+export interface GeminiModelOption {
+  id: string;
+  label: string;
+  tag: string;
+  description?: string;
+}
+
+export const GEMINI_SUPPORTED_MODELS: GeminiModelOption[] = [
+  { id: 'gemini-flash-latest', label: 'Gemini Flash Latest', tag: 'อัตโนมัติ' },
 ];
+const LEGACY_DEAD_MODELS = new Set(['gemini-4-hydrogen', 'gemini-3.8-flash']);
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 const REQUEST_TIMEOUT_MS = 25_000;
 const MAX_FIELD_CHARS = 600;
+
+export function normalizeGeminiModelId(raw: string | null | undefined): string {
+  const m = (raw ?? '').trim();
+  if (!m || LEGACY_DEAD_MODELS.has(m.toLowerCase())) return DEFAULT_GEMINI_MODEL;
+  return m;
+}
 
 export type CurveCritiqueFallbackReason = 'no_key' | 'offline' | 'network' | 'timeout' | 'http' | 'invalid_json';
 
@@ -138,12 +151,158 @@ export function getGeminiKeyLast4(): string {
 }
 export function getGeminiModel(): string {
   const m = ls()?.getItem(GEMINI_MODEL_STORAGE)?.trim();
-  return m || DEFAULT_GEMINI_MODEL;
+  const normalized = normalizeGeminiModelId(m);
+  if (m && normalized !== m) {
+    ls()?.removeItem(GEMINI_MODEL_STORAGE);
+  }
+  return normalized;
 }
 export function setGeminiModel(model: string): void {
-  const m = model.trim();
+  const m = normalizeGeminiModelId(model);
   if (!m || m === DEFAULT_GEMINI_MODEL) ls()?.removeItem(GEMINI_MODEL_STORAGE);
   else ls()?.setItem(GEMINI_MODEL_STORAGE, m);
+}
+
+export function getCachedGeminiModels(): GeminiModelOption[] {
+  try {
+    const raw = ls()?.getItem(GEMINI_MODELS_CACHE_STORAGE);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { models?: GeminiModelOption[] };
+    return Array.isArray(parsed?.models)
+      ? parsed.models.filter((m) => m && typeof m.id === 'string' && m.id.trim().length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function parseAvailableGeminiModelsPayload(data: unknown): GeminiModelOption[] {
+  const obj = data && typeof data === 'object' ? (data as { models?: unknown[] }) : null;
+  const rows = Array.isArray(obj?.models) ? obj.models : [];
+  const excludedRe = /(?:^|-)(?:tts|embedding|aqa|lyria|veo|imagen|robotics|computer-use|native-audio)(?:$|-)/i;
+  const options: GeminiModelOption[] = [];
+  const seen = new Set<string>();
+
+  for (const rawItem of rows) {
+    if (!rawItem || typeof rawItem !== 'object') continue;
+    const item = rawItem as {
+      name?: string;
+      displayName?: string;
+      description?: string;
+      supportedGenerationMethods?: unknown[];
+    };
+    const id = String(item.name ?? '').replace(/^models\//, '').trim();
+    if (!id || seen.has(id) || !/^gemini/i.test(id)) continue;
+    const methods = Array.isArray(item.supportedGenerationMethods)
+      ? item.supportedGenerationMethods.map(String)
+      : [];
+    if (!methods.includes('generateContent')) continue;
+    if (excludedRe.test(id)) continue;
+    seen.add(id);
+
+    const tag = id.endsWith('-latest')
+      ? 'อัตโนมัติ'
+      : /lite/i.test(id)
+        ? 'ประหยัด'
+        : /pro/i.test(id)
+          ? 'Pro'
+          : /flash/i.test(id)
+            ? 'เร็ว'
+            : 'Gemini';
+
+    options.push({
+      id,
+      label: item.displayName?.trim() || id,
+      tag,
+      description: item.description?.trim() || undefined,
+    });
+  }
+
+  const scoreModel = (id: string): number => {
+    if (id === DEFAULT_GEMINI_MODEL) return 10_000;
+    if (id.endsWith('-latest')) return 9_000;
+    const verMatch = /gemini-(\d+(?:\.\d+)?)/i.exec(id);
+    const ver = verMatch ? parseFloat(verMatch[1]) * 100 : 0;
+    const flashBonus = /flash/i.test(id) ? 30 : 0;
+    const stableBonus = /(preview|exp)/i.test(id) ? 0 : 10;
+    return ver + flashBonus + stableBonus;
+  };
+
+  options.sort((a, b) => scoreModel(b.id) - scoreModel(a.id) || a.id.localeCompare(b.id));
+  return options;
+}
+
+export interface DiscoverModelsResult {
+  ok: boolean;
+  models: GeminiModelOption[];
+  errorTh?: string;
+}
+
+export async function fetchAvailableGeminiModels(opts: {
+  apiKey?: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+} = {}): Promise<DiscoverModelsResult> {
+  if (!opts.apiKey && !getGeminiApiKey()) {
+    await hydrateGeminiKeyFromDesktopStore();
+  }
+  const apiKey = (opts.apiKey ?? getGeminiApiKey()).trim();
+  const cached = getCachedGeminiModels();
+  if (!apiKey) {
+    return {
+      ok: false,
+      models: cached.length > 0 ? cached : [...GEMINI_SUPPORTED_MODELS],
+      errorTh: 'ยังไม่มี Gemini API Key',
+    };
+  }
+
+  const f = opts.fetchImpl ?? fetch;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 15_000);
+  try {
+    const res = await f(`${GEMINI_ENDPOINT}?pageSize=100`, {
+      method: 'GET',
+      headers: { 'x-goog-api-key': apiKey },
+      signal: ctrl.signal,
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        models: cached.length > 0 ? cached : [...GEMINI_SUPPORTED_MODELS],
+        errorTh: `ดึงรายการโมเดลไม่สำเร็จ (HTTP ${res.status})`,
+      };
+    }
+    const payload = (await res.json()) as unknown;
+    const discovered = parseAvailableGeminiModelsPayload(payload);
+    if (discovered.length === 0) {
+      return {
+        ok: false,
+        models: cached.length > 0 ? cached : [...GEMINI_SUPPORTED_MODELS],
+        errorTh: 'ไม่พบโมเดลที่รองรับ generateContent ในบัญชีนี้',
+      };
+    }
+    try {
+      ls()?.setItem(
+        GEMINI_MODELS_CACHE_STORAGE,
+        JSON.stringify({ updatedAt: new Date().toISOString(), models: discovered }),
+      );
+    } catch {
+      /* ignore quota errors */
+    }
+    return { ok: true, models: discovered };
+  } catch (e) {
+    const msg =
+      e instanceof DOMException && e.name === 'AbortError'
+        ? 'หมดเวลาค้นหาโมเดล Gemini'
+        : 'เชื่อมต่อ Google AI ไม่ได้ ตรวจสอบอินเทอร์เน็ต';
+    return {
+      ok: false,
+      models: cached.length > 0 ? cached : [...GEMINI_SUPPORTED_MODELS],
+      errorTh: msg,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 interface CallOptions {
@@ -244,7 +403,7 @@ export async function requestCurveCritique(summary: CurveSummary, opts: RequestC
       responseSchema: RESPONSE_SCHEMA,
     },
   };
-  const preferred = opts.model ?? getGeminiModel();
+  const preferred = normalizeGeminiModelId(opts.model ?? getGeminiModel());
   const models: string[] = [preferred, ...GEMINI_FALLBACK_MODELS.filter((m) => m !== preferred)].slice(0, 2);
   let discoveredTried = false;
   for (let i = 0; i < models.length; i += 1) {
@@ -253,30 +412,12 @@ export async function requestCurveCritique(summary: CurveSummary, opts: RequestC
     if (out.kind === 'model_missing') {
       if (!discoveredTried && i === models.length - 1) {
         discoveredTried = true;
-        try {
-          const f = opts.fetchImpl ?? fetch;
-          const listRes = await f(`${GEMINI_ENDPOINT}?pageSize=100`, {
-            headers: { 'x-goog-api-key': apiKey },
-          });
-          if (listRes.ok) {
-            const data = (await listRes.json()) as {
-              models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
-            };
-            for (const m of data.models ?? []) {
-              const id = (m.name ?? '').replace(/^models\//, '').trim();
-              if (
-                id &&
-                !models.includes(id) &&
-                (m.supportedGenerationMethods ?? []).includes('generateContent') &&
-                !/(embedding|imagen|veo|aqa|tts|audio)/i.test(id)
-              ) {
-                models.push(id);
-                if (models.length >= 5) break;
-              }
-            }
+        const live = await fetchAvailableGeminiModels({ apiKey, fetchImpl: opts.fetchImpl, timeoutMs: opts.timeoutMs });
+        for (const m of live.models) {
+          if (!models.includes(m.id)) {
+            models.push(m.id);
+            if (models.length >= 6) break;
           }
-        } catch {
-          // Ignore live model discovery failure
         }
       }
       continue;
@@ -303,7 +444,7 @@ export async function testGeminiConnection(opts: { apiKey?: string; model?: stri
     await hydrateGeminiKeyFromDesktopStore();
   }
   const apiKey = (opts.apiKey ?? getGeminiApiKey()).trim();
-  const model = opts.model ?? getGeminiModel();
+  const model = normalizeGeminiModelId(opts.model ?? getGeminiModel());
   if (!apiKey) return { ok: false, model, ms: 0, messageTh: 'ยังไม่มี Gemini API Key' };
   const started = Date.now();
   const out = await callGemini({

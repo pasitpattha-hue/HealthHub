@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -55,6 +53,7 @@ import com.example.data.health.DriveActivityFile
 import com.example.data.health.MetricStatus
 import com.example.data.health.TerrainBucket
 import com.example.data.remote.StravaActivityItem
+import com.example.domain.curve.ActivityDateGrouping
 import com.example.ui.components.CrystalButton
 import com.example.ui.components.CrystalCard
 import com.example.ui.components.CrystalPill
@@ -130,11 +129,24 @@ internal fun WorkoutCurveLabCard(
     onSyncStrava: () -> Unit = {},
     onSelectStravaActivity: (StravaActivityItem) -> Unit = {},
     onPickLocalUri: (android.net.Uri, String?) -> Unit = { _, _ -> },
+    selectedDateIso: String? = null,
+    onSelectDateIso: ((String?) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val busy = state.status == CurveLoadStatus.LISTING || state.status == CurveLoadStatus.DOWNLOADING
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onPickLocalUri(uri, null)
+    }
+    val driveSessions = remember(state.files) { ActivityDateGrouping.groupDriveSessions(state.files) }
+    val filteredDriveSessions = remember(driveSessions, selectedDateIso) {
+        val d = selectedDateIso
+        if (d == null) driveSessions else driveSessions.filter { it.meta.dateIso == d }
+    }
+    val filteredStrava = remember(state.stravaActivities, selectedDateIso) {
+        val d = selectedDateIso
+        if (d == null) state.stravaActivities else state.stravaActivities.filter {
+            ActivityDateGrouping.extractIsoDateBangkok(it.startDateIso) == d
+        }
     }
     CrystalCard(
         modifier = modifier.fillMaxWidth().testTag("workout_curve_card"),
@@ -188,73 +200,199 @@ internal fun WorkoutCurveLabCard(
             CurveStatusLine(state)
 
             if (state.stravaActivities.isNotEmpty()) {
-                Text(
-                    text = tr("กิจกรรมล่าสุดจาก Strava", "Recent Strava activities"),
-                    color = TextTertiary,
-                    fontFamily = OutfitBodyFamily,
-                    fontSize = 10.sp
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(state.stravaActivities.take(20), key = { it.id }) { a ->
-                        val selected = a.id == state.selectedStravaId
-                        Box(
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = tr(
+                            "กิจกรรม Strava (${filteredStrava.size}/${state.stravaActivities.size})",
+                            "Strava activities (${filteredStrava.size}/${state.stravaActivities.size})"
+                        ),
+                        color = TextTertiary,
+                        fontFamily = OutfitBodyFamily,
+                        fontSize = 11.sp
+                    )
+                    if (selectedDateIso != null && onSelectDateIso != null) {
+                        Text(
+                            text = tr("ดูทุกวัน", "Show all"),
+                            color = CrystalIce,
+                            fontFamily = ChillaxRoundedDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
                             modifier = Modifier
-                                .heightIn(min = 44.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (selected) WarmChampagne.copy(alpha = 0.22f) else CrystalDivider.copy(alpha = 0.5f))
-                                .border(1.dp, if (selected) WarmChampagne else CrystalDivider, RoundedCornerShape(14.dp))
-                                .clickable { onSelectStravaActivity(a) }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "${a.name} (${String.format(Locale.US, "%.1f", a.distanceM / 1000.0)}km)",
-                                color = if (selected) TextPrimary else TextSecondary,
-                                fontFamily = OutfitBodyFamily,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.width(170.dp)
-                            )
+                                .clickable { onSelectDateIso(null) }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (filteredStrava.isEmpty()) {
+                    Text(
+                        text = tr(
+                            "ไม่พบกิจกรรม Strava ของวันที่เลือก — กด 'ดูทุกวัน' หรือ 'เลือกไฟล์ในเครื่อง'",
+                            "No Strava activities for this date — tap 'Show all' or pick a local file"
+                        ),
+                        color = TextTertiary,
+                        fontFamily = OutfitBodyFamily,
+                        fontSize = 11.sp
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        filteredStrava.take(12).forEach { a ->
+                            val selected = a.id == state.selectedStravaId
+                            val timeLabel = ActivityDateGrouping.extractTimeBangkok(a.startDateIso)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (selected) WarmChampagne.copy(alpha = 0.2f) else CrystalDivider.copy(alpha = 0.45f))
+                                    .border(1.dp, if (selected) WarmChampagne else CrystalDivider, RoundedCornerShape(14.dp))
+                                    .clickable { onSelectStravaActivity(a) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (timeLabel.isNotBlank()) {
+                                    Text(
+                                        text = timeLabel,
+                                        color = TextTertiary,
+                                        fontFamily = OutfitBodyFamily,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Text(
+                                    text = a.name,
+                                    color = if (selected) TextPrimary else TextSecondary,
+                                    fontFamily = ChillaxRoundedDisplayFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                CrystalPill(
+                                    text = "${String.format(Locale.US, "%.2f", a.distanceM / 1000.0)}km",
+                                    accentColor = WarmChampagne
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            if (state.files.isNotEmpty()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (state.searchedWholeDrive) {
-                        CrystalPill(text = tr("ค้นหาทั้งไดรฟ์", "Whole Drive"), accentColor = CrystalTeal)
+            if (driveSessions.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (state.searchedWholeDrive) {
+                            CrystalPill(text = tr("ค้นหาทั้งไดรฟ์", "Whole Drive"), accentColor = CrystalTeal)
+                        }
+                        Text(
+                            text = tr(
+                                "กิจกรรมจาก Drive (${filteredDriveSessions.size}/${driveSessions.size})",
+                                "Drive sessions (${filteredDriveSessions.size}/${driveSessions.size})"
+                            ),
+                            color = TextTertiary,
+                            fontFamily = OutfitBodyFamily,
+                            fontSize = 11.sp
+                        )
                     }
+                    if (selectedDateIso != null && onSelectDateIso != null) {
+                        Text(
+                            text = tr("ดูทุกวัน", "Show all"),
+                            color = CrystalIce,
+                            fontFamily = ChillaxRoundedDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            modifier = Modifier
+                                .clickable { onSelectDateIso(null) }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (filteredDriveSessions.isEmpty()) {
                     Text(
-                        text = tr("ไฟล์ล่าสุด", "Recent files"),
+                        text = tr(
+                            "ไม่พบไฟล์กราฟของวันที่เลือก — กด 'ดูทุกวัน' หรือ 'เลือกไฟล์ในเครื่อง'",
+                            "No Drive files for this date — tap 'Show all' or pick a local file"
+                        ),
                         color = TextTertiary,
                         fontFamily = OutfitBodyFamily,
-                        fontSize = 10.sp
+                        fontSize = 11.sp
                     )
-                }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(state.files.take(20), key = { it.id }) { f ->
-                        val selected = f.id == state.selectedFileId
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 44.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (selected) CrystalIce.copy(alpha = 0.22f) else CrystalDivider.copy(alpha = 0.5f))
-                                .border(1.dp, if (selected) CrystalIce else CrystalDivider, RoundedCornerShape(14.dp))
-                                .clickable { onSelectFile(f) }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = f.name,
-                                color = if (selected) TextPrimary else TextSecondary,
-                                fontFamily = OutfitBodyFamily,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.width(150.dp)
-                            )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        filteredDriveSessions.take(12).forEach { session ->
+                            val f = session.primary
+                            val meta = session.meta
+                            val selected = f.id == state.selectedFileId
+                            val sportAccent = when (meta.priority) {
+                                0 -> EmeraldMist
+                                1 -> WarmChampagne
+                                else -> CrystalTeal
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (selected) CrystalIce.copy(alpha = 0.2f) else CrystalDivider.copy(alpha = 0.45f))
+                                    .border(1.dp, if (selected) CrystalIce else CrystalDivider, RoundedCornerShape(14.dp))
+                                    .clickable { onSelectFile(f) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CrystalPill(
+                                    text = tr(meta.sportLabelTh, meta.sportLabelEn),
+                                    accentColor = sportAccent
+                                )
+                                if (meta.timeLabel.isNotBlank()) {
+                                    Text(
+                                        text = meta.timeLabel,
+                                        color = TextTertiary,
+                                        fontFamily = OutfitBodyFamily,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Text(
+                                    text = f.name,
+                                    color = if (selected) TextPrimary else TextSecondary,
+                                    fontFamily = OutfitBodyFamily,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                CrystalPill(
+                                    text = f.format.name + if (f.gzipped) ".GZ" else "",
+                                    accentColor = CrystalIce
+                                )
+                                session.alternates.firstOrNull()?.let { alt ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(CrystalDivider.copy(alpha = 0.65f))
+                                            .clickable { onSelectFile(alt) }
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = alt.format.name,
+                                            color = TextSecondary,
+                                            fontFamily = OutfitBodyFamily,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

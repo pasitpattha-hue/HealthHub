@@ -10,10 +10,12 @@ import {
   YAxis,
 } from 'recharts';
 import { useCallback, useMemo, useState } from 'react';
-import { Activity } from 'lucide-react';
+import { Activity, Calendar } from 'lucide-react';
 import type { WorkoutEntry, WorkoutFilter } from '../../types/health';
 import { listCurveCacheEntries } from '../../services/curveCache';
+import { buildAvailableActivityDates, formatThaiShortDate } from '../../utils/activityDateIndex';
 import { findMatchingCurveKey } from '../../utils/curveMatch';
+import { toIsoDate } from '../../utils/format';
 import { WorkoutCurvePanel } from '../workout/WorkoutCurvePanel';
 import type { RequestedCurve } from '../workout/WorkoutCurvePanel';
 import { classifyWorkoutGroup } from '../../utils/telemetry';
@@ -39,12 +41,25 @@ const WORKOUT_FILTERS: Array<{ id: WorkoutFilter; label: string }> = [
 
 export function WorkoutView({ workoutData, filter, onChangeFilter, onGoogleSignIn, onOpenSettings, onToast }: WorkoutViewProps) {
   const [requestedCurve, setRequestedCurve] = useState<RequestedCurve | null>(null);
+  const [selectedDateIso, setSelectedDateIso] = useState<string | null>(null);
   const [cacheVersion, setCacheVersion] = useState(0);
   const refreshChips = useCallback(() => setCacheVersion((v) => v + 1), []);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const cachedCurves = useMemo(() => listCurveCacheEntries(), [cacheVersion]);
+  const availableDates = useMemo(
+    () => buildAvailableActivityDates({ workouts: workoutData }),
+    [workoutData],
+  );
   const filtered =
     filter === 'all' ? workoutData : workoutData.filter((w) => classifyWorkoutGroup(w.type) === filter);
+  const displayedWorkouts = useMemo(
+    () => (selectedDateIso ? filtered.filter((w) => toIsoDate(w.date) === selectedDateIso) : filtered),
+    [filtered, selectedDateIso],
+  );
+  const selectedDayWorkouts = useMemo(
+    () => (selectedDateIso ? workoutData.filter((w) => toIsoDate(w.date) === selectedDateIso) : []),
+    [workoutData, selectedDateIso],
+  );
 
   const totalDist = filtered.reduce((s, w) => s + w.distance, 0);
   const totalElev = filtered.reduce((s, w) => s + w.elevation, 0);
@@ -130,7 +145,134 @@ export function WorkoutView({ workoutData, filter, onChangeFilter, onGoogleSignI
         </div>
       </div>
 
-      <WorkoutCurvePanel onGoogleSignIn={onGoogleSignIn} onOpenSettings={onOpenSettings} onToast={onToast} requested={requestedCurve} onCacheChanged={refreshChips} />
+      {(availableDates.length > 0 || selectedDateIso !== null) && (
+        <div className="crystal-card rounded-2xl p-3.5 space-y-3" data-testid="workout-date-selector">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 text-xs font-bold text-white">
+              <Calendar className="w-4 h-4 text-sky-300 shrink-0" aria-hidden="true" />
+              <span>เลือกวันที่ดูกิจกรรม</span>
+              {selectedDateIso && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-400/15 text-sky-300 border border-sky-400/30">
+                  {formatThaiShortDate(selectedDateIso)} ({selectedDayWorkouts.length} กิจกรรม)
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="date"
+                aria-label="เลือกวันที่กิจกรรม"
+                value={selectedDateIso ?? ''}
+                onChange={(e) => setSelectedDateIso(e.target.value || null)}
+                className="crystal-well rounded-lg px-2.5 py-1 text-xs text-slate-200 border border-slate-500/25 cursor-pointer"
+              />
+              {selectedDateIso && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDateIso(null)}
+                  className="crystal-btn-ghost rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                >
+                  ทุกวัน
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            <button
+              type="button"
+              onClick={() => setSelectedDateIso(null)}
+              className={`shrink-0 px-3 py-1.5 rounded-xl text-xs cursor-pointer transition ${
+                selectedDateIso === null
+                  ? 'font-bold bg-sky-400/20 text-sky-300 border border-sky-400/40'
+                  : 'font-semibold crystal-btn-ghost'
+              }`}
+            >
+              ทุกวัน
+            </button>
+            {availableDates.slice(0, 14).map((d) => {
+              const isSelected = selectedDateIso === d.dateIso;
+              return (
+                <button
+                  key={d.dateIso}
+                  type="button"
+                  onClick={() => setSelectedDateIso(d.dateIso)}
+                  className={`shrink-0 px-3 py-1.5 rounded-xl text-xs cursor-pointer transition tabular-nums ${
+                    isSelected
+                      ? 'font-bold bg-sky-400/20 text-sky-300 border border-sky-400/40'
+                      : 'font-semibold crystal-btn-ghost'
+                  }`}
+                >
+                  {d.shortLabel} ({d.workoutCount})
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedDateIso && (
+            <div className="pt-1 border-t border-slate-500/15">
+              {selectedDayWorkouts.length === 0 ? (
+                <p className="text-xs text-slate-400 py-1">ไม่พบบันทึกกิจกรรมในชีตของวันที่เลือก</p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {selectedDayWorkouts.map((w, idx) => {
+                    const curveKey = findMatchingCurveKey(w, cachedCurves);
+                    const metaBits: string[] = [];
+                    if (w.distance > 0) metaBits.push(`${w.distance.toFixed(2)} km`);
+                    if (w.duration) metaBits.push(w.duration);
+                    if (w.pace && w.pace !== '-') metaBits.push(`เพซ ${w.pace}`);
+                    if (w.elevation > 0) metaBits.push(`+${w.elevation}m`);
+                    if (w.avgHr > 0) metaBits.push(`HR ${w.avgHr}${w.maxHr > 0 ? `/${w.maxHr}` : ''}`);
+                    if (w.cadence > 0) metaBits.push(`${w.cadence} spm`);
+                    return (
+                      <div
+                        key={`day-${w.fullDateTime}-${w.type}-${idx}`}
+                        className="crystal-well rounded-xl p-3 flex flex-col gap-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="px-2 py-0.5 rounded-full bg-sky-400/15 text-sky-300 border border-sky-400/30 text-[10px] font-bold truncate">
+                              {w.type}
+                            </span>
+                            {curveKey && (
+                              <button
+                                type="button"
+                                onClick={() => setRequestedCurve({ key: curveKey, nonce: Date.now() })}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 text-[10px] font-bold cursor-pointer"
+                              >
+                                <Activity className="w-2.5 h-2.5" aria-hidden="true" />
+                                เปิดกราฟ
+                              </button>
+                            )}
+                          </div>
+                          <span className="text-xs font-bold text-emerald-300 tabular-nums shrink-0">
+                            {w.calories.toLocaleString()} kcal
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-200 tabular-nums">{metaBits.join(' • ') || w.fullDateTime || w.date}</p>
+                        {w.notes && w.notes !== '-' && (
+                          <p className="text-[10px] text-slate-400 truncate" title={w.notes}>
+                            {w.notes}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      <WorkoutCurvePanel
+        onGoogleSignIn={onGoogleSignIn}
+        onOpenSettings={onOpenSettings}
+        onToast={onToast}
+        requested={requestedCurve}
+        onCacheChanged={refreshChips}
+        selectedDateIso={selectedDateIso}
+        onSelectDateIso={setSelectedDateIso}
+      />
 
       <div className="crystal-card rounded-3xl p-5">
         <div className="mb-3">
@@ -193,14 +335,27 @@ export function WorkoutView({ workoutData, filter, onChangeFilter, onGoogleSignI
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
+              {displayedWorkouts.length === 0 ? (
                 <tr>
                   <td colSpan={11} className="p-8 text-center text-slate-500">
-                    ไม่มีข้อมูลในหมวดนี้
+                    {selectedDateIso ? (
+                      <span className="inline-flex items-center gap-2">
+                        <span>ไม่พบกิจกรรมในวันที่ {formatThaiShortDate(selectedDateIso)}</span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDateIso(null)}
+                          className="underline text-sky-300 cursor-pointer"
+                        >
+                          แสดงทุกวัน
+                        </button>
+                      </span>
+                    ) : (
+                      'ไม่มีข้อมูลในหมวดนี้'
+                    )}
                   </td>
                 </tr>
               ) : (
-                filtered.slice(0, 50).map((w, idx) => {
+                displayedWorkouts.slice(0, 50).map((w, idx) => {
                   const dynParts: string[] = [];
                   if (w.cadence > 0) dynParts.push(`${w.cadence} spm`);
                   if (w.gctMs > 0) dynParts.push(`GCT ${w.gctMs}ms`);

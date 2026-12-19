@@ -5,11 +5,15 @@ import { buildCurveSummary } from '../utils/curveEngine';
 import type { CurveSummary } from '../types/health';
 import {
   DEFAULT_GEMINI_MODEL,
+  fetchAvailableGeminiModels,
   GEMINI_KEY_STORAGE,
+  GEMINI_MODEL_STORAGE,
+  getCachedGeminiModels,
   getGeminiApiKey,
   getGeminiKeyLast4,
   getGeminiModel,
   hydrateGeminiKeyFromDesktopStore,
+  normalizeGeminiModelId,
   removeGeminiApiKey,
   requestCurveCritique,
   resetGeminiKeyMemoryForTests,
@@ -41,9 +45,13 @@ describe('geminiCurveCoach', () => {
     delete (window as { HealthHubDesktop?: unknown }).HealthHubDesktop;
   });
 
-  it('uses the Android default model and stores only the key in localStorage', () => {
+  it('uses evergreen default model, auto-heals legacy dead model ids, and stores only the key in localStorage', () => {
     expect(getGeminiModel()).toBe(DEFAULT_GEMINI_MODEL);
-    expect(DEFAULT_GEMINI_MODEL).toBe('gemini-4-hydrogen');
+    expect(DEFAULT_GEMINI_MODEL).toBe('gemini-flash-latest');
+    expect(normalizeGeminiModelId('gemini-4-hydrogen')).toBe('gemini-flash-latest');
+    localStorage.setItem(GEMINI_MODEL_STORAGE, 'gemini-4-hydrogen');
+    expect(getGeminiModel()).toBe('gemini-flash-latest');
+    expect(localStorage.getItem(GEMINI_MODEL_STORAGE)).toBeNull();
     saveGeminiApiKey('  AIzaSyABCDEF8F2A ');
     expect(localStorage.getItem(GEMINI_KEY_STORAGE)).toBe('AIzaSyABCDEF8F2A');
     expect(getGeminiKeyLast4()).toBe('8F2A');
@@ -64,7 +72,7 @@ describe('geminiCurveCoach', () => {
     const r = await requestCurveCritique(await summary(), { apiKey: 'SECRETKEY1234', fetchImpl: f as unknown as typeof fetch, online: true });
     expect(r.fallbackReason).toBeNull();
     expect(r.critique.source).toBe('gemini');
-    expect(r.critique.model).toBe('gemini-4-hydrogen');
+    expect(r.critique.model).toBe('gemini-flash-latest');
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).not.toContain('SECRETKEY1234');
     expect(url).not.toContain('key=');
@@ -89,8 +97,38 @@ describe('geminiCurveCoach', () => {
   it('tries the next fallback model when the first is not found', async () => {
     const f = vi.fn().mockResolvedValueOnce(new Response('{}', { status: 404 })).mockResolvedValueOnce(gem(JSON.stringify(good)));
     const r = await requestCurveCritique(await summary(), { apiKey: 'k', fetchImpl: f as unknown as typeof fetch, online: true });
-    expect(r.critique.model).toBe('gemini-3-flash-preview');
+    expect(r.critique.model).toBe('gemini-2.5-flash');
     expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('discovers live Google AI generateContent models via header auth, filters non-chat models, and caches them', async () => {
+    const f = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          models: [
+            { name: 'models/embedding-001', supportedGenerationMethods: ['embedContent'] },
+            { name: 'models/gemini-2.5-flash-tts', displayName: 'TTS', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-2.5-pro', displayName: 'Gemini 2.5 Pro', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-flash-latest', displayName: 'Gemini Flash Latest', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-3-flash-preview', displayName: 'Gemini 3 Flash Preview', supportedGenerationMethods: ['generateContent'] },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+
+    const res = await fetchAvailableGeminiModels({ apiKey: 'KEY_HEADER_ONLY', fetchImpl: f as unknown as typeof fetch });
+    expect(res.ok).toBe(true);
+    expect(res.models.map((m) => m.id)).toEqual([
+      'gemini-flash-latest',
+      'gemini-3-flash-preview',
+      'gemini-2.5-pro',
+    ]);
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain('/v1beta/models?pageSize=100');
+    expect(url).not.toContain('KEY_HEADER_ONLY');
+    expect((init.headers as Record<string, string>)['x-goog-api-key']).toBe('KEY_HEADER_ONLY');
+    expect(getCachedGeminiModels()).toHaveLength(3);
   });
 
   it('validates schema limits', () => {

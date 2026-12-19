@@ -559,11 +559,22 @@ fun BottomNavigationBar(
     onTabSelected: (Int) -> Unit,
     items: List<BottomBarItem>,
     modifier: Modifier = Modifier,
+    isTrendsSelected: Boolean = false,
     onOpenTrends: () -> Unit = {}
 ) {
     val lang = com.example.ui.theme.LocalAppLanguage.current
     val isTh = lang == com.example.ui.theme.AppLanguage.TH
     val dockShape = RoundedCornerShape(28.dp)
+    val trendsBgColor by animateColorAsState(
+        targetValue = if (isTrendsSelected) GotoincOrange.copy(alpha = 0.12f) else Color.Transparent,
+        animationSpec = tween(220),
+        label = "trends_tab_bg"
+    )
+    val trendsContentColor by animateColorAsState(
+        targetValue = if (isTrendsSelected) GotoincOrange else GotoincDockInactive,
+        animationSpec = tween(220),
+        label = "trends_tab_text"
+    )
 
     Box(
         modifier = modifier
@@ -596,21 +607,21 @@ fun BottomNavigationBar(
             if (items.size >= 4) {
                 StandardBottomTabCell(
                     item = items[0],
-                    isSelected = selectedIndex == 0,
+                    isSelected = !isTrendsSelected && selectedIndex == 0,
                     isTh = isTh,
                     onClick = { onTabSelected(0) },
                     modifier = Modifier.weight(1f)
                 )
                 StandardBottomTabCell(
                     item = items[2],
-                    isSelected = selectedIndex == 2,
+                    isSelected = !isTrendsSelected && selectedIndex == 2,
                     isTh = isTh,
                     onClick = { onTabSelected(2) },
                     modifier = Modifier.weight(1f)
                 )
 
                 // CENTER: Vibrant Gotoinc Tangerine '+' Action Gem (AI Logger / Add Meal)
-                val isAddSelected = selectedIndex == 1
+                val isAddSelected = !isTrendsSelected && selectedIndex == 1
                 val centerShape = RoundedCornerShape(18.dp)
                 Box(
                     modifier = Modifier
@@ -667,18 +678,19 @@ fun BottomNavigationBar(
 
                 StandardBottomTabCell(
                     item = items[3],
-                    isSelected = selectedIndex == 3,
+                    isSelected = !isTrendsSelected && selectedIndex == 3,
                     isTh = isTh,
                     onClick = { onTabSelected(3) },
                     modifier = Modifier.weight(1f)
                 )
 
-                // 5th symmetric slot: Deep Insights / Trends Modal
+                // 5th symmetric slot: Deep Insights / Trends Screen
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tab_trends")
                         .clip(RoundedCornerShape(18.dp))
+                        .background(trendsBgColor)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = ripple(color = GotoincOrange),
@@ -694,16 +706,16 @@ fun BottomNavigationBar(
                         Icon(
                             imageVector = Icons.Filled.AutoGraph,
                             contentDescription = if (isTh) "อินไซต์" else "Insights",
-                            tint = GotoincDockInactive,
+                            tint = trendsContentColor,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = if (isTh) "อินไซต์" else "Insights",
-                            color = GotoincDockInactive,
+                            color = trendsContentColor,
                             fontFamily = ChillaxRoundedDisplayFamily,
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = if (isTrendsSelected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis

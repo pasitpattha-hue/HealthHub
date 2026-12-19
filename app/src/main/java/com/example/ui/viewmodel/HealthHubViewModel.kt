@@ -110,6 +110,13 @@ class HealthHubViewModel @JvmOverloads constructor(
     private val _geminiModel = MutableStateFlow(GeminiService.DEFAULT_GEMINI_MODEL)
     val geminiModel: StateFlow<String> = _geminiModel.asStateFlow()
 
+    private val _availableGeminiModels = MutableStateFlow(GeminiService.SUPPORTED_MODELS)
+    val availableGeminiModels: StateFlow<List<GeminiService.Companion.AiModelOption>> =
+        _availableGeminiModels.asStateFlow()
+
+    private val _isLoadingGeminiModels = MutableStateFlow(false)
+    val isLoadingGeminiModels: StateFlow<Boolean> = _isLoadingGeminiModels.asStateFlow()
+
     private val _isTestingAi = MutableStateFlow(false)
     val isTestingAi: StateFlow<Boolean> = _isTestingAi.asStateFlow()
 
@@ -279,9 +286,17 @@ class HealthHubViewModel @JvmOverloads constructor(
             _lastSheetSyncTime.value = repository.getLastSheetSyncTime()
             _gasWebhookUrl.value = repository.getGasWebhookUrl(HealthConstants.resolveDefaultGasUrl())
             val savedGeminiKey = repository.getSetting("gemini_api_key").orEmpty()
-            val savedGeminiModel = repository.getSetting("gemini_model")
-                ?.takeIf { it.isNotBlank() }
-                ?: GeminiService.DEFAULT_GEMINI_MODEL
+            val rawSavedModel = repository.getSetting("gemini_model")
+            val savedGeminiModel = GeminiService.normalizeModelId(rawSavedModel)
+            if (!rawSavedModel.isNullOrBlank() && rawSavedModel.trim() != savedGeminiModel) {
+                repository.saveSetting("gemini_model", savedGeminiModel)
+            }
+            val cachedModels = GeminiService.deserializeModelOptionsJson(
+                repository.getSetting("gemini_models_cache")
+            )
+            if (cachedModels.isNotEmpty()) {
+                _availableGeminiModels.value = cachedModels
+            }
             _geminiApiKey.value = savedGeminiKey
             _geminiModel.value = savedGeminiModel
             geminiService.setRuntimeConfig(savedGeminiKey, savedGeminiModel)
@@ -315,6 +330,9 @@ class HealthHubViewModel @JvmOverloads constructor(
             AppThemeController.currentMode = _appThemeMode.value
 
             if (!isRobolectric) {
+                if (cachedModels.isEmpty() && (savedGeminiKey.isNotBlank() || geminiService.hasBuiltInApiKey())) {
+                    refreshGeminiModels(silent = true)
+                }
                 val todayIso = java.time.LocalDate.now().toString()
                 val latestLocal = repository.getLatestSyncedDate()
                 _selectedDate.value = if (latestLocal.isNullOrBlank() || todayIso >= latestLocal) {
@@ -426,7 +444,7 @@ class HealthHubViewModel @JvmOverloads constructor(
 
     fun updateAiConfig(apiKey: String, modelId: String) {
         val cleanKey = apiKey.trim()
-        val resolvedModel = modelId.trim().ifBlank { GeminiService.DEFAULT_GEMINI_MODEL }
+        val resolvedModel = GeminiService.normalizeModelId(modelId)
         viewModelScope.launch {
             _geminiApiKey.value = cleanKey
             _geminiModel.value = resolvedModel
@@ -439,12 +457,46 @@ class HealthHubViewModel @JvmOverloads constructor(
                 else -> "ยังไม่ได้ตั้งค่า API Key"
             }
             showSnackbar("🤖 บันทึกการตั้งค่า AI ($resolvedModel) เรียบร้อยแล้ว")
+            if (cleanKey.isNotBlank()) {
+                refreshGeminiModels(apiKeyOverride = cleanKey, silent = true)
+            }
+        }
+    }
+
+    fun refreshGeminiModels(apiKeyOverride: String = "", silent: Boolean = false) {
+        if (_isLoadingGeminiModels.value) return
+        viewModelScope.launch {
+            _isLoadingGeminiModels.value = true
+            val res = geminiService.fetchAvailableModels(apiKeyOverride.trim())
+            _isLoadingGeminiModels.value = false
+            res.onSuccess { models ->
+                _availableGeminiModels.value = models
+                repository.saveSetting("gemini_models_cache", GeminiService.serializeModelOptionsJson(models))
+                if (_geminiModel.value != GeminiService.DEFAULT_GEMINI_MODEL &&
+                    models.none { it.id == _geminiModel.value }
+                ) {
+                    val fallback = models.first().id
+                    _geminiModel.value = fallback
+                    geminiService.setRuntimeConfig(_geminiApiKey.value, fallback)
+                    repository.saveSetting("gemini_model", fallback)
+                }
+                _aiConnectionStatus.value = "✅ พบ ${models.size} โมเดลจาก Google AI"
+                if (!silent) {
+                    showSnackbar("🤖 พบ ${models.size} โมเดลจาก Google AI แล้ว")
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: "ค้นหาโมเดลไม่สำเร็จ"
+                if (!silent) {
+                    _aiConnectionStatus.value = "⚠️ $msg"
+                    showSnackbar("⚠️ $msg")
+                }
+            }
         }
     }
 
     fun testAiConnection(apiKeyOverride: String, modelId: String) {
         if (_isTestingAi.value) return
-        val resolvedModel = modelId.trim().ifBlank { GeminiService.DEFAULT_GEMINI_MODEL }
+        val resolvedModel = GeminiService.normalizeModelId(modelId)
         viewModelScope.launch {
             _isTestingAi.value = true
             _aiConnectionStatus.value = "กำลังทดสอบเชื่อมต่อ $resolvedModel..."
@@ -575,13 +627,16 @@ class HealthHubViewModel @JvmOverloads constructor(
                 medicalDelegate.switchActiveYear(outcome.restoredActiveYear)
             }
             val syncedGeminiKey = repository.getSetting("gemini_api_key").orEmpty().trim()
-            val syncedGeminiModel = repository.getSetting("gemini_model").orEmpty().trim()
-                .ifBlank { _geminiModel.value.ifBlank { GeminiService.DEFAULT_GEMINI_MODEL } }
+            val syncedGeminiModel = GeminiService.normalizeModelId(
+                repository.getSetting("gemini_model").orEmpty().trim()
+                    .ifBlank { _geminiModel.value }
+            )
             if (syncedGeminiKey.isNotBlank() && syncedGeminiKey != _geminiApiKey.value) {
                 _geminiApiKey.value = syncedGeminiKey
             }
             if (syncedGeminiModel != _geminiModel.value) {
                 _geminiModel.value = syncedGeminiModel
+                repository.saveSetting("gemini_model", syncedGeminiModel)
             }
             if (syncedGeminiKey.isNotBlank()) {
                 geminiService.setRuntimeConfig(syncedGeminiKey, syncedGeminiModel)

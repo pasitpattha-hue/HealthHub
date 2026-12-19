@@ -1,6 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, AlertCircle, ChevronDown, ChevronUp, CloudDownload, FolderOpen, RefreshCw, Upload, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Activity, AlertCircle, Calendar, ChevronDown, ChevronUp, CloudDownload, FolderOpen, RefreshCw, Upload, X } from 'lucide-react';
 import type { ChartPoint, CurveCritique, CurveSummary, DriveActivityFile } from '../../types/health';
+import {
+  buildAvailableActivityDates,
+  extractStravaDateIso,
+  extractStravaTimeLabel,
+  formatThaiShortDate,
+  groupDriveFilesBySession,
+} from '../../utils/activityDateIndex';
 import { driveCacheKey, getCurveCacheEntry, hasCurveCacheEntry, putCurveCacheEntry, setCurveCacheCritique } from '../../services/curveCache';
 import {
   downloadDriveActivityFile,
@@ -46,6 +53,9 @@ interface Props {
   requested?: RequestedCurve | null;
   /** called whenever the curve cache changes so the table can refresh its chips */
   onCacheChanged?: () => void;
+  /** optional controlled date filter (YYYY-MM-DD) from WorkoutView */
+  selectedDateIso?: string | null;
+  onSelectDateIso?: (iso: string | null) => void;
 }
 
 interface Loaded {
@@ -64,7 +74,15 @@ type AuthIssue = 'required' | 'expired' | 'permission' | 'strava-required' | nul
 const ACCEPT = '.fit,.tcx,.gpx,.gz,.fit.gz,.tcx.gz,.gpx.gz';
 const BANNER_AMBER = 'crystal-well rounded-xl p-3 border border-amber-400/30 text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2';
 
-export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, requested, onCacheChanged }: Props) {
+export function WorkoutCurvePanel({
+  onGoogleSignIn,
+  onOpenSettings,
+  onToast,
+  requested,
+  onCacheChanged,
+  selectedDateIso,
+  onSelectDateIso,
+}: Props) {
   const [expanded, setExpanded] = useState(false);
   const [phase, setPhase] = useState<Phase>('idle');
   const [fileLabel, setFileLabel] = useState('');
@@ -78,11 +96,23 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
   const [fallbackReason, setFallbackReason] = useState<CurveCritiqueFallbackReason | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [warnOpen, setWarnOpen] = useState(false);
+  const [internalDateIso, setInternalDateIso] = useState<string | null>(null);
+  const userClearedDateRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const critiqueSeq = useRef(0);
   const reqSeqRef = useRef(0);
+
+  const activeDateIso = selectedDateIso !== undefined ? selectedDateIso : internalDateIso;
+  const setPanelDateIso = useCallback(
+    (iso: string | null, userAction = true) => {
+      if (userAction) userClearedDateRef.current = iso === null;
+      setInternalDateIso(iso);
+      onSelectDateIso?.(iso);
+    },
+    [onSelectDateIso],
+  );
 
   const busy = phase !== 'idle';
 
@@ -233,11 +263,19 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
       await withDriveToken(seq, async (token) => {
         const res = await listHealthSyncActivityFiles(token, { pageToken });
         if (reqSeqRef.current !== seq) return;
-        setPage((prev) => (pageToken && prev ? { ...res, files: [...prev.files, ...res.files] } : res));
+        let combinedFiles = res.files;
+        setPage((prev) => {
+          combinedFiles = pageToken && prev ? [...prev.files, ...res.files] : res.files;
+          return pageToken && prev ? { ...res, files: combinedFiles } : res;
+        });
         setEmptyFolder(res.files.length === 0 && !pageToken);
+        if (!pageToken && combinedFiles.length > 0 && activeDateIso === null && !userClearedDateRef.current) {
+          const newest = groupDriveFilesBySession(combinedFiles)[0]?.meta.dateIso;
+          if (newest) setPanelDateIso(newest, false);
+        }
       });
     },
-    [withDriveToken],
+    [activeDateIso, setPanelDateIso, withDriveToken],
   );
 
   const pickDriveFile = useCallback(
@@ -285,6 +323,10 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
       const items = await listStravaActivities(1, 30, ctrl.signal);
       if (reqSeqRef.current !== seq) return;
       setStravaList(items);
+      if (items.length > 0 && activeDateIso === null && !userClearedDateRef.current) {
+        const newest = extractStravaDateIso(items[0].startDateIso);
+        if (newest) setPanelDateIso(newest, false);
+      }
     } catch (e) {
       if (reqSeqRef.current !== seq) return;
       if (e instanceof DOMException && e.name === 'AbortError') return;
@@ -297,7 +339,7 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
     } finally {
       if (reqSeqRef.current === seq) setPhase('idle');
     }
-  }, []);
+  }, [activeDateIso, setPanelDateIso]);
 
   const pickStravaActivity = useCallback(
     async (item: StravaActivityItem) => {
@@ -392,6 +434,22 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
   const folderName = getHealthSyncFolderName();
   const summary = loaded?.summary ?? null;
   const warnings = summary && loaded ? visibleWarnings(loaded.warnings, summary.flags) : [];
+  const driveSessions = useMemo(() => groupDriveFilesBySession(page?.files ?? []), [page?.files]);
+  const curveDateBuckets = useMemo(
+    () => buildAvailableActivityDates({ driveFiles: page?.files, stravaItems: stravaList ?? undefined }),
+    [page?.files, stravaList],
+  );
+  const visibleDriveSessions = useMemo(
+    () => (activeDateIso ? driveSessions.filter((s) => s.meta.dateIso === activeDateIso) : driveSessions),
+    [activeDateIso, driveSessions],
+  );
+  const visibleStravaItems = useMemo(
+    () =>
+      activeDateIso && stravaList
+        ? stravaList.filter((a) => extractStravaDateIso(a.startDateIso) === activeDateIso)
+        : (stravaList ?? []),
+    [activeDateIso, stravaList],
+  );
 
   const pickLocal = () => fileInputRef.current?.click();
 
@@ -547,52 +605,105 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
               </div>
             )}
 
+            {curveDateBuckets.length > 0 && (
+              <div className="crystal-well rounded-2xl px-3 py-2 flex flex-wrap items-center gap-1.5" data-testid="curve-date-filter">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-300 mr-1">
+                  <Calendar className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
+                  วันที่:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPanelDateIso(null)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition ${
+                    activeDateIso === null
+                      ? 'bg-emerald-400/20 text-emerald-300 border border-emerald-400/40'
+                      : 'crystal-btn-ghost'
+                  }`}
+                >
+                  ทุกวัน
+                </button>
+                {curveDateBuckets.slice(0, 12).map((d) => {
+                  const selected = activeDateIso === d.dateIso;
+                  return (
+                    <button
+                      key={d.dateIso}
+                      type="button"
+                      onClick={() => setPanelDateIso(d.dateIso)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold tabular-nums cursor-pointer transition ${
+                        selected
+                          ? 'bg-emerald-400/20 text-emerald-300 border border-emerald-400/40'
+                          : 'crystal-btn-ghost'
+                      }`}
+                    >
+                      {d.shortLabel} ({d.curveCount})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {stravaList && stravaList.length > 0 && (
               <div className="crystal-well rounded-2xl overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b border-slate-500/15">
                   <div className="flex items-center gap-2 text-xs font-bold text-white">
                     <span>กิจกรรมล่าสุดจาก Strava</span>
-                    <span className="text-[10px] text-slate-400 font-normal">{stravaList.length} รายการ</span>
+                    <span className="text-[10px] text-slate-400 font-normal">
+                      {visibleStravaItems.length}
+                      {activeDateIso ? ` / ${stravaList.length}` : ''} รายการ
+                    </span>
                   </div>
                   <button type="button" onClick={() => void loadStravaList()} disabled={busy} className="crystal-btn-ghost rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-60">
                     รีเฟรช
                   </button>
                 </div>
-                <ul className="max-h-56 overflow-y-auto divide-y divide-slate-500/10">
-                  {stravaList.map((a) => {
-                    const key = `strava:${a.id}`;
-                    const active = loaded?.key === key;
-                    return (
-                      <li key={a.id}>
-                        <button
-                          type="button"
-                          onClick={() => void pickStravaActivity(a)}
-                          className={`w-full text-left px-3.5 py-2 flex items-center gap-2 text-xs transition cursor-pointer ${
-                            active ? 'bg-orange-500/10 border-l-2 border-orange-400' : 'hover:bg-slate-500/10'
-                          }`}
-                        >
-                          <span className="flex-1 truncate text-slate-100" title={a.name}>
-                            {a.name}
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-orange-400/15 text-orange-300">
-                            {a.sportType}
-                          </span>
-                          <span className="text-[10px] text-slate-400 tabular-nums whitespace-nowrap">
-                            {(a.distanceM / 1000).toFixed(2)} km • {fmtDuration(a.movingTimeSec)}
-                            {a.elevationGainM > 0 ? ` • +${Math.round(a.elevationGainM)}m` : ''}
-                          </span>
-                          <span className="text-[10px] text-slate-400 tabular-nums whitespace-nowrap">{fmtBangkok(a.startDateIso)}</span>
-                          {hasCurveCacheEntry(key) && (
-                            <span className="flex items-center gap-1 text-[9px] text-emerald-300">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                              แคชแล้ว
+                {visibleStravaItems.length === 0 ? (
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-slate-400">
+                    <span>ไม่พบกิจกรรม Strava ของวันที่ {activeDateIso ? formatThaiShortDate(activeDateIso) : ''}</span>
+                    <button type="button" onClick={() => setPanelDateIso(null)} className="underline text-emerald-300 cursor-pointer">
+                      ดูไฟล์ทุกวัน
+                    </button>
+                  </div>
+                ) : (
+                  <ul className="max-h-56 overflow-y-auto divide-y divide-slate-500/10">
+                    {visibleStravaItems.map((a) => {
+                      const key = `strava:${a.id}`;
+                      const active = loaded?.key === key;
+                      const bkkTime = extractStravaTimeLabel(a.startDateIso);
+                      return (
+                        <li key={a.id}>
+                          <button
+                            type="button"
+                            onClick={() => void pickStravaActivity(a)}
+                            className={`w-full text-left px-3.5 py-2 flex items-center gap-2 text-xs transition cursor-pointer ${
+                              active ? 'bg-orange-500/10 border-l-2 border-orange-400' : 'hover:bg-slate-500/10'
+                            }`}
+                          >
+                            {bkkTime && (
+                              <span className="text-[10px] text-slate-400 tabular-nums shrink-0">{bkkTime}</span>
+                            )}
+                            <span className="flex-1 truncate text-slate-100" title={a.name}>
+                              {a.name}
                             </span>
-                          )}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
+                            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-orange-400/15 text-orange-300">
+                              {a.sportType}
+                            </span>
+                            <span className="text-[10px] text-slate-400 tabular-nums whitespace-nowrap">
+                              {(a.distanceM / 1000).toFixed(2)} km • {fmtDuration(a.movingTimeSec)}
+                              {a.elevationGainM > 0 ? ` • +${Math.round(a.elevationGainM)}m` : ''}
+                            </span>
+                            <span className="text-[10px] text-slate-400 tabular-nums whitespace-nowrap">{fmtBangkok(a.startDateIso)}</span>
+                            {hasCurveCacheEntry(key) && (
+                              <span className="flex items-center gap-1 text-[9px] text-emerald-300">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                                แคชแล้ว
+                              </span>
+                            )}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
               </div>
             )}
 
@@ -601,7 +712,10 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b border-slate-500/15">
                   <div className="flex items-center gap-2 text-xs font-bold text-white">
                     <span>ไฟล์จาก Google Drive ({page.searchedWholeDrive ? 'ทั้งไดรฟ์' : folderName})</span>
-                    <span className="text-[10px] text-slate-400 font-normal">{page.files.length} ไฟล์</span>
+                    <span className="text-[10px] text-slate-400 font-normal">
+                      {visibleDriveSessions.length}
+                      {activeDateIso ? ` / ${driveSessions.length}` : ''} เซสชัน
+                    </span>
                     {page.searchedWholeDrive && (
                       <span
                         className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-400/15 text-amber-300 border border-amber-400/35"
@@ -615,45 +729,88 @@ export function WorkoutCurvePanel({ onGoogleSignIn, onOpenSettings, onToast, req
                     รีเฟรช
                   </button>
                 </div>
-                <ul className="max-h-56 overflow-y-auto divide-y divide-slate-500/10">
-                  {page.files.map((f) => {
-                    const tooBig = f.sizeBytes !== null && f.sizeBytes > MAX_ACTIVITY_BYTES;
-                    const active = loaded?.key === driveCacheKey(f.id, f.modifiedTime);
-                    return (
-                      <li key={f.id}>
-                        <button
-                          type="button"
-                          disabled={tooBig}
-                          onClick={() => void pickDriveFile(f)}
-                          className={`w-full text-left px-3.5 py-2 flex items-center gap-2 text-xs transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                            active ? 'bg-emerald-500/10 border-l-2 border-emerald-400' : 'hover:bg-slate-500/10'
-                          }`}
-                        >
-                          <span className="flex-1 truncate text-slate-100" title={f.name}>
-                            {f.name}
-                          </span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
-                              f.format === 'fit' ? 'bg-sky-400/15 text-sky-300' : 'bg-violet-400/15 text-violet-300'
+                {visibleDriveSessions.length === 0 ? (
+                  <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                    <span>
+                      ไม่พบไฟล์กราฟของวันที่นี้ในรายการที่ซิงค์ — กด &quot;ทุกวัน&quot; หรือ &quot;เลือกไฟล์ในเครื่อง (.fit/.tcx/.gpx)&quot;
+                    </span>
+                    <button type="button" onClick={() => setPanelDateIso(null)} className="underline text-emerald-300 cursor-pointer">
+                      ทุกวัน
+                    </button>
+                  </div>
+                ) : (
+                  <ul className="max-h-56 overflow-y-auto divide-y divide-slate-500/10">
+                    {visibleDriveSessions.map((session) => {
+                      const f = session.primary;
+                      const { meta, alternates } = session;
+                      const tooBig = f.sizeBytes !== null && f.sizeBytes > MAX_ACTIVITY_BYTES;
+                      const active = loaded?.key === driveCacheKey(f.id, f.modifiedTime);
+                      const sportBadgeClass =
+                        meta.sportGroup === 'run' || meta.sportGroup === 'cycling'
+                          ? 'bg-emerald-400/15 text-emerald-300'
+                          : meta.sportGroup === 'training'
+                            ? 'bg-amber-400/15 text-amber-300'
+                            : 'bg-slate-400/15 text-slate-300';
+                      return (
+                        <li key={f.id} className="flex items-center gap-1 pr-2">
+                          <button
+                            type="button"
+                            disabled={tooBig}
+                            onClick={() => void pickDriveFile(f)}
+                            className={`flex-1 min-w-0 text-left px-3.5 py-2 flex items-center gap-2 text-xs transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                              active ? 'bg-emerald-500/10 border-l-2 border-emerald-400' : 'hover:bg-slate-500/10'
                             }`}
                           >
-                            {f.format.toUpperCase()}
-                            {f.gzipped ? '.gz' : ''}
-                          </span>
-                          <span className="text-[10px] text-slate-400 tabular-nums whitespace-nowrap">{f.modifiedTime ? fmtBangkok(f.modifiedTime) : '—'}</span>
-                          <span className="text-[10px] text-slate-400 tabular-nums w-14 text-right">{fmtBytes(f.sizeBytes)}</span>
-                          {tooBig && <span className="text-[9px] font-bold text-rose-300">&gt;50 MB</span>}
-                          {hasCurveCacheEntry(driveCacheKey(f.id, f.modifiedTime)) && (
-                            <span className="flex items-center gap-1 text-[9px] text-emerald-300">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                              แคชแล้ว
+                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${sportBadgeClass}`}>
+                              {meta.sportLabelTh}
                             </span>
-                          )}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
+                            {meta.timeLabel && (
+                              <span className="text-[10px] text-slate-400 tabular-nums shrink-0">{meta.timeLabel}</span>
+                            )}
+                            <span className="flex-1 truncate text-slate-100" title={f.name}>
+                              {f.name}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${
+                                f.format === 'fit' ? 'bg-sky-400/15 text-sky-300' : 'bg-violet-400/15 text-violet-300'
+                              }`}
+                            >
+                              {f.format.toUpperCase()}
+                              {f.gzipped ? '.gz' : ''}
+                            </span>
+                            <span className="text-[10px] text-slate-400 tabular-nums whitespace-nowrap hidden sm:inline">
+                              {f.modifiedTime ? fmtBangkok(f.modifiedTime) : '—'}
+                            </span>
+                            <span className="text-[10px] text-slate-400 tabular-nums w-14 text-right shrink-0">{fmtBytes(f.sizeBytes)}</span>
+                            {tooBig && <span className="text-[9px] font-bold text-rose-300">&gt;50 MB</span>}
+                            {hasCurveCacheEntry(driveCacheKey(f.id, f.modifiedTime)) && (
+                              <span className="flex items-center gap-1 text-[9px] text-emerald-300 shrink-0">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                                แคชแล้ว
+                              </span>
+                            )}
+                          </button>
+                          {alternates.map((alt) => (
+                            <button
+                              key={alt.id}
+                              type="button"
+                              disabled={alt.sizeBytes !== null && alt.sizeBytes > MAX_ACTIVITY_BYTES}
+                              onClick={() => void pickDriveFile(alt)}
+                              title={`เปิดไฟล์สำรอง ${alt.name}`}
+                              className={`px-1.5 py-1 rounded text-[9px] font-bold cursor-pointer shrink-0 transition ${
+                                loaded?.key === driveCacheKey(alt.id, alt.modifiedTime)
+                                  ? 'bg-violet-400/25 text-violet-200 border border-violet-400/40'
+                                  : 'crystal-btn-ghost text-slate-400'
+                              }`}
+                            >
+                              {alt.format.toUpperCase()}
+                            </button>
+                          ))}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
                 {page.nextPageToken && (
                   <div className="p-2 text-center border-t border-slate-500/15">
                     <button type="button" disabled={busy} onClick={() => void loadList(page.nextPageToken ?? undefined)} className="crystal-btn-ghost rounded-lg px-3 py-1 text-[11px] font-semibold cursor-pointer">

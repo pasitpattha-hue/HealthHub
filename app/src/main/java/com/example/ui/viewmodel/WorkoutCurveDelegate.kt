@@ -15,6 +15,7 @@ import com.example.data.remote.HealthHubGoogleDriveClient
 import com.example.data.remote.StravaActivityItem
 import com.example.data.remote.StravaCurveClient
 import com.example.domain.HealthTelemetryFormatter
+import com.example.domain.curve.ActivityDateGrouping
 import com.example.ui.theme.AppLanguage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -180,7 +181,9 @@ class WorkoutCurveDelegate(
                         searchedWholeDrive = page.searchedWholeDrive
                     )
                 }
-                if (_state.value.summary == null) selectFileInternal(page.files.first())
+                if (_state.value.summary == null) {
+                    ActivityDateGrouping.pickPreferredInitialFile(page.files)?.let { selectFileInternal(it) }
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

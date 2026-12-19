@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -38,9 +37,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoGraph
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Restaurant
@@ -48,7 +46,6 @@ import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Restaurant
-import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
@@ -88,7 +85,6 @@ import com.example.data.model.DeviceSource
 import com.example.di.DatabaseModule
 import com.example.ui.components.BottomBarItem
 import com.example.ui.components.BottomNavigationBar
-import com.example.ui.components.CrystalCard
 import com.example.ui.components.CrystalIconButton
 import com.example.ui.components.SettingsDialog
 import com.example.ui.theme.CausticEmeraldGlow
@@ -96,8 +92,6 @@ import com.example.ui.theme.CausticSapphireGlow
 import com.example.ui.theme.CausticVioletGlow
 import com.example.ui.theme.ChillaxRoundedDisplayFamily
 import com.example.ui.theme.CrystalGlassElevated
-import com.example.ui.theme.CrystalGlassSurface
-import com.example.ui.theme.CrystalIce
 import com.example.ui.theme.CrystalIceLight
 import com.example.ui.theme.CrystalRimTop
 import com.example.ui.theme.LocalAppLanguage
@@ -195,7 +189,7 @@ fun MainScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
-    var showInsightsModal by remember { mutableStateOf(false) }
+    var showInsightsScreen by remember { mutableStateOf(false) }
     var medicalInitialSubTab by remember { mutableIntStateOf(0) }
 
     val selectedTabIndex by viewModel.selectedTabIndex.collectAsState()
@@ -235,6 +229,8 @@ fun MainScreen(
     val workoutCurveState by viewModel.workoutCurveState.collectAsState()
     val geminiApiKey by viewModel.geminiApiKey.collectAsState()
     val geminiModel by viewModel.geminiModel.collectAsState()
+    val availableGeminiModels by viewModel.availableGeminiModels.collectAsState()
+    val isLoadingGeminiModels by viewModel.isLoadingGeminiModels.collectAsState()
     val isTestingAi by viewModel.isTestingAi.collectAsState()
     val aiConnectionStatus by viewModel.aiConnectionStatus.collectAsState()
     val snackbarMessage by viewModel.snackbarMessage.collectAsState()
@@ -307,9 +303,11 @@ fun MainScreen(
         }
     }
 
-    BackHandler(enabled = showMedicalScreen || selectedTabIndex != MainScreenTab.DASHBOARD.index) {
+    BackHandler(enabled = showMedicalScreen || showInsightsScreen || selectedTabIndex != MainScreenTab.DASHBOARD.index) {
         if (showMedicalScreen) {
             viewModel.closeMedicalScreen()
+        } else if (showInsightsScreen) {
+            showInsightsScreen = false
         } else {
             viewModel.selectTab(MainScreenTab.DASHBOARD.index)
         }
@@ -356,12 +354,17 @@ fun MainScreen(
             bottomBar = {
                 BottomNavigationBar(
                     selectedIndex = selectedTabIndex,
+                    isTrendsSelected = showInsightsScreen && !showMedicalScreen,
                     onTabSelected = {
+                        showInsightsScreen = false
                         viewModel.closeMedicalScreen()
                         viewModel.selectTab(it)
                     },
                     items = bottomNavItems,
-                    onOpenTrends = { showInsightsModal = true }
+                    onOpenTrends = {
+                        viewModel.closeMedicalScreen()
+                        showInsightsScreen = true
+                    }
                 )
             }
         ) { innerPadding ->
@@ -437,6 +440,58 @@ fun MainScreen(
                         onDeleteLabResult = { viewModel.deleteLabResult(it) },
                         onSaveIceProfile = { viewModel.saveIceProfile(it) }
                     )
+                } else if (showInsightsScreen) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CrystalIconButton(
+                                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = tr("กลับ", "Back"),
+                                onClick = { showInsightsScreen = false },
+                                tint = TextPrimary,
+                                sizeDp = 44.dp
+                            )
+                            Text(
+                                text = tr("ศูนย์วิเคราะห์วิ่ง สรีระ & การนอน", "Performance & Recovery Lab"),
+                                color = TextPrimary,
+                                fontFamily = ChillaxRoundedDisplayFamily,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        InsightsScreen(
+                            dailySummaries = dailySummaries,
+                            workouts = allWorkouts,
+                            bodyComps = allBodyComp,
+                            sleepRecords = allSleep,
+                            onCopyContext = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                val clip = ClipData.newPlainText(
+                                    "HealthHub 14-Day Context",
+                                    viewModel.generate14DayContextMarkdown()
+                                )
+                                clipboard.setPrimaryClip(clip)
+                                viewModel.showSnackbar("14-Day Performance Context copied to clipboard for Gemini")
+                            },
+                            curveState = workoutCurveState,
+                            onSyncCurve = { viewModel.syncWorkoutCurvesFromDrive() },
+                            onSelectCurveFile = { viewModel.selectWorkoutCurveFile(it) },
+                            onReanalyzeCurve = { viewModel.reanalyzeWorkoutCurve() },
+                            onSyncStrava = { viewModel.syncWorkoutCurvesFromStrava() },
+                            onSelectStravaActivity = { viewModel.selectStravaActivity(it) },
+                            onPickLocalCurveUri = { uri, name -> viewModel.loadLocalWorkoutCurveUri(uri, name) }
+                        )
+                        Spacer(modifier = Modifier.height(24.dp))
+                    }
                 } else AnimatedContent(
                     targetState = MainScreenTab.fromIndex(selectedTabIndex),
                     transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -458,7 +513,10 @@ fun MainScreen(
                                 viewModel.addQuickMeal(name, cal, p, c, f, na, type)
                             },
                             onOpenSettings = { viewModel.openSettingsDialog() },
-                            onOpenInsights = { showInsightsModal = true },
+                            onOpenInsights = {
+                                viewModel.closeMedicalScreen()
+                                showInsightsScreen = true
+                            },
                             onOpenAiSnap = { viewModel.selectTab(MainScreenTab.AI_LOGGER.index) },
                             onNavigateToNutrition = { viewModel.selectTab(MainScreenTab.NUTRITION.index) },
                             onOpenMedical = {
@@ -472,7 +530,10 @@ fun MainScreen(
                             isSheetSyncing = isSheetSyncing,
                             onSyncGoogleSheet = { viewModel.syncWithGoogleSheet() },
                             latestCurveSummary = workoutCurveState.summary,
-                            onOpenWorkoutCurve = { showInsightsModal = true },
+                            onOpenWorkoutCurve = {
+                                viewModel.closeMedicalScreen()
+                                showInsightsScreen = true
+                            },
                             userName = googleAccountName
                         )
 
@@ -586,94 +647,6 @@ fun MainScreen(
                 }
             }
 
-            if (showInsightsModal) {
-                BasicAlertDialog(
-                    onDismissRequest = { showInsightsModal = false }
-                ) {
-                    CrystalCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 640.dp),
-                        cornerRadius = 26.dp,
-                        backgroundColor = CrystalGlassSurface,
-                        accentGlow = CrystalIce
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                                .padding(18.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(CrystalIce.copy(alpha = 0.16f))
-                                            .border(1.dp, CrystalIce.copy(alpha = 0.4f), RoundedCornerShape(10.dp)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.AutoGraph,
-                                            contentDescription = null,
-                                            tint = CrystalIceLight,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = tr("ศูนย์วิเคราะห์วิ่ง สรีระ & การนอน", "Performance & Recovery Lab"),
-                                        color = TextPrimary,
-                                        fontFamily = ChillaxRoundedDisplayFamily,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                CrystalIconButton(
-                                    icon = Icons.Default.Close,
-                                    contentDescription = tr("ปิด", "Close"),
-                                    onClick = { showInsightsModal = false },
-                                    tint = TextSecondary,
-                                    sizeDp = 38.dp
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            InsightsScreen(
-                                dailySummaries = dailySummaries,
-                                workouts = allWorkouts,
-                                bodyComps = allBodyComp,
-                                sleepRecords = allSleep,
-                                onCopyContext = {
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    val clip = ClipData.newPlainText(
-                                        "HealthHub 14-Day Context",
-                                        viewModel.generate14DayContextMarkdown()
-                                    )
-                                    clipboard.setPrimaryClip(clip)
-                                    viewModel.showSnackbar("14-Day Performance Context copied to clipboard for Gemini")
-                                },
-                                curveState = workoutCurveState,
-                                onSyncCurve = { viewModel.syncWorkoutCurvesFromDrive() },
-                                onSelectCurveFile = { viewModel.selectWorkoutCurveFile(it) },
-                                onReanalyzeCurve = { viewModel.reanalyzeWorkoutCurve() },
-                                onSyncStrava = { viewModel.syncWorkoutCurvesFromStrava() },
-                                onSelectStravaActivity = { viewModel.selectStravaActivity(it) },
-                                onPickLocalCurveUri = { uri, name -> viewModel.loadLocalWorkoutCurveUri(uri, name) }
-                            )
-                        }
-                    }
-                }
-            }
-
             if (showSettingsDialog) {
                 SettingsDialog(
                     currentSpreadsheetId = spreadsheetId,
@@ -688,6 +661,8 @@ fun MainScreen(
                     isGoogleAuthBusy = isGoogleAuthBusy,
                     currentGeminiApiKey = geminiApiKey,
                     currentGeminiModel = geminiModel,
+                    availableGeminiModels = availableGeminiModels,
+                    isLoadingGeminiModels = isLoadingGeminiModels,
                     hasBuiltInGeminiKey = viewModel.hasBuiltInGeminiKey,
                     isTestingAi = isTestingAi,
                     aiConnectionStatus = aiConnectionStatus,
@@ -701,6 +676,9 @@ fun MainScreen(
                     },
                     onSaveAiConfig = { apiKey, modelId ->
                         viewModel.updateAiConfig(apiKey, modelId)
+                    },
+                    onRefreshGeminiModels = { apiKey ->
+                        viewModel.refreshGeminiModels(apiKey)
                     },
                     onTestAiConnection = { apiKey, modelId ->
                         viewModel.testAiConnection(apiKey, modelId)

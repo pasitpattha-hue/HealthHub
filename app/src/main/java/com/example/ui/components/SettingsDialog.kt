@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.EventRepeat
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TableChart
@@ -54,6 +55,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -124,6 +126,8 @@ fun SettingsDialog(
     isGoogleAuthBusy: Boolean = false,
     currentGeminiApiKey: String = "",
     currentGeminiModel: String = GeminiService.DEFAULT_GEMINI_MODEL,
+    availableGeminiModels: List<GeminiService.Companion.AiModelOption> = GeminiService.SUPPORTED_MODELS,
+    isLoadingGeminiModels: Boolean = false,
     hasBuiltInGeminiKey: Boolean = false,
     isTestingAi: Boolean = false,
     aiConnectionStatus: String? = null,
@@ -134,6 +138,7 @@ fun SettingsDialog(
     onSyncNow: () -> Unit = {},
     onSaveConfig: (String, String) -> Unit = { _, _ -> },
     onSaveAiConfig: (String, String) -> Unit = { _, _ -> },
+    onRefreshGeminiModels: (String) -> Unit = {},
     onTestAiConnection: (String, String) -> Unit = { _, _ -> },
     onResetToDefault: () -> Unit = {},
     onExecuteRollover: ((Int) -> Unit)? = null,
@@ -146,8 +151,9 @@ fun SettingsDialog(
     var webhookUrlInput by remember(currentWebhookUrl) { mutableStateOf(currentWebhookUrl) }
     var geminiKeyInput by remember(currentGeminiApiKey) { mutableStateOf(currentGeminiApiKey) }
     var geminiModelInput by remember(currentGeminiModel) {
-        mutableStateOf(currentGeminiModel.ifBlank { GeminiService.DEFAULT_GEMINI_MODEL })
+        mutableStateOf(GeminiService.normalizeModelId(currentGeminiModel))
     }
+    var modelSearchQuery by remember { mutableStateOf("") }
     var showApiKey by remember { mutableStateOf(false) }
     val initialStrava = remember { StravaCurveClient.readCredentials(context) }
     var stravaClientIdInput by remember { mutableStateOf(initialStrava.clientId) }
@@ -648,8 +654,36 @@ fun SettingsDialog(
                     }
                 }
 
-                // PRIMARY CONTROL 3: AI Coach / Gemini Model Status
+                // PRIMARY CONTROL 3: AI Coach / Dynamic Live Gemini Model Picker
                 val aiConfigured = geminiKeyInput.isNotBlank() || hasBuiltInGeminiKey
+                LaunchedEffect(aiConfigured) {
+                    if (aiConfigured && availableGeminiModels.size <= 1) {
+                        onRefreshGeminiModels(geminiKeyInput)
+                    }
+                }
+                val modelOptions = remember(availableGeminiModels, geminiModelInput) {
+                    if (availableGeminiModels.any { it.id == geminiModelInput }) {
+                        availableGeminiModels
+                    } else {
+                        listOf(
+                            GeminiService.Companion.AiModelOption(
+                                id = geminiModelInput,
+                                label = geminiModelInput,
+                                badgeTh = "เลือกอยู่",
+                                badgeEn = "Selected",
+                                descTh = "",
+                                descEn = ""
+                            )
+                        ) + availableGeminiModels
+                    }
+                }
+                val filteredModelOptions = remember(modelOptions, modelSearchQuery) {
+                    val q = modelSearchQuery.trim()
+                    if (q.isBlank()) modelOptions
+                    else modelOptions.filter {
+                        it.id.contains(q, ignoreCase = true) || it.label.contains(q, ignoreCase = true)
+                    }
+                }
                 CrystalSurfaceWell(
                     modifier = Modifier.fillMaxWidth(),
                     cornerRadius = 16.dp,
@@ -676,7 +710,7 @@ fun SettingsDialog(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = tr("AI Coach / สถานะโมเดล Gemini", "AI Coach / Gemini Model Status"),
+                                    text = tr("AI Coach / เลือกโมเดล Gemini สด", "AI Coach / Live Gemini Models"),
                                     color = TextPrimary,
                                     fontFamily = ChillaxRoundedDisplayFamily,
                                     fontWeight = FontWeight.Bold,
@@ -685,6 +719,7 @@ fun SettingsDialog(
                             }
                             CrystalPill(
                                 text = when {
+                                    availableGeminiModels.size > 1 -> tr("${availableGeminiModels.size} โมเดล", "${availableGeminiModels.size} models")
                                     geminiKeyInput.isNotBlank() -> tr("คีย์กำหนดเอง", "Custom Key")
                                     hasBuiltInGeminiKey -> tr("พร้อมใช้ (.env)", ".env Active")
                                     else -> tr("โค้ชออฟไลน์", "Offline Coach")
@@ -693,62 +728,85 @@ fun SettingsDialog(
                             )
                         }
 
-                        val modelRows = GeminiService.SUPPORTED_MODELS.chunked(2)
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            modelRows.forEach { rowOptions ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        if (modelOptions.size > 6) {
+                            OutlinedTextField(
+                                value = modelSearchQuery,
+                                onValueChange = { modelSearchQuery = it },
+                                placeholder = { Text(tr("ค้นหาชื่อโมเดล (เช่น 2.5, pro, flash)...", "Filter models..."), color = TextTertiary, fontSize = 12.sp) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Search,
+                                        contentDescription = null,
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = fieldColors
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            filteredModelOptions.forEach { option ->
+                                val isSelected = geminiModelInput == option.id
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 50.dp)
+                                        .clickable { geminiModelInput = option.id }
+                                        .testTag("settings_ai_model_${option.id}"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSelected) EmeraldMist.copy(alpha = 0.14f) else CrystalGlassWell,
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) EmeraldMist else SpecularBorder
+                                    )
                                 ) {
-                                    rowOptions.forEach { option ->
-                                        val isSelected = geminiModelInput == option.id
-                                        Surface(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .defaultMinSize(minHeight = 52.dp)
-                                                .clickable { geminiModelInput = option.id }
-                                                .testTag("settings_ai_model_${option.id}"),
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = if (isSelected) EmeraldMist.copy(alpha = 0.14f) else CrystalGlassWell,
-                                            border = BorderStroke(
-                                                width = if (isSelected) 1.5.dp else 1.dp,
-                                                color = if (isSelected) EmeraldMist else SpecularBorder
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = option.label,
+                                                color = if (isSelected) EmeraldMist else TextPrimary,
+                                                fontFamily = OutfitBodyFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
-                                        ) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    CrystalPill(
-                                                        text = tr(option.badgeTh, option.badgeEn),
-                                                        accentColor = if (option.id == GeminiService.DEFAULT_GEMINI_MODEL) EmeraldMist else CrystalIce
-                                                    )
-                                                    if (isSelected) {
-                                                        Icon(
-                                                            imageVector = Icons.Filled.CheckCircle,
-                                                            contentDescription = null,
-                                                            tint = EmeraldMist,
-                                                            modifier = Modifier.size(15.dp)
-                                                        )
-                                                    }
-                                                }
-                                                Text(
-                                                    text = option.label,
-                                                    color = if (isSelected) EmeraldMist else TextPrimary,
-                                                    fontFamily = OutfitBodyFamily,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    fontSize = 11.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
+                                            Text(
+                                                text = option.id,
+                                                color = TextTertiary,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        CrystalPill(
+                                            text = tr(option.badgeTh, option.badgeEn),
+                                            accentColor = if (option.id == GeminiService.DEFAULT_GEMINI_MODEL) EmeraldMist else CrystalIce
+                                        )
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = null,
+                                                tint = EmeraldMist,
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -764,18 +822,38 @@ fun SettingsDialog(
                             )
                         }
 
-                        CrystalButton(
-                            text = if (isTestingAi) tr("กำลังทดสอบ AI...", "Testing AI...") else tr("ทดสอบเชื่อมต่อ AI", "Test AI Connection"),
-                            icon = Icons.Filled.AutoAwesome,
-                            onClick = {
-                                onSaveAiConfig(geminiKeyInput, geminiModelInput)
-                                onTestAiConnection(geminiKeyInput, geminiModelInput)
-                            },
-                            enabled = !isTestingAi,
-                            isPrimary = false,
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            testTag = "settings_test_ai_button"
-                        )
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CrystalButton(
+                                text = if (isLoadingGeminiModels) tr("กำลังค้นหา...", "Fetching...") else tr("ค้นหาโมเดล", "Fetch Models"),
+                                icon = Icons.Filled.Sync,
+                                onClick = {
+                                    if (!aiConfigured) {
+                                        showAdvanced = true
+                                    } else {
+                                        onRefreshGeminiModels(geminiKeyInput)
+                                    }
+                                },
+                                enabled = !isLoadingGeminiModels && !isTestingAi,
+                                isPrimary = false,
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_fetch_models_button"
+                            )
+                            CrystalButton(
+                                text = if (isTestingAi) tr("กำลังทดสอบ...", "Testing...") else tr("ทดสอบ AI", "Test AI"),
+                                icon = Icons.Filled.AutoAwesome,
+                                onClick = {
+                                    onSaveAiConfig(geminiKeyInput, geminiModelInput)
+                                    onTestAiConnection(geminiKeyInput, geminiModelInput)
+                                },
+                                enabled = !isTestingAi && !isLoadingGeminiModels,
+                                isPrimary = false,
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_test_ai_button"
+                            )
+                        }
                     }
                 }
 

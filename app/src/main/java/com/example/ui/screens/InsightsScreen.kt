@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,7 +16,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
@@ -26,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,13 +47,16 @@ import com.example.data.local.WorkoutEntity
 import com.example.data.health.DriveActivityFile
 import com.example.data.model.DailySummary
 import com.example.data.remote.StravaActivityItem
+import com.example.domain.curve.ActivityDateGrouping
 import com.example.domain.curve.CurveMatching
+import com.example.ui.theme.TextOnCrystal
 import com.example.ui.viewmodel.WorkoutCurveUiState
 import com.example.ui.components.CrystalButton
 import com.example.ui.components.CrystalPill
 import com.example.ui.components.CrystalSectionHeader
 import com.example.ui.components.CrystalSurfaceWell
 import com.example.ui.theme.ChillaxRoundedDisplayFamily
+import com.example.ui.theme.CrystalDivider
 import com.example.ui.theme.CrystalIce
 import com.example.ui.theme.CrystalIceLight
 import com.example.ui.theme.CrystalViolet
@@ -212,6 +220,18 @@ private fun WorkoutBiomechanicsTab(
     onSelectStravaActivity: (StravaActivityItem) -> Unit,
     onPickLocalCurveUri: (android.net.Uri, String?) -> Unit
 ) {
+    val availableDates = remember(workouts, curveState.files, curveState.stravaActivities) {
+        ActivityDateGrouping.buildAvailableDates(workouts, curveState.files, curveState.stravaActivities)
+    }
+    var selectedDateIso by remember(availableDates) {
+        mutableStateOf<String?>(availableDates.firstOrNull()?.dateIso)
+    }
+    val visibleWorkouts = remember(workouts, selectedDateIso) {
+        val target = selectedDateIso
+        if (target == null) workouts else workouts.filter {
+            ActivityDateGrouping.normalizeWorkoutDateIso(it.date) == target
+        }
+    }
     val totalKm = workouts.sumOf { it.distanceKm }
     val totalElev = workouts.sumOf { it.elevationDPlus }
     val totalBurn = workouts.sumOf { it.activeBurnKcal }
@@ -247,6 +267,62 @@ private fun WorkoutBiomechanicsTab(
             )
         }
 
+        if (availableDates.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = tr("เลือกวันที่ดูกิจกรรม", "Select date for activities"),
+                    color = TextSecondary,
+                    fontFamily = ChillaxRoundedDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item(key = "all_dates") {
+                        val isAll = selectedDateIso == null
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isAll) CrystalIce else CrystalDivider.copy(alpha = 0.45f))
+                                .border(1.dp, if (isAll) CrystalIce else CrystalDivider, RoundedCornerShape(14.dp))
+                                .clickable { selectedDateIso = null }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = tr("ทั้งหมด (${workouts.size})", "All (${workouts.size})"),
+                                color = if (isAll) TextOnCrystal else TextSecondary,
+                                fontFamily = ChillaxRoundedDisplayFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                    items(availableDates.take(14), key = { it.dateIso }) { d ->
+                        val isSelected = selectedDateIso == d.dateIso
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isSelected) CrystalIce else CrystalDivider.copy(alpha = 0.45f))
+                                .border(1.dp, if (isSelected) CrystalIce else CrystalDivider, RoundedCornerShape(14.dp))
+                                .clickable { selectedDateIso = d.dateIso }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${d.shortLabel} (${d.totalCount})",
+                                color = if (isSelected) TextOnCrystal else TextSecondary,
+                                fontFamily = ChillaxRoundedDisplayFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         WorkoutCurveLabCard(
             state = curveState,
             onSync = onSyncCurve,
@@ -254,7 +330,9 @@ private fun WorkoutBiomechanicsTab(
             onReanalyze = onReanalyzeCurve,
             onSyncStrava = onSyncStrava,
             onSelectStravaActivity = onSelectStravaActivity,
-            onPickLocalUri = onPickLocalCurveUri
+            onPickLocalUri = onPickLocalCurveUri,
+            selectedDateIso = selectedDateIso,
+            onSelectDateIso = { selectedDateIso = it }
         )
 
         CrystalSurfaceWell(modifier = Modifier.fillMaxWidth()) {
@@ -264,15 +342,31 @@ private fun WorkoutBiomechanicsTab(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (workouts.isEmpty()) {
+                val activeIso = selectedDateIso
+                Text(
+                    text = if (activeIso != null) {
+                        tr("กิจกรรมวันที่ $activeIso (${visibleWorkouts.size})", "Activities on $activeIso (${visibleWorkouts.size})")
+                    } else {
+                        tr("ประวัติกิจกรรมทั้งหมด (${visibleWorkouts.size})", "All logged activities (${visibleWorkouts.size})")
+                    },
+                    color = TextPrimary,
+                    fontFamily = ChillaxRoundedDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+                if (visibleWorkouts.isEmpty()) {
                     Text(
-                        text = tr("ยังไม่มีบันทึกการออกกำลังกาย", "No workouts logged yet"),
+                        text = if (activeIso != null) {
+                            tr("ไม่พบบันทึกกิจกรรมในชีตของวันที่เลือก", "No logged workouts in Sheet for this date")
+                        } else {
+                            tr("ยังไม่มีบันทึกการออกกำลังกาย", "No workouts logged yet")
+                        },
                         color = TextTertiary,
                         fontFamily = OutfitBodyFamily,
                         fontSize = 12.sp
                     )
                 } else {
-                    workouts.take(12).forEach { w ->
+                    visibleWorkouts.take(12).forEach { w ->
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

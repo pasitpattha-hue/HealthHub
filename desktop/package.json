@@ -1,7 +1,7 @@
 {
   "name": "healthhub-crystal-desktop",
   "private": true,
-  "version": "7.5.0",
+  "version": "7.5.1",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {

@@ -233,7 +233,7 @@ export function SettingsModal({
       }}
       className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4"
     >
-      <div className="crystal-card rounded-3xl max-w-lg w-full p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+      <div className="crystal-card rounded-3xl max-w-xl w-full p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto overflow-x-hidden">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <span className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
@@ -293,7 +293,7 @@ export function SettingsModal({
                   {googleAuth.user?.name || googleAuth.user?.email || 'บัญชี Gmail'}
                 </div>
                 {googleAuth.user?.email && (
-                  <div className="text-slate-600 dark:text-slate-300 font-mono text-[11px]">{googleAuth.user.email}</div>
+                  <div className="text-slate-600 dark:text-slate-300 font-mono text-[11px] break-all">{googleAuth.user.email}</div>
                 )}
                 <div className="text-[11px] text-slate-500 dark:text-slate-400">
                   กู้คืนและซิงค์ {activeWorkbookName} ผ่าน Google Drive &amp; Sheets v4 อัตโนมัติ
@@ -342,7 +342,7 @@ export function SettingsModal({
                   placeholder="xxxxxxxxxxxx-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.apps.googleusercontent.com"
                   className="crystal-input rounded-xl px-3 py-2 text-xs w-full font-mono focus-visible:ring-2 focus-visible:ring-emerald-500"
                 />
-                <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 break-all">
                   Redirect URI: <span className="font-mono select-all">{HEALTHHUB_ELECTRON_REDIRECT_URI}</span>
                 </div>
               </div>
@@ -425,7 +425,7 @@ export function SettingsModal({
                     ? `พบเวอร์ชันใหม่ ${otaInfo.tagName}!`
                     : `เป็นเวอร์ชันล่าสุดแล้ว (${otaInfo.tagName})`}
               </div>
-              <div className="text-[11px] opacity-90 whitespace-pre-line">{otaInfo.changelog}</div>
+              <div className="text-[11px] opacity-90 whitespace-pre-line break-words">{otaInfo.changelog}</div>
               {otaInfo.isUpdateAvailable && otaInfo.pcZipDownloadUrl && canSelfUpdateDesktop() && (
                 <div className="pt-1.5 space-y-2">
                   <button
@@ -468,7 +468,7 @@ export function SettingsModal({
                   <button
                     type="button"
                     onClick={() => window.open(otaInfo.apkDownloadUrl, '_blank', 'noopener,noreferrer')}
-                    className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer"
+                    className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer text-left break-all"
                   >
                     ดาวน์โหลด Android OTA APK ({otaInfo.apkFileName || 'HealthHub.apk'})
                   </button>
@@ -477,7 +477,7 @@ export function SettingsModal({
                   <button
                     type="button"
                     onClick={() => window.open(otaInfo.pcZipDownloadUrl, '_blank', 'noopener,noreferrer')}
-                    className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer"
+                    className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer text-left break-all"
                   >
                     ดาวน์โหลด PC Portable ({otaInfo.pcZipFileName || 'HealthHub-pc.zip'})
                   </button>
@@ -611,7 +611,7 @@ export function SettingsModal({
                   <span className="text-[10px] font-mono text-slate-500 tabular-nums">{totalRecords} รายการ</span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={handleExportExcel}
@@ -660,9 +660,9 @@ export function SettingsModal({
                   <button
                     type="button"
                     onClick={() => onYearlyRollover(nextYear)}
-                    className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl crystal-btn-ghost text-xs font-bold cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500"
+                    className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl crystal-btn-ghost text-xs font-bold cursor-pointer text-center break-words focus-visible:ring-2 focus-visible:ring-emerald-500"
                   >
-                    <CalendarPlus className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <CalendarPlus className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     <span>Rollover ข้ามปี ({activeWorkbookName} &rarr; {getWorkbookNameForYear(nextYear)})</span>
                   </button>
                 </div>

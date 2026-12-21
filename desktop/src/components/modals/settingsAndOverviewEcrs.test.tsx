@@ -103,6 +103,10 @@ describe('ECRS Redesign — Settings Progressive Disclosure & Overview Command C
     expect(host!.textContent).toContain('บัญชี Gmail & ซิงค์ Google Drive (1-Tap Sync)');
     expect(host!.textContent).toContain('อัปเดตแอป OTA');
     expect(host!.textContent).toContain('AI Coach / สถานะโมเดล Gemini');
+    const modelSelect = host!.querySelector('#settingGeminiModel') as HTMLSelectElement | null;
+    expect(modelSelect).not.toBeNull();
+    expect(modelSelect!.className).toContain('w-full');
+    expect(modelSelect!.className).toContain('min-w-0');
 
     const toggle = host!.querySelector('[data-testid="settings-advanced-toggle"]') as HTMLButtonElement;
     expect(toggle).not.toBeNull();

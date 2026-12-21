@@ -997,7 +997,7 @@ export function App() {
             <span className="text-xs text-slate-400">{lastSyncLabel}</span>
           </div>
 
-          <div className="shrink-0 flex items-center gap-1.5 sm:gap-2 flex-wrap">
+          <div className="min-w-0 max-w-full flex items-center gap-1.5 sm:gap-2 flex-wrap">
             <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-0.5 border border-slate-200 dark:border-slate-700">
               {(
                 [
@@ -1025,7 +1025,7 @@ export function App() {
               aria-label="เลือกช่วงเวลา"
               value={selectedPeriodValue}
               onChange={(e) => handlePeriodValueChange(e.target.value)}
-              className="h-9 px-2.5 rounded-xl text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 max-w-40"
+              className="h-9 px-2.5 rounded-xl text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 max-w-40 min-w-0 truncate"
             >
               {periodMode === 'day' &&
                 dates.map((d) => (

@@ -412,18 +412,18 @@ export function MedicalView({
             <div className="space-y-2.5">
               {medications.map((m) => (
                 <div key={m.medId} className="crystal-well rounded-xl p-3.5 flex items-center justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-white">{m.name}</span>
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-400/15 text-sky-300 border border-sky-400/30">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-white break-words">{m.name}</span>
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-400/15 text-sky-300 border border-sky-400/30 shrink-0">
                         {m.isOngoing ? 'Ongoing' : 'Completed'}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-400">
+                    <p className="text-xs text-slate-400 break-words">
                       {m.dosage} &bull; {m.schedule} &bull; เริ่ม {m.startDate} &bull; ฿{fmtMoney(m.cost)}
                     </p>
                   </div>
-                  <button type="button" onClick={() => onDeleteMedication(m.medId)} aria-label="ลบยา" className="text-slate-500 hover:text-rose-400 p-1.5 cursor-pointer">
+                  <button type="button" onClick={() => onDeleteMedication(m.medId)} aria-label="ลบยา" className="text-slate-500 hover:text-rose-400 p-1.5 cursor-pointer shrink-0">
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
@@ -482,22 +482,22 @@ export function MedicalView({
             <div className="space-y-2.5">
               {vaccines.map((vx) => (
                 <div key={vx.vaccineId} className="crystal-well rounded-xl p-3.5 flex items-center justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-white">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-white break-words">
                         {vx.name} (เข็มที่ {vx.doseNumber})
                       </span>
                       {vx.nextBoosterDate && (
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/35">
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/35 shrink-0">
                           กระตุ้น {vx.nextBoosterDate}
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-slate-400 font-mono">
+                    <p className="text-xs text-slate-400 font-mono break-words">
                       ฉีด {vx.dateAdministered} &bull; {vx.hospital || '-'} &bull; Lot {vx.lotNumber || '-'} &bull; ฿{fmtMoney(vx.cost)}
                     </p>
                   </div>
-                  <button type="button" onClick={() => onDeleteVaccine(vx.vaccineId)} aria-label="ลบวัคซีน" className="text-slate-500 hover:text-rose-400 p-1.5 cursor-pointer">
+                  <button type="button" onClick={() => onDeleteVaccine(vx.vaccineId)} aria-label="ลบวัคซีน" className="text-slate-500 hover:text-rose-400 p-1.5 cursor-pointer shrink-0">
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
@@ -631,15 +631,15 @@ export function MedicalView({
                 <div className="text-white font-semibold mt-1">{ice.socialSecurityHospital}</div>
               </div>
             </div>
-            <div className="crystal-well rounded-xl p-3.5 flex items-center justify-between gap-2 text-xs">
-              <div>
+            <div className="crystal-well rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="min-w-0 break-words">
                 <div className="text-slate-400">ผู้ติดต่อฉุกเฉิน: {ice.emergencyContactName}</div>
                 <div className="text-emerald-300 font-mono font-bold text-sm mt-0.5 flex items-center gap-1.5">
-                  <PhoneCall className="w-3.5 h-3.5" />
+                  <PhoneCall className="w-3.5 h-3.5 shrink-0" />
                   <span>{ice.emergencyContactPhone}</span>
                 </div>
               </div>
-              <div className="text-right">
+              <div className="text-left sm:text-right min-w-0 break-words">
                 <div className="text-slate-400">ประกัน: {ice.insurancePolicyNo}</div>
                 <div className="text-sky-300 font-mono font-bold mt-0.5">Hotline: {ice.insuranceHotline}</div>
               </div>
@@ -649,16 +649,16 @@ export function MedicalView({
           <div className="crystal-card rounded-2xl p-5 space-y-2.5 text-xs">
             <h3 className="text-sm font-bold text-white">แก้ไขข้อมูลบัตรฉุกเฉิน ICE (Offline-First)</h3>
             <div className="grid grid-cols-2 gap-2">
-              <input type="text" placeholder="กรุ๊ปเลือด (เช่น O+)" value={iceDraft.bloodType} onChange={(e) => setIceDraft({ ...iceDraft, bloodType: e.target.value })} className="crystal-input rounded-xl px-3 py-2" />
-              <input type="text" placeholder="เบอร์ฉุกเฉิน" value={iceDraft.emergencyContactPhone} onChange={(e) => setIceDraft({ ...iceDraft, emergencyContactPhone: e.target.value })} className="crystal-input rounded-xl px-3 py-2" />
+              <input type="text" placeholder="กรุ๊ปเลือด (เช่น O+)" value={iceDraft.bloodType} onChange={(e) => setIceDraft({ ...iceDraft, bloodType: e.target.value })} className="crystal-input w-full min-w-0 rounded-xl px-3 py-2" />
+              <input type="text" placeholder="เบอร์ฉุกเฉิน" value={iceDraft.emergencyContactPhone} onChange={(e) => setIceDraft({ ...iceDraft, emergencyContactPhone: e.target.value })} className="crystal-input w-full min-w-0 rounded-xl px-3 py-2" />
             </div>
             <input type="text" placeholder="ชื่อผู้ติดต่อฉุกเฉิน" value={iceDraft.emergencyContactName} onChange={(e) => setIceDraft({ ...iceDraft, emergencyContactName: e.target.value })} className="crystal-input w-full rounded-xl px-3 py-2" />
             <input type="text" placeholder="ประวัติแพ้ยา" value={iceDraft.drugAllergies} onChange={(e) => setIceDraft({ ...iceDraft, drugAllergies: e.target.value })} className="crystal-input w-full rounded-xl px-3 py-2" />
             <input type="text" placeholder="ประวัติแพ้อาหาร" value={iceDraft.foodAllergies} onChange={(e) => setIceDraft({ ...iceDraft, foodAllergies: e.target.value })} className="crystal-input w-full rounded-xl px-3 py-2" />
             <input type="text" placeholder="โรคประจำตัว" value={iceDraft.chronicConditions} onChange={(e) => setIceDraft({ ...iceDraft, chronicConditions: e.target.value })} className="crystal-input w-full rounded-xl px-3 py-2" />
             <div className="grid grid-cols-2 gap-2">
-              <input type="text" placeholder="เลขกรมธรรม์ประกัน" value={iceDraft.insurancePolicyNo} onChange={(e) => setIceDraft({ ...iceDraft, insurancePolicyNo: e.target.value })} className="crystal-input rounded-xl px-3 py-2" />
-              <input type="text" placeholder="สายด่วนประกัน" value={iceDraft.insuranceHotline} onChange={(e) => setIceDraft({ ...iceDraft, insuranceHotline: e.target.value })} className="crystal-input rounded-xl px-3 py-2" />
+              <input type="text" placeholder="เลขกรมธรรม์ประกัน" value={iceDraft.insurancePolicyNo} onChange={(e) => setIceDraft({ ...iceDraft, insurancePolicyNo: e.target.value })} className="crystal-input w-full min-w-0 rounded-xl px-3 py-2" />
+              <input type="text" placeholder="สายด่วนประกัน" value={iceDraft.insuranceHotline} onChange={(e) => setIceDraft({ ...iceDraft, insuranceHotline: e.target.value })} className="crystal-input w-full min-w-0 rounded-xl px-3 py-2" />
             </div>
             <input type="text" placeholder="โรงพยาบาลสิทธิประกันสังคม" value={iceDraft.socialSecurityHospital} onChange={(e) => setIceDraft({ ...iceDraft, socialSecurityHospital: e.target.value })} className="crystal-input w-full rounded-xl px-3 py-2" />
             <button

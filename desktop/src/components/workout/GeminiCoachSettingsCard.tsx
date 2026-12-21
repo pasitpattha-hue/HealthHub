@@ -164,7 +164,7 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
     return (
       <div
         id="settingGeminiSection"
-        className="crystal-well rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3"
+        className="crystal-well rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3 overflow-hidden"
       >
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2 text-slate-900 dark:text-slate-100 text-xs font-bold">
@@ -186,7 +186,7 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
           )}
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+        <div className="space-y-2 min-w-0">
           <label htmlFor="settingGeminiModel" className="sr-only">
             โมเดล Gemini สำหรับวิเคราะห์กราฟ
           </label>
@@ -197,12 +197,12 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
               setModel(e.target.value);
               setGeminiModel(e.target.value);
             }}
-            className="crystal-input flex-1 rounded-xl px-3 py-2 text-xs focus-visible:ring-2 focus-visible:ring-emerald-500"
+            className="crystal-input block w-full min-w-0 max-w-full truncate rounded-xl px-3 py-2 text-xs focus-visible:ring-2 focus-visible:ring-emerald-500"
           >
             {renderGroupedSelectOptions()}
           </select>
 
-          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
             {canTest && (
               <button
                 type="button"
@@ -239,13 +239,13 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
         </div>
 
         {modelNote && (
-          <p className="text-[11px] text-slate-600 dark:text-slate-400">{modelNote}</p>
+          <p className="text-[11px] text-slate-600 dark:text-slate-400 break-words">{modelNote}</p>
         )}
 
         {testResult && (
           <p
             role="status"
-            className={`text-[11px] font-medium ${
+            className={`text-[11px] font-medium break-words ${
               testResult.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
             }`}
           >
@@ -357,8 +357,8 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
   }
 
   return (
-    <div id="settingGeminiSection" className="crystal-well rounded-2xl p-4 border border-violet-400/25 space-y-3">
-      <div className="flex items-center justify-between gap-2">
+    <div id="settingGeminiSection" className="crystal-well rounded-2xl p-4 border border-violet-400/25 space-y-3 overflow-hidden">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 text-violet-300 text-xs font-bold">
           <Sparkles className="w-4 h-4" aria-hidden="true" />
           <span>AI Coach (Gemini) &amp; Health Sync Drive</span>
@@ -405,8 +405,8 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
         )}
       </div>
 
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-2">
+      <div className="space-y-1.5 min-w-0">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <label htmlFor="settingGeminiModel" className="text-xs font-semibold text-slate-300">
             โมเดล Gemini สำหรับวิเคราะห์กราฟ
           </label>
@@ -427,11 +427,11 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
             setModel(e.target.value);
             setGeminiModel(e.target.value);
           }}
-          className="crystal-input w-full rounded-xl px-3 py-2 text-xs focus-visible:ring-2 focus-visible:ring-emerald-500"
+          className="crystal-input block w-full min-w-0 max-w-full truncate rounded-xl px-3 py-2 text-xs focus-visible:ring-2 focus-visible:ring-emerald-500"
         >
           {renderGroupedSelectOptions()}
         </select>
-        {modelNote && <p className="text-[11px] text-slate-400">{modelNote}</p>}
+        {modelNote && <p className="text-[11px] text-slate-400 break-words">{modelNote}</p>}
       </div>
 
       <div className="space-y-1.5">

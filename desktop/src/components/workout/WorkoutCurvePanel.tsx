@@ -833,7 +833,7 @@ export function WorkoutCurvePanel({
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="inline-flex items-center gap-1" data-testid="drive-category-filter">
+                    <div className="flex flex-wrap items-center gap-1" data-testid="drive-category-filter">
                       {([
                         ['all', `ทั้งหมด (${visibleDriveSessions.length})`],
                         ['workout', `ออกกำลังกาย (${visibleWorkoutSessions.length})`],
@@ -944,7 +944,7 @@ export function WorkoutCurvePanel({
                         const isOpen = expandedWalkDates.has(rollup.dateIso);
                         return (
                           <li key={`walk-rollup-${rollup.dateIso}`} className="bg-slate-500/5" data-testid={`daily-walk-rollup-${rollup.dateIso}`}>
-                            <div className="flex items-center gap-2 px-3.5 py-2 text-xs">
+                            <div className="flex flex-wrap items-center gap-2 px-3.5 py-2 text-xs">
                               <button
                                 type="button"
                                 onClick={() => toggleWalkDate(rollup.dateIso)}
@@ -953,11 +953,11 @@ export function WorkoutCurvePanel({
                                 <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-400/20 text-slate-300 shrink-0">
                                   เดินระหว่างวัน
                                 </span>
-                                <span className="text-[11px] font-semibold text-slate-200 tabular-nums">
+                                <span className="text-[11px] font-semibold text-slate-200 tabular-nums min-w-0 truncate">
                                   {rollup.shortLabel} • รวม {rollup.segmentCount} ช่วง
                                 </span>
-                                <span className="text-[10px] text-slate-400 tabular-nums">{rollup.timeRangeLabel}</span>
-                                <span className="text-[10px] text-slate-400 ml-auto">{isOpen ? '▲ ซ่อนช่วง' : '▼ ดูแต่ละช่วง'}</span>
+                                <span className="text-[10px] text-slate-400 tabular-nums shrink-0">{rollup.timeRangeLabel}</span>
+                                <span className="text-[10px] text-slate-400 ml-auto shrink-0">{isOpen ? '▲ ซ่อนช่วง' : '▼ ดูแต่ละช่วง'}</span>
                               </button>
                               <button
                                 type="button"
@@ -1087,7 +1087,7 @@ export function WorkoutCurvePanel({
                     </div>
                     <div className="flex flex-wrap gap-2 text-[11px] text-slate-300 tabular-nums">
                       {concurrentMetrics.matchedSheetWorkout && (
-                        <span className="px-2 py-1 rounded-lg bg-sky-500/10 border border-sky-400/20">
+                        <span className="px-2 py-1 rounded-lg bg-sky-500/10 border border-sky-400/20 max-w-full break-words">
                           Sheet: {concurrentMetrics.matchedSheetWorkout.calories} kcal
                           {concurrentMetrics.matchedSheetWorkout.trainingEffect ? ` • TE ${concurrentMetrics.matchedSheetWorkout.trainingEffect}` : ''}
                           {concurrentMetrics.matchedSheetWorkout.recoveryHrs ? ` • ฟื้น ${concurrentMetrics.matchedSheetWorkout.recoveryHrs}h` : ''}
@@ -1096,7 +1096,7 @@ export function WorkoutCurvePanel({
                         </span>
                       )}
                       {concurrentMetrics.driveCompanion && (
-                        <span className="px-2 py-1 rounded-lg bg-emerald-500/10 border border-emerald-400/20">
+                        <span className="px-2 py-1 rounded-lg bg-emerald-500/10 border border-emerald-400/20 max-w-full break-words">
                           Health Sync CSV:
                           {concurrentMetrics.driveCompanion.windowAvgHr !== null ? ` HR ${concurrentMetrics.driveCompanion.windowAvgHr}/${concurrentMetrics.driveCompanion.windowMaxHr ?? '—'}` : ''}
                           {concurrentMetrics.driveCompanion.windowAvgSpo2 !== null ? ` • SpO2 ${concurrentMetrics.driveCompanion.windowAvgSpo2}%` : ''}
@@ -1106,19 +1106,19 @@ export function WorkoutCurvePanel({
                         </span>
                       )}
                       {concurrentMetrics.sameDaySleep && (
-                        <span className="px-2 py-1 rounded-lg bg-violet-500/10 border border-violet-400/20">
+                        <span className="px-2 py-1 rounded-lg bg-violet-500/10 border border-violet-400/20 max-w-full break-words">
                           การนอน: {concurrentMetrics.sameDaySleep.totalSleep}
                           {concurrentMetrics.sameDaySleep.score > 0 ? ` (${concurrentMetrics.sameDaySleep.score})` : ''}
                           {concurrentMetrics.sameDaySleep.avgHrv > 0 ? ` • HRV ${concurrentMetrics.sameDaySleep.avgHrv}ms` : ''}
                         </span>
                       )}
                       {concurrentMetrics.sameDayNutrition && (
-                        <span className="px-2 py-1 rounded-lg bg-amber-500/10 border border-amber-400/20">
+                        <span className="px-2 py-1 rounded-lg bg-amber-500/10 border border-amber-400/20 max-w-full break-words">
                           โภชนาการ: {concurrentMetrics.sameDayNutrition.intakeKcal} kcal • P {concurrentMetrics.sameDayNutrition.proteinG}g
                         </span>
                       )}
                       {concurrentMetrics.latestBodyComp && (
-                        <span className="px-2 py-1 rounded-lg bg-slate-500/15 border border-slate-400/20">
+                        <span className="px-2 py-1 rounded-lg bg-slate-500/15 border border-slate-400/20 max-w-full break-words">
                           น้ำหนัก: {concurrentMetrics.latestBodyComp.weightKg} kg
                           {concurrentMetrics.latestBodyComp.bodyFatPct > 0 ? ` (${concurrentMetrics.latestBodyComp.bodyFatPct}%)` : ''}
                         </span>

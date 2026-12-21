@@ -9,6 +9,7 @@ import com.example.data.health.CaloricExpenditureSnapshot
 import com.example.data.health.GoogleHealthSyncManager
 import com.example.data.health.HuaweiHealthStatus
 import com.example.data.health.NutrientPushSummary
+import com.example.data.health.NutritionSyncDestination
 import com.example.data.local.BodyCompEntity
 import com.example.data.local.GymExerciseEntity
 import com.example.data.local.IceProfileEntity
@@ -211,7 +212,11 @@ class HealthHubViewModel @JvmOverloads constructor(
         scope = viewModelScope,
         geminiService = geminiService,
         language = { _appLanguage.value },
-        isSignedIn = { _googleSignedIn.value }
+        isSignedIn = { _googleSignedIn.value },
+        workoutsProvider = { allWorkouts.value },
+        sleepProvider = { allSleep.value },
+        mealsProvider = { allMeals.value },
+        bodyCompProvider = { allBodyComp.value }
     )
 
     val workoutCurveState: StateFlow<WorkoutCurveUiState> = workoutCurveDelegate.state
@@ -241,6 +246,7 @@ class HealthHubViewModel @JvmOverloads constructor(
     val isGoogleHealthSyncing: StateFlow<Boolean> = healthSyncDelegate.isGoogleHealthSyncing
     val lastGoogleHealthSyncTime: StateFlow<String?> = healthSyncDelegate.lastGoogleHealthSyncTime
     val autoSyncGoogleHealth: StateFlow<Boolean> = healthSyncDelegate.autoSyncGoogleHealth
+    val nutritionSyncDestination: StateFlow<NutritionSyncDestination> = healthSyncDelegate.nutritionSyncDestination
     val isHealthConnectAvailable: StateFlow<Boolean> = healthSyncDelegate.isHealthConnectAvailable
     val hasHealthConnectPermission: StateFlow<Boolean> = healthSyncDelegate.hasHealthConnectPermission
     val healthConnectSdkStatus: StateFlow<Int> = healthSyncDelegate.healthConnectSdkStatus
@@ -723,6 +729,10 @@ class HealthHubViewModel @JvmOverloads constructor(
     fun onHuaweiHealthAuthResult(data: Intent?) = healthSyncDelegate.onHuaweiHealthAuthResult(data)
     fun syncAllHistoryToHuaweiHealth(silent: Boolean = false) = healthSyncDelegate.syncAllHistoryToHuaweiHealth(silent)
     fun toggleGoogleHealthAutoSync() = healthSyncDelegate.toggleGoogleHealthAutoSync()
+    fun setNutritionSyncDestination(destination: NutritionSyncDestination) =
+        healthSyncDelegate.setNutritionSyncDestination(destination)
+    fun cleanupDuplicateHealthConnectMeals(daysBack: Long = 30L) =
+        healthSyncDelegate.cleanupDuplicateHealthConnectMeals(daysBack)
     fun syncAllHistoryToHealthConnect(replaceExisting: Boolean = true, silent: Boolean = false) =
         healthSyncDelegate.syncAllHistoryToHealthConnect(replaceExisting, silent)
     fun readDailyCaloricExpenditureFromHealthConnect(date: String? = null) =

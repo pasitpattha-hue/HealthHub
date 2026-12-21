@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Copy,
   Database,
+  Download,
   ExternalLink,
   FileSpreadsheet,
   FileText,
@@ -24,9 +25,11 @@ import {
   type GoogleDriveAuthState,
 } from '../../services/googleDriveAuth';
 import {
+  canSelfUpdateDesktop,
   checkLatestGithubRelease,
   HEALTHHUB_DESKTOP_VERSION,
   HEALTHHUB_GITHUB_RELEASES_URL,
+  type DesktopOtaProgress,
   type DesktopOtaReleaseInfo,
 } from '../../services/otaService';
 import type { AllTelemetryState, ToastType } from '../../types/health';
@@ -58,6 +61,11 @@ interface SettingsModalProps {
   googleAuth?: GoogleDriveAuthState;
   isGoogleAuthBusy?: boolean;
   isSyncing?: boolean;
+  initialOtaInfo?: DesktopOtaReleaseInfo | null;
+  otaProgress?: DesktopOtaProgress | null;
+  isInstallingOta?: boolean;
+  otaInstallError?: string | null;
+  onInstallDesktopUpdate?: (info: DesktopOtaReleaseInfo) => void;
   onClose: () => void;
   onSave: (sheetId: string, gasUrl: string) => void;
   onGoogleSignIn?: (clientIdInput: string) => void;
@@ -77,6 +85,11 @@ export function SettingsModal({
   googleAuth = { isSignedIn: false, accessToken: null, expiresAt: null, user: null, clientId: '' },
   isGoogleAuthBusy = false,
   isSyncing = false,
+  initialOtaInfo = null,
+  otaProgress = null,
+  isInstallingOta = false,
+  otaInstallError = null,
+  onInstallDesktopUpdate,
   onClose,
   onSave,
   onGoogleSignIn,
@@ -96,9 +109,48 @@ export function SettingsModal({
   const [googleClientIdInput, setGoogleClientIdInput] = useState(googleAuth.clientId);
   const [showAdvanced, setShowAdvanced] = useState<boolean>(() => !isConnected);
   const [checkingOta, setCheckingOta] = useState(false);
-  const [otaInfo, setOtaInfo] = useState<DesktopOtaReleaseInfo | null>(null);
+  const [otaInfo, setOtaInfo] = useState<DesktopOtaReleaseInfo | null>(initialOtaInfo);
   const [otaError, setOtaError] = useState<string | null>(null);
+  const [localInstallingOta, setLocalInstallingOta] = useState(false);
+  const [localOtaInstallError, setLocalOtaInstallError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (initialOtaInfo) {
+      setOtaInfo((prev) => prev || initialOtaInfo);
+    }
+  }, [initialOtaInfo]);
+
+  const effectiveInstallingOta = isInstallingOta || localInstallingOta;
+  const effectiveOtaInstallError = otaInstallError || localOtaInstallError;
+
+  const triggerSelfUpdate = async (info: DesktopOtaReleaseInfo) => {
+    if (onInstallDesktopUpdate) {
+      onInstallDesktopUpdate(info);
+      return;
+    }
+    if (!info.pcZipDownloadUrl) return;
+    const installer = window.HealthHubDesktop?.installDesktopUpdate;
+    if (!installer) {
+      window.open(info.pcZipDownloadUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    setLocalInstallingOta(true);
+    setLocalOtaInstallError(null);
+    try {
+      await installer({
+        downloadUrl: info.pcZipDownloadUrl,
+        version: info.versionName,
+        fileName: info.pcZipFileName,
+      });
+      onToast(`กำลังติดตั้ง ${info.tagName} และรีสตาร์ทโปรแกรม...`, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'อัปเดตอัตโนมัติไม่สำเร็จ';
+      setLocalInstallingOta(false);
+      setLocalOtaInstallError(msg);
+      onToast(msg, 'error');
+    }
+  };
 
   useEffect(() => {
     if (isOpen) {
@@ -374,6 +426,43 @@ export function SettingsModal({
                     : `เป็นเวอร์ชันล่าสุดแล้ว (${otaInfo.tagName})`}
               </div>
               <div className="text-[11px] opacity-90 whitespace-pre-line">{otaInfo.changelog}</div>
+              {otaInfo.isUpdateAvailable && otaInfo.pcZipDownloadUrl && canSelfUpdateDesktop() && (
+                <div className="pt-1.5 space-y-2">
+                  <button
+                    type="button"
+                    data-testid="ota-self-update-btn"
+                    disabled={effectiveInstallingOta}
+                    onClick={() => void triggerSelfUpdate(otaInfo)}
+                    className="crystal-btn-primary rounded-xl px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>
+                      {effectiveInstallingOta
+                        ? 'กำลังดาวน์โหลด & ติดตั้ง...'
+                        : `อัปเดตอัตโนมัติ & รีสตาร์ท (${otaInfo.tagName})`}
+                    </span>
+                  </button>
+                  {effectiveInstallingOta && otaProgress && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] opacity-90 tabular-nums">
+                        <span>{otaProgress.message}</span>
+                        <span>{Math.max(0, Math.min(100, otaProgress.percent))}%</span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-emerald-200 dark:bg-emerald-900 overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-600 dark:bg-emerald-400 transition-all duration-150"
+                          style={{ width: `${Math.max(4, Math.min(100, otaProgress.percent))}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                  {effectiveOtaInstallError && (
+                    <div className="text-[11px] text-rose-600 dark:text-rose-400">
+                      {effectiveOtaInstallError}
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="flex flex-wrap gap-3 pt-1">
                 {otaInfo.apkDownloadUrl && (
                   <button

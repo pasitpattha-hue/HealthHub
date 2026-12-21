@@ -4,6 +4,8 @@ import com.example.data.health.ActivityFileFormat
 import com.example.data.health.DriveActivityFile
 import com.example.data.health.DriveActivityPage
 import kotlinx.coroutines.Dispatchers
+import com.example.domain.curve.DriveCompanionCsvFile
+import com.example.domain.curve.HealthSyncCompanionMetrics
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -788,4 +790,64 @@ object HealthHubGoogleDriveClient {
             }
             out.toByteArray()
         }
-    }}
+    }
+
+    const val MAX_COMPANION_CSV_BYTES: Long = 5L * 1024 * 1024
+
+    suspend fun listHealthSyncCompanionCsvFiles(
+        accessToken: String
+    ): List<DriveCompanionCsvFile> = withContext(Dispatchers.IO) {
+        val q = "trashed = false and name contains '.csv' and (" +
+            "name contains 'Heart' or name contains 'Steps' or name contains 'Oxygen' or " +
+            "name contains 'SpO2' or name contains 'Stress' or name contains 'Sleep' or " +
+            "name contains 'Calories' or name contains 'Weight' or name contains 'Activity' or " +
+            "name contains 'Health Sync')"
+        val url = "$DRIVE_FILES_URL?spaces=drive&q=${URLEncoder.encode(q, "UTF-8")}" +
+            "&orderBy=${URLEncoder.encode("modifiedTime desc", "UTF-8")}&pageSize=40" +
+            "&fields=${URLEncoder.encode("files(id,name,size,modifiedTime)", "UTF-8")}"
+        val req = Request.Builder().url(url).header("Authorization", "Bearer $accessToken").get().build()
+        executeWithRetry(req, "companion csv list") { res ->
+            val body = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throwForActivityStatus(res.code, body, "companion csv list")
+            val arr = runCatching { JSONObject(body).optJSONArray("files") }.getOrNull() ?: return@executeWithRetry emptyList()
+            val out = ArrayList<DriveCompanionCsvFile>(arr.length())
+            for (i in 0 until arr.length()) {
+                val f = arr.optJSONObject(i) ?: continue
+                val id = f.optString("id", "")
+                val name = f.optString("name", "")
+                if (id.isBlank()) continue
+                val kind = HealthSyncCompanionMetrics.classifyCompanionCsvKind(name) ?: continue
+                out.add(
+                    DriveCompanionCsvFile(
+                        id = id,
+                        name = name,
+                        sizeBytes = f.optString("size", "").toLongOrNull(),
+                        modifiedTime = f.optString("modifiedTime", ""),
+                        metricKind = kind
+                    )
+                )
+            }
+            out
+        }
+    }
+
+    suspend fun downloadDriveTextFile(
+        accessToken: String,
+        fileId: String,
+        declaredSizeBytes: Long? = null,
+        maxBytes: Long = MAX_COMPANION_CSV_BYTES
+    ): String = withContext(Dispatchers.IO) {
+        if (declaredSizeBytes != null && declaredSizeBytes > maxBytes) {
+            throw DriveActivityException("TOO_LARGE", "ไฟล์ CSV ใหญ่เกิน 5 MB")
+        }
+        val req = Request.Builder()
+            .url(buildActivityDownloadUrl(fileId))
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        executeWithRetry(req, "companion csv download") { res ->
+            if (!res.isSuccessful) throwForActivityStatus(res.code, res.body?.string().orEmpty(), "companion csv download")
+            res.body?.string().orEmpty()
+        }
+    }
+}

@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.content.Context
 import android.os.Build
+import com.example.data.health.HealthConnectNutritionMapper
 import com.example.data.local.AppDatabase
 import com.example.data.local.BodyCompEntity
 import com.example.data.local.DailyLogDao
@@ -628,6 +629,16 @@ class HealthHubRepository(
                 // Only delete already-synced entries so offline/unsynced local meals are never lost!
                 nutritionDao.deleteSyncedNutritionEntries()
                 nutritionDao.insertNutritionEntries(data.nutritionEntries)
+                // Remove unsynced local rows that are already present in the pulled sheet to avoid duplicates
+                val sheetKeys = data.nutritionEntries.map { entry ->
+                    "${entry.date}|${HealthConnectNutritionMapper.normalizeMealName(entry.name)}|${entry.calories}"
+                }.toSet()
+                nutritionDao.getUnsyncedNutritionEntries().forEach { local ->
+                    val localKey = "${local.date}|${HealthConnectNutritionMapper.normalizeMealName(local.name)}|${local.calories}"
+                    if (local.id > 0L && localKey in sheetKeys) {
+                        nutritionDao.deleteNutritionEntryById(local.id)
+                    }
+                }
                 count += data.nutritionEntries.size
             }
             if (data.workouts.isNotEmpty()) {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BedDouble,
   Cloud,
+  Download,
   Dumbbell,
   Footprints,
   HeartPulse,
@@ -14,6 +15,7 @@ import {
   Stethoscope,
   Sun,
   Utensils,
+  X,
 } from 'lucide-react';
 import { ToastContainer } from './components/ToastContainer';
 import { AddMealModal } from './components/modals/AddMealModal';
@@ -87,6 +89,13 @@ import {
   GoogleAuthExpiredError,
   syncHealthHubViaDirectDrive,
 } from './services/googleSheetsDirectSync';
+import {
+  canSelfUpdateDesktop,
+  checkLatestGithubRelease,
+  HEALTHHUB_DESKTOP_VERSION,
+  type DesktopOtaProgress,
+  type DesktopOtaReleaseInfo,
+} from './services/otaService';
 
 interface StoredMedicalState {
   medicalVisits: MedicalVisitEntry[];
@@ -194,6 +203,44 @@ export function App() {
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isAddMealOpen, setIsAddMealOpen] = useState(false);
+  const [otaInfo, setOtaInfo] = useState<DesktopOtaReleaseInfo | null>(null);
+  const [otaDismissed, setOtaDismissed] = useState(false);
+  const [otaProgress, setOtaProgress] = useState<DesktopOtaProgress | null>(null);
+  const [isInstallingOta, setIsInstallingOta] = useState(false);
+  const [otaInstallError, setOtaInstallError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = window.HealthHubDesktop?.onOtaProgress?.((progress) => {
+      setOtaProgress(progress);
+      if (progress.stage === 'error') {
+        setIsInstallingOta(false);
+        setOtaInstallError(progress.message);
+      }
+    });
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (import.meta.env.MODE === 'test') return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      checkLatestGithubRelease(HEALTHHUB_DESKTOP_VERSION)
+        .then((info) => {
+          if (!cancelled && info.isUpdateAvailable) {
+            setOtaInfo(info);
+          }
+        })
+        .catch(() => {
+          // Silent background check failure
+        });
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastCounterRef = useRef(0);
@@ -205,6 +252,41 @@ export function App() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3800);
   }, []);
+
+  const handleInstallDesktopUpdate = useCallback(
+    async (info: DesktopOtaReleaseInfo) => {
+      if (!info.pcZipDownloadUrl) {
+        setOtaInstallError('ไม่พบไฟล์อัปเดต Windows Portable (.zip) ใน Release นี้');
+        return;
+      }
+      const installer = window.HealthHubDesktop?.installDesktopUpdate;
+      if (!installer) {
+        window.open(info.pcZipDownloadUrl, '_blank', 'noopener,noreferrer');
+        return;
+      }
+      setIsInstallingOta(true);
+      setOtaInstallError(null);
+      setOtaProgress({
+        stage: 'downloading',
+        percent: 0,
+        message: `กำลังเตรียมดาวน์โหลด ${info.tagName}...`,
+      });
+      try {
+        await installer({
+          downloadUrl: info.pcZipDownloadUrl,
+          version: info.versionName,
+          fileName: info.pcZipFileName,
+        });
+        showToast(`กำลังติดตั้ง ${info.tagName} และรีสตาร์ทโปรแกรม...`, 'success');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'อัปเดตอัตโนมัติไม่สำเร็จ';
+        setIsInstallingOta(false);
+        setOtaInstallError(msg);
+        showToast(msg, 'error');
+      }
+    },
+    [showToast]
+  );
 
   const applyTelemetryState = useCallback((nextTelemetry: AllTelemetryState) => {
     const periods = extractAvailablePeriods(nextTelemetry);
@@ -1021,6 +1103,69 @@ export function App() {
           </div>
         </header>
 
+        {otaInfo?.isUpdateAvailable && !otaDismissed && (
+          <div className="px-4 md:px-6 pt-3 max-w-6xl w-full mx-auto">
+            <div className="rounded-2xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50/95 dark:bg-emerald-950/70 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <Download className="w-4 h-4 text-emerald-700 dark:text-emerald-300 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-bold text-emerald-900 dark:text-emerald-100 truncate">
+                    มีอัปเดตใหม่ {otaInfo.tagName} พร้อมติดตั้ง (ปัจจุบัน v{HEALTHHUB_DESKTOP_VERSION})
+                  </div>
+                  {(isInstallingOta || otaProgress?.stage === 'downloading' || otaProgress?.stage === 'extracting' || otaProgress?.stage === 'applying') && (
+                    <div className="mt-1 space-y-1">
+                      <div className="text-[11px] text-emerald-800 dark:text-emerald-200 truncate">
+                        {otaProgress?.message || 'กำลังดาวน์โหลด...'}
+                      </div>
+                      <div className="w-full max-w-xs h-1.5 rounded-full bg-emerald-200 dark:bg-emerald-900 overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-600 dark:bg-emerald-400 transition-all duration-150"
+                          style={{ width: `${Math.max(4, Math.min(100, otaProgress?.percent ?? 0))}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                  {otaInstallError && (
+                    <div className="text-[11px] text-rose-700 dark:text-rose-300 mt-0.5 truncate">
+                      {otaInstallError}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {canSelfUpdateDesktop() && otaInfo.pcZipDownloadUrl ? (
+                  <button
+                    type="button"
+                    disabled={isInstallingOta}
+                    onClick={() => void handleInstallDesktopUpdate(otaInfo)}
+                    className="crystal-btn-primary rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                  >
+                    {isInstallingOta ? 'กำลังอัปเดต...' : 'อัปเดตและรีสตาร์ทอัตโนมัติ'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setIsSettingsOpen(true)}
+                    className="crystal-btn-primary rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                  >
+                    เปิดตั้งค่า OTA
+                  </button>
+                )}
+                {!isInstallingOta && (
+                  <button
+                    type="button"
+                    aria-label="ปิดการแจ้งเตือนอัปเดต"
+                    onClick={() => setOtaDismissed(true)}
+                    className="p-1 rounded-lg text-emerald-700 dark:text-emerald-300 hover:bg-emerald-200/60 dark:hover:bg-emerald-900/60 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         <main className="flex-1 p-4 md:p-6 pb-24 md:pb-8 max-w-6xl w-full mx-auto space-y-5">
         {activeView === 'overview' && (
           <OverviewView
@@ -1050,6 +1195,9 @@ export function App() {
         {activeView === 'workout' && (
           <WorkoutView
             workoutData={telemetry.workoutData}
+            sleepData={telemetry.sleepData}
+            nutritionData={telemetry.nutritionData}
+            bodycompData={telemetry.bodycompData}
             filter={workoutFilter}
             onChangeFilter={setWorkoutFilter}
             onGoogleSignIn={() => handleGoogleSignIn()}
@@ -1197,6 +1345,11 @@ export function App() {
         googleAuth={googleAuth}
         isGoogleAuthBusy={isGoogleAuthBusy}
         isSyncing={isSyncing}
+        initialOtaInfo={otaInfo}
+        otaProgress={otaProgress}
+        isInstallingOta={isInstallingOta}
+        otaInstallError={otaInstallError}
+        onInstallDesktopUpdate={(info) => void handleInstallDesktopUpdate(info)}
         onClose={() => setIsSettingsOpen(false)}
         onSave={handleSaveSettings}
         onGoogleSignIn={(clientId) => void handleGoogleSignIn(clientId)}

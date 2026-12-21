@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, AlertCircle, Calendar, ChevronDown, ChevronUp, CloudDownload, FolderOpen, RefreshCw, Upload, X } from 'lucide-react';
-import type { ChartPoint, CurveCritique, CurveSummary, DriveActivityFile } from '../../types/health';
+import type {
+  BodyCompEntry,
+  ChartPoint,
+  CurveCritique,
+  CurveSummary,
+  DriveActivityFile,
+  MealEntry,
+  SleepEntry,
+  WorkoutEntry,
+} from '../../types/health';
 import {
   buildAvailableActivityDates,
+  consolidateDriveActivities,
   extractStravaDateIso,
   extractStravaTimeLabel,
   formatThaiShortDate,
@@ -11,14 +21,21 @@ import {
 import { driveCacheKey, getCurveCacheEntry, hasCurveCacheEntry, putCurveCacheEntry, setCurveCacheCritique } from '../../services/curveCache';
 import {
   downloadDriveActivityFile,
+  downloadDriveTextFile,
   DriveFileNotFoundError,
   DriveFileTooLargeError,
   DriveInsufficientPermissionError,
   DriveOfflineError,
   getHealthSyncFolderName,
   listHealthSyncActivityFiles,
+  listHealthSyncCompanionCsvFiles,
 } from '../../services/driveActivityFiles';
-import type { DriveActivityPage } from '../../services/driveActivityFiles';
+import type { DriveActivityPage, DriveCompanionCsvFile } from '../../services/driveActivityFiles';
+import {
+  buildConcurrentMetricsContext,
+  type CompanionCsvContent,
+  type ConcurrentMetricsContext,
+} from '../../services/healthSyncCompanion';
 import { getActiveGoogleAccessToken } from '../../services/googleDriveAuth';
 import { GoogleAuthExpiredError } from '../../services/googleSheetsDirectSync';
 import { getGeminiApiKey, requestCurveCritique } from '../../services/geminiCurveCoach';
@@ -56,6 +73,11 @@ interface Props {
   /** optional controlled date filter (YYYY-MM-DD) from WorkoutView */
   selectedDateIso?: string | null;
   onSelectDateIso?: (iso: string | null) => void;
+  /** optional telemetry for concurrent same-window analysis */
+  workoutData?: WorkoutEntry[];
+  sleepData?: SleepEntry[];
+  nutritionData?: MealEntry[];
+  bodycompData?: BodyCompEntry[];
 }
 
 interface Loaded {
@@ -82,6 +104,10 @@ export function WorkoutCurvePanel({
   onCacheChanged,
   selectedDateIso,
   onSelectDateIso,
+  workoutData = [],
+  sleepData = [],
+  nutritionData = [],
+  bodycompData = [],
 }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [phase, setPhase] = useState<Phase>('idle');
@@ -89,6 +115,10 @@ export function WorkoutCurvePanel({
   const [authIssue, setAuthIssue] = useState<AuthIssue>(null);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState<DriveActivityPage | null>(null);
+  const [companionCsvFiles, setCompanionCsvFiles] = useState<DriveCompanionCsvFile[]>([]);
+  const [activityFilter, setActivityFilter] = useState<'all' | 'workout' | 'daily_walk'>('all');
+  const [expandedWalkDates, setExpandedWalkDates] = useState<Set<string>>(() => new Set());
+  const [concurrentMetrics, setConcurrentMetrics] = useState<ConcurrentMetricsContext | null>(null);
   const [stravaList, setStravaList] = useState<StravaActivityItem[] | null>(null);
   const [emptyFolder, setEmptyFolder] = useState(false);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -116,9 +146,51 @@ export function WorkoutCurvePanel({
 
   const busy = phase !== 'idle';
 
+  const resolveConcurrentMetrics = useCallback(
+    async (summary: CurveSummary): Promise<ConcurrentMetricsContext> => {
+      const dateIso = extractStravaDateIso(summary.session.startIso) || summary.session.startIso.slice(0, 10);
+      const ym = dateIso.slice(0, 7);
+      const csvContents: CompanionCsvContent[] = [];
+      const token = getActiveGoogleAccessToken();
+      if (token && companionCsvFiles.length > 0) {
+        const candidates = companionCsvFiles
+          .filter(
+            (f) =>
+              f.name.includes(dateIso) ||
+              f.name.includes(ym) ||
+              f.name.includes(dateIso.replace(/-/g, '.')) ||
+              f.name.includes(ym.replace(/-/g, '.')) ||
+              f.modifiedTime.startsWith(dateIso) ||
+              f.modifiedTime.startsWith(ym),
+          )
+          .slice(0, 6);
+        for (const f of candidates) {
+          try {
+            const text = await downloadDriveTextFile(token, f.id, f.sizeBytes);
+            csvContents.push({ fileName: f.name, metricKind: f.metricKind, text });
+          } catch {
+            /* companion CSV download is best-effort */
+          }
+        }
+      }
+      return buildConcurrentMetricsContext({
+        summary,
+        workouts: workoutData,
+        sleepData,
+        nutritionData,
+        bodycompData,
+        companionCsvContent: csvContents,
+      });
+    },
+    [bodycompData, companionCsvFiles, nutritionData, sleepData, workoutData],
+  );
+
   const runCritique = useCallback(
     async (key: string, summary: CurveSummary, force: boolean) => {
       const seq = ++critiqueSeq.current;
+      const concurrent = await resolveConcurrentMetrics(summary);
+      if (seq !== critiqueSeq.current) return;
+      setConcurrentMetrics(concurrent);
       if (!force) {
         const cached = getCurveCacheEntry(key)?.critique ?? null;
         if (cached) {
@@ -127,14 +199,14 @@ export function WorkoutCurvePanel({
         }
       }
       setCritiqueLoading(true);
-      const res = await requestCurveCritique(summary);
+      const res = await requestCurveCritique(summary, { concurrentMetrics: concurrent });
       if (seq !== critiqueSeq.current) return;
       setCritiqueLoading(false);
       setFallbackReason(res.fallbackReason);
       setCurveCacheCritique(key, res.critique);
       setLoaded((l) => (l && l.key === key ? { ...l, critique: res.critique } : l));
     },
-    [],
+    [resolveConcurrentMetrics],
   );
 
   const showLoaded = useCallback(
@@ -263,6 +335,15 @@ export function WorkoutCurvePanel({
       await withDriveToken(seq, async (token) => {
         const res = await listHealthSyncActivityFiles(token, { pageToken });
         if (reqSeqRef.current !== seq) return;
+        if (!pageToken) {
+          void Promise.resolve(listHealthSyncCompanionCsvFiles(token))
+            .then((csvs) => {
+              if (Array.isArray(csvs) && reqSeqRef.current === seq) setCompanionCsvFiles(csvs);
+            })
+            .catch(() => {
+              /* companion CSV discovery is optional */
+            });
+        }
         let combinedFiles = res.files;
         setPage((prev) => {
           combinedFiles = pageToken && prev ? [...prev.files, ...res.files] : res.files;
@@ -434,15 +515,41 @@ export function WorkoutCurvePanel({
   const folderName = getHealthSyncFolderName();
   const summary = loaded?.summary ?? null;
   const warnings = summary && loaded ? visibleWarnings(loaded.warnings, summary.flags) : [];
-  const driveSessions = useMemo(() => groupDriveFilesBySession(page?.files ?? []), [page?.files]);
+  const consolidated = useMemo(
+    () => consolidateDriveActivities(page?.files ?? [], workoutData),
+    [page?.files, workoutData],
+  );
+  const driveSessions = consolidated.allGroups;
   const curveDateBuckets = useMemo(
     () => buildAvailableActivityDates({ driveFiles: page?.files, stravaItems: stravaList ?? undefined }),
     [page?.files, stravaList],
+  );
+  const visibleWorkoutSessions = useMemo(
+    () =>
+      activeDateIso
+        ? consolidated.workouts.filter((s) => s.meta.dateIso === activeDateIso)
+        : consolidated.workouts,
+    [activeDateIso, consolidated.workouts],
+  );
+  const visibleWalkRollups = useMemo(
+    () =>
+      activeDateIso
+        ? consolidated.dailyWalkRollups.filter((r) => r.dateIso === activeDateIso)
+        : consolidated.dailyWalkRollups,
+    [activeDateIso, consolidated.dailyWalkRollups],
   );
   const visibleDriveSessions = useMemo(
     () => (activeDateIso ? driveSessions.filter((s) => s.meta.dateIso === activeDateIso) : driveSessions),
     [activeDateIso, driveSessions],
   );
+  const toggleWalkDate = (dateIso: string) => {
+    setExpandedWalkDates((prev) => {
+      const next = new Set(prev);
+      if (next.has(dateIso)) next.delete(dateIso);
+      else next.add(dateIso);
+      return next;
+    });
+  };
   const visibleStravaItems = useMemo(
     () =>
       activeDateIso && stravaList
@@ -725,9 +832,31 @@ export function WorkoutCurvePanel({
                       </span>
                     )}
                   </div>
-                  <button type="button" onClick={() => void loadList()} disabled={busy} className="crystal-btn-ghost rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-60">
-                    รีเฟรช
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex items-center gap-1" data-testid="drive-category-filter">
+                      {([
+                        ['all', `ทั้งหมด (${visibleDriveSessions.length})`],
+                        ['workout', `ออกกำลังกาย (${visibleWorkoutSessions.length})`],
+                        ['daily_walk', `เดินระหว่างวัน (${visibleWalkRollups.reduce((s, r) => s + r.segmentCount, 0)})`],
+                      ] as const).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => setActivityFilter(id)}
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold cursor-pointer transition ${
+                            activityFilter === id
+                              ? 'bg-emerald-400/20 text-emerald-300 border border-emerald-400/40'
+                              : 'crystal-btn-ghost text-slate-400'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <button type="button" onClick={() => void loadList()} disabled={busy} className="crystal-btn-ghost rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-60">
+                      รีเฟรช
+                    </button>
+                  </div>
                 </div>
                 {visibleDriveSessions.length === 0 ? (
                   <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
@@ -739,76 +868,125 @@ export function WorkoutCurvePanel({
                     </button>
                   </div>
                 ) : (
-                  <ul className="max-h-56 overflow-y-auto divide-y divide-slate-500/10">
-                    {visibleDriveSessions.map((session) => {
-                      const f = session.primary;
-                      const { meta, alternates } = session;
-                      const tooBig = f.sizeBytes !== null && f.sizeBytes > MAX_ACTIVITY_BYTES;
-                      const active = loaded?.key === driveCacheKey(f.id, f.modifiedTime);
-                      const sportBadgeClass =
-                        meta.sportGroup === 'run' || meta.sportGroup === 'cycling'
-                          ? 'bg-emerald-400/15 text-emerald-300'
-                          : meta.sportGroup === 'training'
-                            ? 'bg-amber-400/15 text-amber-300'
-                            : 'bg-slate-400/15 text-slate-300';
-                      return (
-                        <li key={f.id} className="flex items-center gap-1 pr-2">
-                          <button
-                            type="button"
-                            disabled={tooBig}
-                            onClick={() => void pickDriveFile(f)}
-                            className={`flex-1 min-w-0 text-left px-3.5 py-2 flex items-center gap-2 text-xs transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                              active ? 'bg-emerald-500/10 border-l-2 border-emerald-400' : 'hover:bg-slate-500/10'
-                            }`}
-                          >
-                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${sportBadgeClass}`}>
-                              {meta.sportLabelTh}
-                            </span>
-                            {meta.timeLabel && (
-                              <span className="text-[10px] text-slate-400 tabular-nums shrink-0">{meta.timeLabel}</span>
-                            )}
-                            <span className="flex-1 truncate text-slate-100" title={f.name}>
-                              {f.name}
-                            </span>
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${
-                                f.format === 'fit' ? 'bg-sky-400/15 text-sky-300' : 'bg-violet-400/15 text-violet-300'
-                              }`}
-                            >
-                              {f.format.toUpperCase()}
-                              {f.gzipped ? '.gz' : ''}
-                            </span>
-                            <span className="text-[10px] text-slate-400 tabular-nums whitespace-nowrap hidden sm:inline">
-                              {f.modifiedTime ? fmtBangkok(f.modifiedTime) : '—'}
-                            </span>
-                            <span className="text-[10px] text-slate-400 tabular-nums w-14 text-right shrink-0">{fmtBytes(f.sizeBytes)}</span>
-                            {tooBig && <span className="text-[9px] font-bold text-rose-300">&gt;50 MB</span>}
-                            {hasCurveCacheEntry(driveCacheKey(f.id, f.modifiedTime)) && (
-                              <span className="flex items-center gap-1 text-[9px] text-emerald-300 shrink-0">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                                แคชแล้ว
-                              </span>
-                            )}
-                          </button>
-                          {alternates.map((alt) => (
+                  <ul className="max-h-64 overflow-y-auto divide-y divide-slate-500/10">
+                    {activityFilter !== 'daily_walk' &&
+                      visibleWorkoutSessions.map((session) => {
+                        const f = session.primary;
+                        const { meta, alternates } = session;
+                        const tooBig = f.sizeBytes !== null && f.sizeBytes > MAX_ACTIVITY_BYTES;
+                        const active = loaded?.key === driveCacheKey(f.id, f.modifiedTime);
+                        const sportBadgeClass =
+                          meta.sportGroup === 'run' || meta.sportGroup === 'cycling'
+                            ? 'bg-emerald-400/15 text-emerald-300'
+                            : meta.sportGroup === 'training'
+                              ? 'bg-amber-400/15 text-amber-300'
+                              : 'bg-sky-400/15 text-sky-300';
+                        return (
+                          <li key={f.id} className="flex items-center gap-1 pr-2">
                             <button
-                              key={alt.id}
                               type="button"
-                              disabled={alt.sizeBytes !== null && alt.sizeBytes > MAX_ACTIVITY_BYTES}
-                              onClick={() => void pickDriveFile(alt)}
-                              title={`เปิดไฟล์สำรอง ${alt.name}`}
-                              className={`px-1.5 py-1 rounded text-[9px] font-bold cursor-pointer shrink-0 transition ${
-                                loaded?.key === driveCacheKey(alt.id, alt.modifiedTime)
-                                  ? 'bg-violet-400/25 text-violet-200 border border-violet-400/40'
-                                  : 'crystal-btn-ghost text-slate-400'
+                              disabled={tooBig}
+                              onClick={() => void pickDriveFile(f)}
+                              className={`flex-1 min-w-0 text-left px-3.5 py-2 flex items-center gap-2 text-xs transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                active ? 'bg-emerald-500/10 border-l-2 border-emerald-400' : 'hover:bg-slate-500/10'
                               }`}
                             >
-                              {alt.format.toUpperCase()}
+                              <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${sportBadgeClass}`}>
+                                {meta.sportLabelTh}
+                              </span>
+                              {meta.timeLabel && (
+                                <span className="text-[10px] text-slate-400 tabular-nums shrink-0">{meta.timeLabel}</span>
+                              )}
+                              <span className="flex-1 truncate text-slate-100" title={f.name}>
+                                {f.name}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${
+                                  f.format === 'fit' ? 'bg-sky-400/15 text-sky-300' : 'bg-violet-400/15 text-violet-300'
+                                }`}
+                              >
+                                {f.format.toUpperCase()}
+                                {f.gzipped ? '.gz' : ''}
+                              </span>
+                              <span className="text-[10px] text-slate-400 tabular-nums whitespace-nowrap hidden sm:inline">
+                                {f.modifiedTime ? fmtBangkok(f.modifiedTime) : '—'}
+                              </span>
+                              <span className="text-[10px] text-slate-400 tabular-nums w-14 text-right shrink-0">{fmtBytes(f.sizeBytes)}</span>
+                              {tooBig && <span className="text-[9px] font-bold text-rose-300">&gt;50 MB</span>}
+                              {hasCurveCacheEntry(driveCacheKey(f.id, f.modifiedTime)) && (
+                                <span className="flex items-center gap-1 text-[9px] text-emerald-300 shrink-0">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                                  แคชแล้ว
+                                </span>
+                              )}
                             </button>
-                          ))}
-                        </li>
-                      );
-                    })}
+                            {alternates.map((alt) => (
+                              <button
+                                key={alt.id}
+                                type="button"
+                                disabled={alt.sizeBytes !== null && alt.sizeBytes > MAX_ACTIVITY_BYTES}
+                                onClick={() => void pickDriveFile(alt)}
+                                title={`เปิดไฟล์สำรอง ${alt.name}`}
+                                className={`px-1.5 py-1 rounded text-[9px] font-bold cursor-pointer shrink-0 transition ${
+                                  loaded?.key === driveCacheKey(alt.id, alt.modifiedTime)
+                                    ? 'bg-violet-400/25 text-violet-200 border border-violet-400/40'
+                                    : 'crystal-btn-ghost text-slate-400'
+                                }`}
+                              >
+                                {alt.format.toUpperCase()}
+                              </button>
+                            ))}
+                          </li>
+                        );
+                      })}
+                    {activityFilter !== 'workout' &&
+                      visibleWalkRollups.map((rollup) => {
+                        const isOpen = expandedWalkDates.has(rollup.dateIso);
+                        return (
+                          <li key={`walk-rollup-${rollup.dateIso}`} className="bg-slate-500/5" data-testid={`daily-walk-rollup-${rollup.dateIso}`}>
+                            <div className="flex items-center gap-2 px-3.5 py-2 text-xs">
+                              <button
+                                type="button"
+                                onClick={() => toggleWalkDate(rollup.dateIso)}
+                                className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
+                              >
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-400/20 text-slate-300 shrink-0">
+                                  เดินระหว่างวัน
+                                </span>
+                                <span className="text-[11px] font-semibold text-slate-200 tabular-nums">
+                                  {rollup.shortLabel} • รวม {rollup.segmentCount} ช่วง
+                                </span>
+                                <span className="text-[10px] text-slate-400 tabular-nums">{rollup.timeRangeLabel}</span>
+                                <span className="text-[10px] text-slate-400 ml-auto">{isOpen ? '▲ ซ่อนช่วง' : '▼ ดูแต่ละช่วง'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void pickDriveFile(rollup.primaryFile)}
+                                className="px-2 py-0.5 rounded text-[10px] font-semibold crystal-btn-ghost text-sky-300 cursor-pointer shrink-0"
+                              >
+                                เปิดช่วงหลัก
+                              </button>
+                            </div>
+                            {isOpen && (
+                              <ul className="pl-6 pr-2 pb-1.5 divide-y divide-slate-500/10">
+                                {rollup.segments.map((seg) => (
+                                  <li key={seg.primary.id} className="flex items-center gap-2 py-1 text-[11px]">
+                                    <button
+                                      type="button"
+                                      onClick={() => void pickDriveFile(seg.primary)}
+                                      className="flex-1 min-w-0 text-left flex items-center gap-2 hover:text-emerald-300 cursor-pointer"
+                                    >
+                                      <span className="text-slate-400 tabular-nums">{seg.meta.timeLabel || '—'}</span>
+                                      <span className="truncate text-slate-300">{seg.primary.name}</span>
+                                      <span className="text-[10px] text-slate-500 ml-auto">{fmtBytes(seg.primary.sizeBytes)}</span>
+                                    </button>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </li>
+                        );
+                      })}
                   </ul>
                 )}
                 {page.nextPageToken && (
@@ -885,6 +1063,68 @@ export function WorkoutCurvePanel({
                   <WorkoutCurveChart points={loaded.chart} summary={summary} />
                 ) : (
                   <div className="crystal-well rounded-2xl p-4 text-xs text-slate-400">กราฟถูกล้างจากแคชเพื่อประหยัดพื้นที่ โหลดไฟล์นี้อีกครั้งเพื่อดูกราฟ (ตัวชี้วัดด้านล่างยังใช้ได้)</div>
+                )}
+                {concurrentMetrics && (
+                  <div
+                    className="crystal-well rounded-2xl p-3 border border-sky-400/25 space-y-2"
+                    data-testid="concurrent-metrics-card"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-200">
+                        สรุปประเภท &amp; ค่าสุขภาพช่วงเวลาเดียวกัน ({concurrentMetrics.dateIso})
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          concurrentMetrics.activityCategory === 'workout'
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
+                            : 'bg-slate-400/15 text-slate-300 border-slate-400/30'
+                        }`}
+                      >
+                        {concurrentMetrics.activityCategory === 'workout'
+                          ? 'ออกกำลังกาย (Workout)'
+                          : 'เดินระหว่างวัน (Daily Walk)'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2 text-[11px] text-slate-300 tabular-nums">
+                      {concurrentMetrics.matchedSheetWorkout && (
+                        <span className="px-2 py-1 rounded-lg bg-sky-500/10 border border-sky-400/20">
+                          Sheet: {concurrentMetrics.matchedSheetWorkout.calories} kcal
+                          {concurrentMetrics.matchedSheetWorkout.trainingEffect ? ` • TE ${concurrentMetrics.matchedSheetWorkout.trainingEffect}` : ''}
+                          {concurrentMetrics.matchedSheetWorkout.recoveryHrs ? ` • ฟื้น ${concurrentMetrics.matchedSheetWorkout.recoveryHrs}h` : ''}
+                          {concurrentMetrics.matchedSheetWorkout.powerW ? ` • ${concurrentMetrics.matchedSheetWorkout.powerW}W` : ''}
+                          {concurrentMetrics.matchedSheetWorkout.gctMs ? ` • GCT ${concurrentMetrics.matchedSheetWorkout.gctMs}ms` : ''}
+                        </span>
+                      )}
+                      {concurrentMetrics.driveCompanion && (
+                        <span className="px-2 py-1 rounded-lg bg-emerald-500/10 border border-emerald-400/20">
+                          Health Sync CSV:
+                          {concurrentMetrics.driveCompanion.windowAvgHr !== null ? ` HR ${concurrentMetrics.driveCompanion.windowAvgHr}/${concurrentMetrics.driveCompanion.windowMaxHr ?? '—'}` : ''}
+                          {concurrentMetrics.driveCompanion.windowAvgSpo2 !== null ? ` • SpO2 ${concurrentMetrics.driveCompanion.windowAvgSpo2}%` : ''}
+                          {concurrentMetrics.driveCompanion.windowAvgStress !== null ? ` • Stress ${concurrentMetrics.driveCompanion.windowAvgStress}` : ''}
+                          {concurrentMetrics.driveCompanion.windowSteps !== null ? ` • ช่วงนี้ ${concurrentMetrics.driveCompanion.windowSteps.toLocaleString('en-US')} ก้าว` : ''}
+                          {concurrentMetrics.driveCompanion.dailyTotalSteps !== null ? ` • ทั้งวัน ${concurrentMetrics.driveCompanion.dailyTotalSteps.toLocaleString('en-US')} ก้าว` : ''}
+                        </span>
+                      )}
+                      {concurrentMetrics.sameDaySleep && (
+                        <span className="px-2 py-1 rounded-lg bg-violet-500/10 border border-violet-400/20">
+                          การนอน: {concurrentMetrics.sameDaySleep.totalSleep}
+                          {concurrentMetrics.sameDaySleep.score > 0 ? ` (${concurrentMetrics.sameDaySleep.score})` : ''}
+                          {concurrentMetrics.sameDaySleep.avgHrv > 0 ? ` • HRV ${concurrentMetrics.sameDaySleep.avgHrv}ms` : ''}
+                        </span>
+                      )}
+                      {concurrentMetrics.sameDayNutrition && (
+                        <span className="px-2 py-1 rounded-lg bg-amber-500/10 border border-amber-400/20">
+                          โภชนาการ: {concurrentMetrics.sameDayNutrition.intakeKcal} kcal • P {concurrentMetrics.sameDayNutrition.proteinG}g
+                        </span>
+                      )}
+                      {concurrentMetrics.latestBodyComp && (
+                        <span className="px-2 py-1 rounded-lg bg-slate-500/15 border border-slate-400/20">
+                          น้ำหนัก: {concurrentMetrics.latestBodyComp.weightKg} kg
+                          {concurrentMetrics.latestBodyComp.bodyFatPct > 0 ? ` (${concurrentMetrics.latestBodyComp.bodyFatPct}%)` : ''}
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 )}
                 <WorkoutCurveBadges summary={summary} />
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">

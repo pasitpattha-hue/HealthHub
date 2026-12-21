@@ -194,3 +194,86 @@ export async function downloadDriveActivityFile(token: string, file: DriveActivi
   if (buf.length > MAX_ACTIVITY_DOWNLOAD_BYTES) throw new DriveFileTooLargeError();
   return buf;
 }
+
+export type CompanionCsvMetricKind =
+  | 'hr'
+  | 'steps'
+  | 'spo2'
+  | 'stress'
+  | 'calories'
+  | 'sleep'
+  | 'weight'
+  | 'activity';
+
+export interface DriveCompanionCsvFile {
+  id: string;
+  name: string;
+  sizeBytes: number | null;
+  modifiedTime: string;
+  metricKind: CompanionCsvMetricKind;
+}
+
+export const MAX_COMPANION_CSV_BYTES = 5 * 1024 * 1024;
+
+export function classifyCompanionCsvKind(name: string): CompanionCsvMetricKind | null {
+  const n = name.toLowerCase();
+  if (!n.endsWith('.csv')) return null;
+  if (/heart|hr_|bpm|pulse/.test(n)) return 'hr';
+  if (/step/.test(n)) return 'steps';
+  if (/oxygen|spo2/.test(n)) return 'spo2';
+  if (/stress/.test(n)) return 'stress';
+  if (/calor|energy/.test(n)) return 'calories';
+  if (/sleep/.test(n)) return 'sleep';
+  if (/weight|body/.test(n)) return 'weight';
+  if (/activit|workout|health sync/.test(n)) return 'activity';
+  return null;
+}
+
+export async function listHealthSyncCompanionCsvFiles(
+  token: string,
+  opts: DriveRequestOptions = {},
+): Promise<DriveCompanionCsvFile[]> {
+  const q =
+    "trashed = false and name contains '.csv' and (" +
+    "name contains 'Heart' or name contains 'Steps' or name contains 'Oxygen' or " +
+    "name contains 'SpO2' or name contains 'Stress' or name contains 'Sleep' or " +
+    "name contains 'Calories' or name contains 'Weight' or name contains 'Activity' or " +
+    "name contains 'Health Sync')";
+  const params = new URLSearchParams({
+    q,
+    spaces: 'drive',
+    orderBy: 'modifiedTime desc',
+    pageSize: '40',
+    fields: 'files(id,name,size,modifiedTime)',
+  });
+  const res = await driveFetch(`${DRIVE_FILES}?${params.toString()}`, token, opts);
+  const json = (await res.json()) as {
+    files?: { id: string; name: string; size?: string; modifiedTime?: string }[];
+  };
+  const out: DriveCompanionCsvFile[] = [];
+  for (const f of json.files ?? []) {
+    const metricKind = classifyCompanionCsvKind(f.name);
+    if (!metricKind) continue;
+    out.push({
+      id: f.id,
+      name: f.name,
+      sizeBytes: f.size !== undefined && Number.isFinite(Number(f.size)) ? Number(f.size) : null,
+      modifiedTime: f.modifiedTime ?? '',
+      metricKind,
+    });
+  }
+  return out;
+}
+
+export async function downloadDriveTextFile(
+  token: string,
+  fileId: string,
+  declaredSizeBytes: number | null = null,
+  opts: DriveRequestOptions = {},
+): Promise<string> {
+  if (declaredSizeBytes !== null && declaredSizeBytes > MAX_COMPANION_CSV_BYTES) {
+    throw new Error('ไฟล์ CSV ใหญ่เกิน 5 MB');
+  }
+  const res = await driveFetch(`${DRIVE_FILES}/${encodeURIComponent(fileId)}?alt=media`, token, opts);
+  return await res.text();
+}

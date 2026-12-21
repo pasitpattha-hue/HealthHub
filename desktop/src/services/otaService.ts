@@ -1,8 +1,42 @@
-export const HEALTHHUB_DESKTOP_VERSION = '7.4.4';
+export const HEALTHHUB_DESKTOP_VERSION = '7.5.0';
 export const HEALTHHUB_GITHUB_RELEASES_API =
   'https://api.github.com/repos/pasitpattha-hue/HealthHub/releases/latest';
 export const HEALTHHUB_GITHUB_RELEASES_URL =
   'https://github.com/pasitpattha-hue/HealthHub/releases';
+
+export type DesktopOtaStage = 'idle' | 'downloading' | 'extracting' | 'applying' | 'error';
+
+export interface DesktopOtaProgress {
+  stage: DesktopOtaStage;
+  percent: number;
+  message: string;
+  receivedBytes?: number;
+  totalBytes?: number;
+}
+
+const DESKTOP_OTA_DOWNLOAD_PREFIX = '/pasitpattha-hue/HealthHub/releases/download/';
+
+export function isAllowedDesktopOtaZipUrl(rawUrl: string): boolean {
+  if (!rawUrl || !rawUrl.trim()) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  if (parsed.hostname.toLowerCase() !== 'github.com') return false;
+  if (!parsed.pathname.startsWith(DESKTOP_OTA_DOWNLOAD_PREFIX)) return false;
+  if (parsed.pathname.includes('..')) return false;
+  return parsed.pathname.toLowerCase().endsWith('.zip');
+}
+
+export function canSelfUpdateDesktop(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.HealthHubDesktop?.installDesktopUpdate === 'function'
+  );
+}
 
 export interface DesktopOtaReleaseInfo {
   tagName: string;

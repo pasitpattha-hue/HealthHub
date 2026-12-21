@@ -17,6 +17,7 @@ import { WorkoutCurvePanel } from './WorkoutCurvePanel';
 const mockGetToken = vi.fn<() => string | null>();
 const mockListDrive = vi.fn();
 const mockDownloadDrive = vi.fn();
+const mockListCompanion = vi.fn().mockResolvedValue([]);
 
 vi.mock('../../services/googleDriveAuth', () => ({
   getActiveGoogleAccessToken: () => mockGetToken(),
@@ -28,6 +29,7 @@ vi.mock('../../services/driveActivityFiles', async (importOriginal) => {
     ...actual,
     listHealthSyncActivityFiles: (...args: unknown[]) => mockListDrive(...args),
     downloadDriveActivityFile: (...args: unknown[]) => mockDownloadDrive(...args),
+    listHealthSyncCompanionCsvFiles: (...args: unknown[]) => mockListCompanion(...args),
   };
 });
 
@@ -223,5 +225,31 @@ describe('WorkoutCurvePanel interactive Drive sync & abort regressions (BUG-1B-0
     });
     expect(host!.textContent).toContain('2026.12.14 16.34-RUNNING.fit');
     expect(host!.textContent).not.toContain('2026.12.17 20.06-TRAINING.fit');
+  });
+
+  it('consolidates daily walk segments into one expandable rollup card separate from workouts', async () => {
+    const files: DriveActivityFile[] = [
+      { id: 'r1', name: '2026.12.18 06.30-RUNNING.fit', mimeType: 'application/octet-stream', sizeBytes: 24000, modifiedTime: '2026-12-18T00:00:00Z', format: 'fit', gzipped: false },
+      { id: 'w1', name: '2026.12.18 08.15-WALKING.tcx', mimeType: 'application/xml', sizeBytes: 12000, modifiedTime: '2026-12-18T01:20:00Z', format: 'tcx', gzipped: false },
+      { id: 'w2', name: '2026.12.18 17.50-WALKING.fit', mimeType: 'application/octet-stream', sizeBytes: 8000, modifiedTime: '2026-12-18T11:00:00Z', format: 'fit', gzipped: false },
+    ];
+    mockGetToken.mockReturnValue('valid-token');
+    mockListDrive.mockResolvedValue({ files, nextPageToken: null, searchedWholeDrive: false });
+
+    await act(async () => {
+      root!.render(<WorkoutCurvePanel />);
+    });
+
+    const syncBtn = Array.from(host!.querySelectorAll('button')).find((b) => b.textContent?.includes('Sync .fit/.tcx จาก Drive'))!;
+    await act(async () => {
+      syncBtn.click();
+    });
+
+    expect(host!.textContent).toContain('ออกกำลังกาย (1)');
+    expect(host!.textContent).toContain('เดินระหว่างวัน (2)');
+    const rollup = host!.querySelector('[data-testid="daily-walk-rollup-2026-12-18"]');
+    expect(rollup).not.toBeNull();
+    expect(rollup?.textContent).toContain('รวม 2 ช่วง');
+    expect(rollup?.textContent).toContain('08:15 – 17:50');
   });
 });

@@ -53,7 +53,9 @@ import com.example.data.health.DriveActivityFile
 import com.example.data.health.MetricStatus
 import com.example.data.health.TerrainBucket
 import com.example.data.remote.StravaActivityItem
+import com.example.domain.curve.ActivityCategory
 import com.example.domain.curve.ActivityDateGrouping
+import com.example.domain.curve.ConcurrentMetricsContext
 import com.example.ui.components.CrystalButton
 import com.example.ui.components.CrystalCard
 import com.example.ui.components.CrystalPill
@@ -137,7 +139,18 @@ internal fun WorkoutCurveLabCard(
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onPickLocalUri(uri, null)
     }
-    val driveSessions = remember(state.files) { ActivityDateGrouping.groupDriveSessions(state.files) }
+    val consolidated = remember(state.files) { ActivityDateGrouping.consolidateDriveActivities(state.files) }
+    val driveSessions = consolidated.allGroups
+    var categoryFilter by remember { mutableStateOf("all") }
+    var expandedWalkDates by remember { mutableStateOf(setOf<String>()) }
+    val filteredWorkouts = remember(consolidated.workouts, selectedDateIso) {
+        val d = selectedDateIso
+        if (d == null) consolidated.workouts else consolidated.workouts.filter { it.meta.dateIso == d }
+    }
+    val filteredWalkRollups = remember(consolidated.dailyWalkRollups, selectedDateIso) {
+        val d = selectedDateIso
+        if (d == null) consolidated.dailyWalkRollups else consolidated.dailyWalkRollups.filter { it.dateIso == d }
+    }
     val filteredDriveSessions = remember(driveSessions, selectedDateIso) {
         val d = selectedDateIso
         if (d == null) driveSessions else driveSessions.filter { it.meta.dateIso == d }
@@ -318,6 +331,34 @@ internal fun WorkoutCurveLabCard(
                         )
                     }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "all" to tr("ทั้งหมด (${filteredDriveSessions.size})", "All (${filteredDriveSessions.size})"),
+                        "workout" to tr("ออกกำลังกาย (${filteredWorkouts.size})", "Workouts (${filteredWorkouts.size})"),
+                        "daily_walk" to tr("เดินระหว่างวัน (${filteredWalkRollups.sumOf { it.segmentCount }})", "Walks (${filteredWalkRollups.sumOf { it.segmentCount }})")
+                    ).forEach { (id, label) ->
+                        val active = categoryFilter == id
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) EmeraldMist.copy(alpha = 0.2f) else CrystalDivider.copy(alpha = 0.4f))
+                                .border(1.dp, if (active) EmeraldMist else CrystalDivider, RoundedCornerShape(10.dp))
+                                .clickable { categoryFilter = id }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (active) EmeraldMist else TextSecondary,
+                                fontFamily = OutfitBodyFamily,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
+                }
                 if (filteredDriveSessions.isEmpty()) {
                     Text(
                         text = tr(
@@ -330,66 +371,132 @@ internal fun WorkoutCurveLabCard(
                     )
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        filteredDriveSessions.take(12).forEach { session ->
-                            val f = session.primary
-                            val meta = session.meta
-                            val selected = f.id == state.selectedFileId
-                            val sportAccent = when (meta.priority) {
-                                0 -> EmeraldMist
-                                1 -> WarmChampagne
-                                else -> CrystalTeal
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (selected) CrystalIce.copy(alpha = 0.2f) else CrystalDivider.copy(alpha = 0.45f))
-                                    .border(1.dp, if (selected) CrystalIce else CrystalDivider, RoundedCornerShape(14.dp))
-                                    .clickable { onSelectFile(f) }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                CrystalPill(
-                                    text = tr(meta.sportLabelTh, meta.sportLabelEn),
-                                    accentColor = sportAccent
-                                )
-                                if (meta.timeLabel.isNotBlank()) {
-                                    Text(
-                                        text = meta.timeLabel,
-                                        color = TextTertiary,
-                                        fontFamily = OutfitBodyFamily,
-                                        fontSize = 11.sp
-                                    )
+                        if (categoryFilter != "daily_walk") {
+                            filteredWorkouts.take(12).forEach { session ->
+                                val f = session.primary
+                                val meta = session.meta
+                                val selected = f.id == state.selectedFileId
+                                val sportAccent = when (meta.priority) {
+                                    0 -> EmeraldMist
+                                    1 -> WarmChampagne
+                                    else -> CrystalTeal
                                 }
-                                Text(
-                                    text = f.name,
-                                    color = if (selected) TextPrimary else TextSecondary,
-                                    fontFamily = OutfitBodyFamily,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                CrystalPill(
-                                    text = f.format.name + if (f.gzipped) ".GZ" else "",
-                                    accentColor = CrystalIce
-                                )
-                                session.alternates.firstOrNull()?.let { alt ->
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(CrystalDivider.copy(alpha = 0.65f))
-                                            .clickable { onSelectFile(alt) }
-                                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                                    ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (selected) CrystalIce.copy(alpha = 0.2f) else CrystalDivider.copy(alpha = 0.45f))
+                                        .border(1.dp, if (selected) CrystalIce else CrystalDivider, RoundedCornerShape(14.dp))
+                                        .clickable { onSelectFile(f) }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CrystalPill(
+                                        text = tr(meta.sportLabelTh, meta.sportLabelEn),
+                                        accentColor = sportAccent
+                                    )
+                                    if (meta.timeLabel.isNotBlank()) {
                                         Text(
-                                            text = alt.format.name,
-                                            color = TextSecondary,
+                                            text = meta.timeLabel,
+                                            color = TextTertiary,
                                             fontFamily = OutfitBodyFamily,
-                                            fontSize = 10.sp
+                                            fontSize = 11.sp
                                         )
+                                    }
+                                    Text(
+                                        text = f.name,
+                                        color = if (selected) TextPrimary else TextSecondary,
+                                        fontFamily = OutfitBodyFamily,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    CrystalPill(
+                                        text = f.format.name + if (f.gzipped) ".GZ" else "",
+                                        accentColor = CrystalIce
+                                    )
+                                    session.alternates.firstOrNull()?.let { alt ->
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(CrystalDivider.copy(alpha = 0.65f))
+                                                .clickable { onSelectFile(alt) }
+                                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = alt.format.name,
+                                                color = TextSecondary,
+                                                fontFamily = OutfitBodyFamily,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (categoryFilter != "workout") {
+                            filteredWalkRollups.take(10).forEach { rollup ->
+                                val isOpen = rollup.dateIso in expandedWalkDates
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(CrystalDivider.copy(alpha = 0.35f))
+                                        .border(1.dp, CrystalDivider, RoundedCornerShape(14.dp))
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clickable {
+                                                    expandedWalkDates = if (isOpen) expandedWalkDates - rollup.dateIso else expandedWalkDates + rollup.dateIso
+                                                },
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            CrystalPill(text = tr("เดินระหว่างวัน", "Daily Walk"), accentColor = CrystalTeal)
+                                            Text(
+                                                text = "${rollup.shortLabel} • ${rollup.segmentCount} ช่วง (${rollup.timeRangeLabel})",
+                                                color = TextSecondary,
+                                                fontFamily = OutfitBodyFamily,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Text(
+                                            text = tr("เปิด", "Open"),
+                                            color = CrystalIce,
+                                            fontFamily = ChillaxRoundedDisplayFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier
+                                                .clickable { onSelectFile(rollup.primaryFile) }
+                                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    if (isOpen) {
+                                        rollup.segments.forEach { seg ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { onSelectFile(seg.primary) }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(seg.meta.timeLabel, color = TextTertiary, fontFamily = OutfitBodyFamily, fontSize = 11.sp)
+                                                Text(seg.primary.name, color = TextSecondary, fontFamily = OutfitBodyFamily, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -401,6 +508,9 @@ internal fun WorkoutCurveLabCard(
             val summary = state.summary
             if (summary != null) {
                 CurveChartSection(state.chart, summary)
+                state.concurrentMetrics?.let { ctx ->
+                    ConcurrentMetricsSummaryCard(ctx)
+                }
                 CurveBadgesRow(summary)
                 Text(
                     text = tr(
@@ -692,6 +802,64 @@ private fun SeriesChip(label: String, color: Color, on: Boolean, modifier: Modif
 // ------------------------------------------------------------------------------------------------
 // Badges
 // ------------------------------------------------------------------------------------------------
+
+@Composable
+private fun ConcurrentMetricsSummaryCard(ctx: ConcurrentMetricsContext) {
+    val isWorkout = ctx.activityCategory == ActivityCategory.WORKOUT
+    CrystalSurfaceWell(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp, accentColor = if (isWorkout) EmeraldMist else CrystalTeal) {
+        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = tr("ประเภท & ค่าสุขภาพช่วงเวลาเดียวกัน (${ctx.dateIso})", "Type & Concurrent Metrics (${ctx.dateIso})"),
+                    color = TextPrimary,
+                    fontFamily = ChillaxRoundedDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp
+                )
+                CrystalPill(
+                    text = if (isWorkout) tr("ออกกำลังกาย", "Workout") else tr("เดินระหว่างวัน", "Daily Walk"),
+                    accentColor = if (isWorkout) EmeraldMist else CrystalTeal
+                )
+            }
+            val lines = buildList {
+                ctx.matchedSheetWorkout?.let { w ->
+                    add("Sheet: ${w.calories} kcal" + (if (w.avgHr > 0) " • HR ${w.avgHr}" else "") + (if (w.gctMs > 0) " • GCT ${w.gctMs}ms" else ""))
+                }
+                ctx.driveCompanion?.let { d ->
+                    val parts = buildList {
+                        d.windowAvgHr?.let { add("HR $it/${d.windowMaxHr ?: "—"}") }
+                        d.windowAvgSpo2?.let { add("SpO2 $it%") }
+                        d.windowAvgStress?.let { add("Stress $it") }
+                        d.windowSteps?.let { add("ช่วงนี้ $it ก้าว") }
+                        d.dailyTotalSteps?.let { add("ทั้งวัน $it ก้าว") }
+                    }
+                    if (parts.isNotEmpty()) add("Health Sync CSV: ${parts.joinToString(" • ")}")
+                }
+                ctx.sameDaySleep?.let { s ->
+                    add(tr("การนอน: ${s.durationHours}h", "Sleep: ${s.durationHours}h") + (if (s.score > 0) " (${s.score})" else "") + (if (s.avgHrvMs > 0) " • HRV ${s.avgHrvMs}ms" else ""))
+                }
+                ctx.sameDayNutrition?.let { n ->
+                    add(tr("โภชนาการ: ${n.intakeKcal} kcal • P ${n.proteinG}g", "Nutrition: ${n.intakeKcal} kcal • P ${n.proteinG}g"))
+                }
+                ctx.latestBodyComp?.let { b ->
+                    add(tr("น้ำหนัก: ${b.weightKg} kg (${b.bodyFatPct}%)", "Weight: ${b.weightKg} kg (${b.bodyFatPct}%)"))
+                }
+            }
+            if (lines.isEmpty()) {
+                Text(
+                    text = tr("ไม่พบค่าสุขภาพเสริมในช่วงเวลาเดียวกัน", "No concurrent companion metrics found"),
+                    color = TextTertiary,
+                    fontFamily = OutfitBodyFamily,
+                    fontSize = 10.sp
+                )
+            } else {
+                lines.forEach { line ->
+                    Text(text = "• $line", color = TextSecondary, fontFamily = OutfitBodyFamily, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun CurveBadgesRow(s: CurveSummary) {

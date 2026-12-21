@@ -49,7 +49,8 @@ object CurveHeuristicCoach {
     fun critique(
         s: CurveSummary,
         language: AppLanguage = AppLanguage.TH,
-        createdAtIso: String = Instant.now().toString()
+        createdAtIso: String = Instant.now().toString(),
+        concurrentMetrics: ConcurrentMetricsContext? = null
     ): CurveCritique {
         val th = language == AppLanguage.TH
         fun t(thText: String, enText: String) = if (th) thText else enText
@@ -58,9 +59,10 @@ object CurveHeuristicCoach {
         val flags = s.flags.toSet()
         val km = sess.distM?.let { String.format(Locale.US, "%.2f", it / 1000.0) }
         val mins = floor(sess.movingSec / 60.0 + 0.5).toInt()
+        val isDailyWalk = concurrentMetrics?.activityCategory == ActivityCategory.DAILY_WALK
 
         val headline = buildString {
-            append(sportName(sess.sport.wire, th))
+            append(if (isDailyWalk) t("เดินระหว่างวัน", "Daily walk") else sportName(sess.sport.wire, th))
             if (km != null) append(t(" $km กม.", " $km km"))
             append(t(" ใน $mins นาที", " in $mins min"))
             if (sess.avgPace != null) append(t(" เพซเฉลี่ย ${fmtPace(sess.avgPace)} /กม.", ", avg pace ${fmtPace(sess.avgPace)} /km"))
@@ -152,9 +154,31 @@ object CurveHeuristicCoach {
         } else {
             f.add(t("การฟื้นตัวของ HR ประเมินไม่ได้", "HR recovery unavailable"))
         }
-        val fatigue = f.joinToString(" | ") + t(
-            ". (ผลนี้เป็นข้อมูลประกอบการฝึก ไม่ใช่คำแนะนำทางการแพทย์)",
-            ". (Training information only, not medical advice)"
+        val ctxNote = concurrentMetrics?.let { ctx ->
+            val bits = mutableListOf<String>()
+            ctx.sameDaySleep?.takeIf { it.score > 0 || it.avgHrvMs > 0 }?.let { sl ->
+                val sPart = buildString {
+                    if (sl.score > 0) append(t("คะแนน ${sl.score}", "score ${sl.score}"))
+                    if (sl.avgHrvMs > 0) {
+                        if (isNotEmpty()) append(" ")
+                        append("HRV ${sl.avgHrvMs}ms")
+                    }
+                }
+                bits.add(t("การนอนวันเดียวกัน $sPart", "Same-day sleep $sPart"))
+            }
+            ctx.driveCompanion?.let { dc ->
+                dc.windowAvgSpo2?.let { bits.add("SpO2 $it%") }
+                dc.windowAvgStress?.let { bits.add("Stress $it") }
+                dc.dailyTotalSteps?.let { bits.add(t("ก้าวทั้งวัน $it", "Daily steps $it")) }
+            }
+            ctx.sameDayNutrition?.takeIf { it.intakeKcal > 0 }?.let { nut ->
+                bits.add(t("โภชนาการ ${nut.intakeKcal} kcal (P ${nut.proteinG}g)", "Nutrition ${nut.intakeKcal} kcal (P ${nut.proteinG}g)"))
+            }
+            if (bits.isEmpty()) "" else t(" ค่าสุขภาพร่วม: ", " Concurrent context: ") + bits.joinToString(" • ") + "."
+        }.orEmpty()
+        val fatigue = f.joinToString(" | ") + "." + ctxNote + t(
+            " (ผลนี้เป็นข้อมูลประกอบการฝึก ไม่ใช่คำแนะนำทางการแพทย์)",
+            " (Training information only, not medical advice)"
         )
 
         // recommendations (fixed order, first 3)

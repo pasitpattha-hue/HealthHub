@@ -46,7 +46,11 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -153,7 +157,7 @@ fun SettingsDialog(
     var geminiModelInput by remember(currentGeminiModel) {
         mutableStateOf(GeminiService.normalizeModelId(currentGeminiModel))
     }
-    var modelSearchQuery by remember { mutableStateOf("") }
+    var modelDropdownExpanded by remember { mutableStateOf(false) }
     var showApiKey by remember { mutableStateOf(false) }
     val initialStrava = remember { StravaCurveClient.readCredentials(context) }
     var stravaClientIdInput by remember { mutableStateOf(initialStrava.clientId) }
@@ -677,12 +681,8 @@ fun SettingsDialog(
                         ) + availableGeminiModels
                     }
                 }
-                val filteredModelOptions = remember(modelOptions, modelSearchQuery) {
-                    val q = modelSearchQuery.trim()
-                    if (q.isBlank()) modelOptions
-                    else modelOptions.filter {
-                        it.id.contains(q, ignoreCase = true) || it.label.contains(q, ignoreCase = true)
-                    }
+                val selectedModelOption = remember(modelOptions, geminiModelInput) {
+                    modelOptions.firstOrNull { it.id == geminiModelInput } ?: modelOptions.first()
                 }
                 CrystalSurfaceWell(
                     modifier = Modifier.fillMaxWidth(),
@@ -710,7 +710,7 @@ fun SettingsDialog(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = tr("AI Coach / เลือกโมเดล Gemini สด", "AI Coach / Live Gemini Models"),
+                                    text = tr("AI Coach / เลือกโมเดล Gemini 4", "AI Coach / Gemini 4 Models"),
                                     color = TextPrimary,
                                     fontFamily = ChillaxRoundedDisplayFamily,
                                     fontWeight = FontWeight.Bold,
@@ -728,89 +728,100 @@ fun SettingsDialog(
                             )
                         }
 
-                        if (modelOptions.size > 6) {
+                        ExposedDropdownMenuBox(
+                            expanded = modelDropdownExpanded,
+                            onExpandedChange = { modelDropdownExpanded = !modelDropdownExpanded },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             OutlinedTextField(
-                                value = modelSearchQuery,
-                                onValueChange = { modelSearchQuery = it },
-                                placeholder = { Text(tr("ค้นหาชื่อโมเดล (เช่น 2.5, pro, flash)...", "Filter models..."), color = TextTertiary, fontSize = 12.sp) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Search,
-                                        contentDescription = null,
-                                        tint = TextSecondary,
-                                        modifier = Modifier.size(18.dp)
+                                value = "${selectedModelOption.label} (${selectedModelOption.id})",
+                                onValueChange = {},
+                                readOnly = true,
+                                singleLine = true,
+                                label = {
+                                    Text(
+                                        tr("โมเดล Gemini ที่ใช้งาน", "Active Gemini Model"),
+                                        color = TextSecondary,
+                                        fontSize = 11.sp
                                     )
                                 },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
+                                trailingIcon = {
+                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = modelDropdownExpanded)
+                                },
+                                modifier = Modifier
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                    .fillMaxWidth()
+                                    .testTag("settings_ai_model_dropdown"),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = fieldColors
                             )
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 260.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            filteredModelOptions.forEach { option ->
-                                val isSelected = geminiModelInput == option.id
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = 50.dp)
-                                        .clickable { geminiModelInput = option.id }
-                                        .testTag("settings_ai_model_${option.id}"),
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (isSelected) EmeraldMist.copy(alpha = 0.14f) else CrystalGlassWell,
-                                    border = BorderStroke(
-                                        width = if (isSelected) 1.5.dp else 1.dp,
-                                        color = if (isSelected) EmeraldMist else SpecularBorder
+                            ExposedDropdownMenu(
+                                expanded = modelDropdownExpanded,
+                                onDismissRequest = { modelDropdownExpanded = false },
+                                modifier = Modifier.heightIn(max = 320.dp)
+                            ) {
+                                modelOptions.forEach { option ->
+                                    val isSelected = geminiModelInput == option.id
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = option.label,
+                                                        color = if (isSelected) EmeraldMist else TextPrimary,
+                                                        fontFamily = OutfitBodyFamily,
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                        fontSize = 13.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = option.id,
+                                                        color = TextTertiary,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontSize = 10.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                CrystalPill(
+                                                    text = tr(option.badgeTh, option.badgeEn),
+                                                    accentColor = if (option.id.startsWith("gemini-4") || option.id == GeminiService.DEFAULT_GEMINI_MODEL) EmeraldMist else CrystalIce
+                                                )
+                                                if (isSelected) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.CheckCircle,
+                                                        contentDescription = null,
+                                                        tint = EmeraldMist,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onClick = {
+                                            geminiModelInput = option.id
+                                            modelDropdownExpanded = false
+                                        },
+                                        modifier = Modifier.testTag("settings_ai_model_${option.id}")
                                     )
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text(
-                                                text = option.label,
-                                                color = if (isSelected) EmeraldMist else TextPrimary,
-                                                fontFamily = OutfitBodyFamily,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 12.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = option.id,
-                                                color = TextTertiary,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 10.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        CrystalPill(
-                                            text = tr(option.badgeTh, option.badgeEn),
-                                            accentColor = if (option.id == GeminiService.DEFAULT_GEMINI_MODEL) EmeraldMist else CrystalIce
-                                        )
-                                        if (isSelected) {
-                                            Icon(
-                                                imageVector = Icons.Filled.CheckCircle,
-                                                contentDescription = null,
-                                                tint = EmeraldMist,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
                                 }
                             }
+                        }
+
+                        val activeDesc = tr(selectedModelOption.descTh, selectedModelOption.descEn)
+                        if (activeDesc.isNotBlank()) {
+                            Text(
+                                text = activeDesc,
+                                color = TextSecondary,
+                                fontFamily = OutfitBodyFamily,
+                                fontSize = 11.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
                         if (!aiConnectionStatus.isNullOrBlank()) {
@@ -1055,7 +1066,7 @@ fun SettingsDialog(
                                         placeholder = {
                                             Text(
                                                 if (hasBuiltInGeminiKey) tr("ใช้ Key จาก .env อัตโนมัติ", "Using built-in .env key")
-                                                else "AIza...",
+                                                else "AIza... หรือ AQ....",
                                                 color = TextTertiary,
                                                 fontSize = 12.sp
                                             )

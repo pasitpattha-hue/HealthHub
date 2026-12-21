@@ -3,6 +3,7 @@ import type { DriveActivityFile, WorkoutEntry } from '../types/health';
 import type { StravaActivityItem } from '../services/stravaService';
 import {
   buildAvailableActivityDates,
+  consolidateDriveActivities,
   extractDriveFileMeta,
   extractStravaDateIso,
   extractStravaTimeLabel,
@@ -87,5 +88,24 @@ describe('activityDateIndex', () => {
     expect(formatThaiShortDate('2026-12-15')).toBe('15 ธ.ค.');
     expect(extractStravaDateIso('2026-12-16T18:30:00Z')).toBe('2026-12-17');
     expect(extractStravaTimeLabel('2026-12-16T18:30:00Z')).toBe('01:30');
+  });
+
+  it('merges ±5 min jitter exports of compatible sports and rolls up daily walks into 1 card per date', () => {
+    const feed = consolidateDriveActivities([
+      driveFile('r1', '2026.12.18 06.30-RUNNING.fit', 'fit'),
+      driveFile('r2', '2026.12.18 06.34-ACTIVITY.tcx', 'tcx'),
+      driveFile('w1', '2026.12.18 08.15-WALKING.tcx', 'tcx'),
+      driveFile('w2', '2026.12.18 12.20-WALKING.tcx', 'tcx'),
+      driveFile('w3', '2026.12.18 17.50-WALKING.fit', 'fit'),
+    ]);
+
+    expect(feed.workouts).toHaveLength(1);
+    expect(feed.workouts[0].primary.id).toBe('r1');
+    expect(feed.workouts[0].alternates.map((a) => a.id)).toEqual(['r2']);
+    expect(feed.workouts[0].meta.category).toBe('workout');
+
+    expect(feed.dailyWalkRollups).toHaveLength(1);
+    expect(feed.dailyWalkRollups[0].segmentCount).toBe(3);
+    expect(feed.dailyWalkRollups[0].timeRangeLabel).toBe('08:15 – 17:50');
   });
 });

@@ -64,6 +64,21 @@ declare global {
       readPrivateAuth?: () => Promise<Record<string, unknown>>;
       writePrivateAuth?: (patch: Record<string, unknown>) => Promise<Record<string, unknown>>;
       authorizeStrava?: (params: { clientId: string }) => Promise<{ code: string; scope?: string }>;
+      getAppMeta?: () => Promise<{ version: string; isPackaged: boolean; platform: string }>;
+      installDesktopUpdate?: (params: {
+        downloadUrl: string;
+        version?: string;
+        fileName?: string;
+      }) => Promise<{ started: boolean; version?: string }>;
+      onOtaProgress?: (
+        cb: (progress: {
+          stage: 'idle' | 'downloading' | 'extracting' | 'applying' | 'error';
+          percent: number;
+          message: string;
+          receivedBytes?: number;
+          totalBytes?: number;
+        }) => void
+      ) => () => void;
     };
     google?: {
       accounts?: {

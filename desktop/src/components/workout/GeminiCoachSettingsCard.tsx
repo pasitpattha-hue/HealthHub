@@ -7,6 +7,7 @@ import {
   getCachedGeminiModels,
   getGeminiKeyLast4,
   getGeminiModel,
+  hasEnvGeminiApiKey,
   hydrateGeminiKeyFromDesktopStore,
   removeGeminiApiKey,
   saveGeminiApiKey,
@@ -80,7 +81,52 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
     return [{ id: model, label: model, tag: 'เลือกอยู่' }, ...availableModels];
   }, [availableModels, model]);
 
-  const canTest = keyInput.trim().length > 0 || last4 !== '';
+  const groupedOptions = useMemo(() => {
+    const g4: GeminiModelOption[] = [];
+    const auto: GeminiModelOption[] = [];
+    const other: GeminiModelOption[] = [];
+    for (const m of selectOptions) {
+      if (/^gemini-4/i.test(m.id) || /^gemini-helium$/i.test(m.id)) g4.push(m);
+      else if (m.id.endsWith('-latest')) auto.push(m);
+      else other.push(m);
+    }
+    return { g4, auto, other };
+  }, [selectOptions]);
+
+  const envActive = hasEnvGeminiApiKey() && last4 === '';
+  const canTest = keyInput.trim().length > 0 || last4 !== '' || envActive;
+
+  const renderGroupedSelectOptions = () => (
+    <>
+      {groupedOptions.g4.length > 0 && (
+        <optgroup label="Gemini 4 (รุ่นใหม่ล่าสุด)">
+          {groupedOptions.g4.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label} ({m.id}) — {m.tag}
+            </option>
+          ))}
+        </optgroup>
+      )}
+      {groupedOptions.auto.length > 0 && (
+        <optgroup label="อัตโนมัติ (Evergreen)">
+          {groupedOptions.auto.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label} ({m.id}) — {m.tag}
+            </option>
+          ))}
+        </optgroup>
+      )}
+      {groupedOptions.other.length > 0 && (
+        <optgroup label="Gemini 3.x / 2.5 / อื่นๆ">
+          {groupedOptions.other.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label} ({m.id}) — {m.tag}
+            </option>
+          ))}
+        </optgroup>
+      )}
+    </>
+  );
 
   const save = () => {
     const trimmed = keyInput.trim();
@@ -129,6 +175,10 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
               พร้อมใช้ ••••{last4}
             </span>
+          ) : envActive ? (
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+              พร้อมใช้ (.env)
+            </span>
           ) : (
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
               โหมดโค้ชออฟไลน์อัตโนมัติ
@@ -149,11 +199,7 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
             }}
             className="crystal-input flex-1 rounded-xl px-3 py-2 text-xs focus-visible:ring-2 focus-visible:ring-emerald-500"
           >
-            {selectOptions.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.id} — {m.label} ({m.tag})
-              </option>
-            ))}
+            {renderGroupedSelectOptions()}
           </select>
 
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
@@ -169,7 +215,7 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
                 <span>{loadingModels ? 'กำลังค้นหา...' : 'ค้นหาโมเดล'}</span>
               </button>
             )}
-            {last4 && (
+            {canTest && (
               <button
                 type="button"
                 onClick={() => void test()}
@@ -240,7 +286,7 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
             placeholder={
               last4
                 ? `บันทึกไว้แล้ว (••••${last4}) — พิมพ์คีย์ใหม่เพื่อแทนที่`
-                : 'วาง Gemini API Key (AIza...) — ไม่บังคับ (มีโหมดออฟไลน์)'
+                : 'วาง Google / Gemini API Key (AQ.... หรือ AIza...)'
             }
             className="crystal-input w-full rounded-xl px-3 py-2 text-xs font-mono focus-visible:ring-2 focus-visible:ring-emerald-500"
           />
@@ -335,7 +381,7 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
           spellCheck={false}
           value={keyInput}
           onChange={(e) => setKeyInput(e.target.value)}
-          placeholder={last4 ? `บันทึกไว้แล้ว (••••${last4}) — พิมพ์คีย์ใหม่เพื่อแทนที่` : 'วาง Gemini API Key (AIza...) — ไม่บังคับ (มีโหมดออฟไลน์)'}
+          placeholder={last4 ? `บันทึกไว้แล้ว (••••${last4}) — พิมพ์คีย์ใหม่เพื่อแทนที่` : 'วาง Google / Gemini API Key (AQ.... หรือ AIza...)'}
           className="crystal-input w-full rounded-xl px-3 py-2 text-xs font-mono focus-visible:ring-2 focus-visible:ring-emerald-500"
         />
         <div className="flex flex-wrap gap-2">
@@ -383,11 +429,7 @@ export function GeminiCoachSettingsCard({ onToast, mode = 'full', onOpenAdvanced
           }}
           className="crystal-input w-full rounded-xl px-3 py-2 text-xs focus-visible:ring-2 focus-visible:ring-emerald-500"
         >
-          {selectOptions.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.id} — {m.label} ({m.tag})
-            </option>
-          ))}
+          {renderGroupedSelectOptions()}
         </select>
         {modelNote && <p className="text-[11px] text-slate-400">{modelNote}</p>}
       </div>

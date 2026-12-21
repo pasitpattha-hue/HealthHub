@@ -239,6 +239,7 @@ fun MainScreen(
     val googleHealthSyncStatus by viewModel.googleHealthSyncStatus.collectAsState()
     val lastGoogleHealthSyncTime by viewModel.lastGoogleHealthSyncTime.collectAsState()
     val autoSyncGoogleHealth by viewModel.autoSyncGoogleHealth.collectAsState()
+    val nutritionSyncDestination by viewModel.nutritionSyncDestination.collectAsState()
     val isHealthConnectAvailable by viewModel.isHealthConnectAvailable.collectAsState()
     val hasHealthConnectPermission by viewModel.hasHealthConnectPermission.collectAsState()
     val pendingHealthPermissionRequest by viewModel.pendingHealthPermissionRequest.collectAsState()
@@ -605,6 +606,9 @@ fun MainScreen(
                             googleHealthSyncStatus = googleHealthSyncStatus,
                             lastGoogleHealthSyncTime = lastGoogleHealthSyncTime,
                             autoSyncGoogleHealth = autoSyncGoogleHealth,
+                            nutritionSyncDestination = nutritionSyncDestination,
+                            onSelectNutritionSyncDestination = { viewModel.setNutritionSyncDestination(it) },
+                            onCleanupDuplicateHealthConnectMeals = { viewModel.cleanupDuplicateHealthConnectMeals() },
                             isHealthConnectAvailable = isHealthConnectAvailable,
                             hasHealthConnectPermission = hasHealthConnectPermission,
                             onSyncToGoogleHealth = { viewModel.syncIntakeCaloriesToGoogleHealth(selectedDate) },

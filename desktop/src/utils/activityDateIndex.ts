@@ -1,8 +1,9 @@
-import type { ActivityFileFormat, DriveActivityFile, WorkoutEntry } from '../types/health';
+import type { ActivityFileFormat, CurveSummary, DriveActivityFile, WorkoutEntry } from '../types/health';
 import type { StravaActivityItem } from '../services/stravaService';
 import { toIsoDate } from './format';
 
 export type ActivitySportGroup = 'run' | 'cycling' | 'training' | 'walking' | 'other';
+export type ActivityCategory = 'workout' | 'daily_walk';
 
 export interface DriveActivityMeta {
   dateIso: string;
@@ -10,6 +11,7 @@ export interface DriveActivityMeta {
   sportTag: string;
   sportLabelTh: string;
   sportGroup: ActivitySportGroup;
+  category: ActivityCategory;
   stemKey: string;
   priority: number;
 }
@@ -18,6 +20,21 @@ export interface DriveActivitySessionGroup {
   meta: DriveActivityMeta;
   primary: DriveActivityFile;
   alternates: DriveActivityFile[];
+}
+
+export interface DailyWalkRollup {
+  dateIso: string;
+  shortLabel: string;
+  segments: DriveActivitySessionGroup[];
+  timeRangeLabel: string;
+  segmentCount: number;
+  primaryFile: DriveActivityFile;
+}
+
+export interface ConsolidatedDriveFeed {
+  workouts: DriveActivitySessionGroup[];
+  dailyWalkRollups: DailyWalkRollup[];
+  allGroups: DriveActivitySessionGroup[];
 }
 
 export interface ActivityDateBucket {
@@ -103,6 +120,67 @@ export function formatDisplayDateFromIso(dateIso: string): string {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
+const WORKOUT_WALK_HINT_RE = /WORKOUT|BRISK|FITNESS|POWER|TREADMILL|HIKE|TRAIL/i;
+
+function parseTimeMinutes(timeLabel: string): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(timeLabel.trim());
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (!Number.isFinite(hh) || !Number.isFinite(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+
+function classifyPreDownloadCategory(
+  file: DriveActivityFile,
+  sportGroup: ActivitySportGroup,
+  sportTag: string,
+): ActivityCategory {
+  if (sportGroup === 'run' || sportGroup === 'cycling' || sportGroup === 'training') {
+    return 'workout';
+  }
+  if (sportGroup === 'walking' || /STEPS|DAILY/i.test(sportTag) || /WALK|STEPS|DAILY/i.test(file.name)) {
+    if (WORKOUT_WALK_HINT_RE.test(file.name)) return 'workout';
+    const sz = file.sizeBytes ?? 0;
+    if (file.format === 'fit' && sz > 20 * 1024) return 'workout';
+    if (file.format === 'tcx' && sz > 80 * 1024) return 'workout';
+    return 'daily_walk';
+  }
+  return 'workout';
+}
+
+function areSportsCompatible(a: ActivitySportGroup, b: ActivitySportGroup): boolean {
+  return a === b || a === 'other' || b === 'other';
+}
+
+/**
+ * Post-parse refinement distinguishing structured workouts from incidental daily walks.
+ */
+export function classifyParsedSession(
+  summary: Pick<CurveSummary, 'session'>,
+  matchedWorkout?: WorkoutEntry | null,
+): ActivityCategory {
+  if (matchedWorkout) return 'workout';
+  const sport = summary.session.sport;
+  if (sport === 'walking') {
+    const movingSec = summary.session.movingSec ?? 0;
+    const avgHr = summary.session.avgHr;
+    const distM = summary.session.distM;
+    const avgPace = summary.session.avgPace;
+    const isIntentionalWorkout =
+      movingSec >= 1200 &&
+      ((avgHr !== null && avgHr >= 110) ||
+        (distM !== null && distM >= 1800) ||
+        (avgPace !== null && avgPace <= 11.0));
+    return isIntentionalWorkout ? 'workout' : 'daily_walk';
+  }
+  if (sport === 'other') {
+    const avgHr = summary.session.avgHr;
+    if (avgHr !== null && avgHr < 115 && summary.session.movingSec < 900) return 'daily_walk';
+  }
+  return 'workout';
+}
+
 /**
  * Extracts local date, time, sport category, and deduplication stem key from a Drive activity file.
  * Parses Health Sync / watch filenames first, falling back to `modifiedTime` in Asia/Bangkok (UTC+7).
@@ -114,12 +192,14 @@ export function extractDriveFileMeta(file: DriveActivityFile): DriveActivityMeta
     const dateIso = `${hs[1]}-${hs[2]}-${hs[3]}`;
     const timeLabel = `${hs[4]}:${hs[5]}`;
     const sport = classifySport(hs[6] ?? '');
+    const category = classifyPreDownloadCategory(file, sport.sportGroup, sport.sportTag);
     return {
       dateIso,
       timeLabel,
       sportTag: sport.sportTag,
       sportLabelTh: sport.sportLabelTh,
       sportGroup: sport.sportGroup,
+      category,
       stemKey: `${dateIso}|${timeLabel}|${sport.sportTag}`,
       priority: sport.priority,
     };
@@ -136,38 +216,64 @@ export function extractDriveFileMeta(file: DriveActivityFile): DriveActivityMeta
 
   const baseStem = trimmed.replace(STRIP_EXT_RE, '').trim().toLowerCase() || trimmed.toLowerCase();
   const sport = classifySport(baseStem);
+  const category = classifyPreDownloadCategory(file, sport.sportGroup, sport.sportTag);
   return {
     dateIso,
     timeLabel: modParts.timeLabel,
     sportTag: sport.sportTag,
     sportLabelTh: sport.sportLabelTh,
     sportGroup: sport.sportGroup,
+    category,
     stemKey: `${dateIso}|${baseStem}`,
     priority: sport.priority,
   };
 }
 
 /**
- * Groups duplicate activity exports (.fit + .tcx + .gpx for the same session) into one entry,
- * choosing `.fit` > `.tcx` > `.gpx` as primary and preserving alternates.
+ * Groups duplicate activity exports (.fit + .tcx + .gpx for the same session, including ±5 min
+ * export timestamp jitter for compatible sports) into one entry, choosing `.fit` > `.tcx` > `.gpx`.
  */
 export function groupDriveFilesBySession(files: DriveActivityFile[]): DriveActivitySessionGroup[] {
+  const buckets: Array<{ meta: DriveActivityMeta; files: DriveActivityFile[] }> = [];
   const byStem = new Map<string, { meta: DriveActivityMeta; files: DriveActivityFile[] }>();
+
   for (const file of files) {
     const meta = extractDriveFileMeta(file);
-    const existing = byStem.get(meta.stemKey);
-    if (existing) {
-      existing.files.push(file);
+    const exact = byStem.get(meta.stemKey);
+    if (exact) {
+      exact.files.push(file);
+      if (meta.priority < exact.meta.priority) exact.meta = meta;
+      continue;
+    }
+
+    const mins = parseTimeMinutes(meta.timeLabel);
+    const fuzzy =
+      mins !== null
+        ? buckets.find((b) => {
+            if (b.meta.dateIso !== meta.dateIso) return false;
+            const bm = parseTimeMinutes(b.meta.timeLabel);
+            if (bm === null || Math.abs(bm - mins) > 5) return false;
+            return areSportsCompatible(b.meta.sportGroup, meta.sportGroup);
+          })
+        : undefined;
+
+    if (fuzzy) {
+      fuzzy.files.push(file);
+      if (meta.priority < fuzzy.meta.priority) fuzzy.meta = meta;
     } else {
-      byStem.set(meta.stemKey, { meta, files: [file] });
+      const bucket = { meta, files: [file] };
+      byStem.set(meta.stemKey, bucket);
+      buckets.push(bucket);
     }
   }
 
   const groups: DriveActivitySessionGroup[] = [];
-  for (const bucket of byStem.values()) {
-    const ordered = [...bucket.files].sort(
-      (a, b) => formatRank(a.format, a.gzipped) - formatRank(b.format, b.gzipped),
-    );
+  for (const bucket of buckets) {
+    const ordered = [...bucket.files].sort((a, b) => {
+      const rankDiff = formatRank(a.format, a.gzipped) - formatRank(b.format, b.gzipped);
+      if (rankDiff !== 0) return rankDiff;
+      return (b.sizeBytes ?? 0) - (a.sizeBytes ?? 0);
+    });
     const [primary, ...alternates] = ordered;
     groups.push({ meta: bucket.meta, primary, alternates });
   }
@@ -178,6 +284,67 @@ export function groupDriveFilesBySession(files: DriveActivityFile[]): DriveActiv
     if (a.meta.priority !== b.meta.priority) return a.meta.priority - b.meta.priority;
     return b.meta.timeLabel.localeCompare(a.meta.timeLabel);
   });
+}
+
+/**
+ * Separates consolidated Drive sessions into distinct workouts and one daily rollup card per date
+ * for incidental daily walks.
+ */
+export function consolidateDriveActivities(
+  files: DriveActivityFile[],
+  loggedWorkouts: WorkoutEntry[] = [],
+): ConsolidatedDriveFeed {
+  const allGroups = groupDriveFilesBySession(files);
+  const sheetWorkoutDates = new Set(
+    loggedWorkouts.map((w) => toIsoDate(w.date)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)),
+  );
+  const workouts: DriveActivitySessionGroup[] = [];
+  const walksByDate = new Map<string, DriveActivitySessionGroup[]>();
+
+  for (const g of allGroups) {
+    const isMatchedSheetWalk =
+      g.meta.category === 'daily_walk' &&
+      sheetWorkoutDates.has(g.meta.dateIso) &&
+      loggedWorkouts.some(
+        (w) => toIsoDate(w.date) === g.meta.dateIso && /walk|hike/i.test(w.type),
+      );
+    const effectiveCategory: ActivityCategory = isMatchedSheetWalk ? 'workout' : g.meta.category;
+    const normalizedGroup: DriveActivitySessionGroup =
+      effectiveCategory === g.meta.category
+        ? g
+        : { ...g, meta: { ...g.meta, category: effectiveCategory } };
+
+    if (effectiveCategory === 'workout') {
+      workouts.push(normalizedGroup);
+    } else {
+      const list = walksByDate.get(g.meta.dateIso) ?? [];
+      list.push(normalizedGroup);
+      walksByDate.set(g.meta.dateIso, list);
+    }
+  }
+
+  const dailyWalkRollups: DailyWalkRollup[] = Array.from(walksByDate.entries())
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([dateIso, segments]) => {
+      const orderedByTime = [...segments].sort((a, b) => a.meta.timeLabel.localeCompare(b.meta.timeLabel));
+      const times = orderedByTime.map((s) => s.meta.timeLabel).filter(Boolean);
+      const timeRangeLabel =
+        times.length >= 2 && times[0] !== times[times.length - 1]
+          ? `${times[0]} – ${times[times.length - 1]}`
+          : (times[0] ?? '—');
+      const primaryFile = [...segments].sort((a, b) => (b.primary.sizeBytes ?? 0) - (a.primary.sizeBytes ?? 0))[0]
+        .primary;
+      return {
+        dateIso,
+        shortLabel: formatThaiShortDate(dateIso),
+        segments: orderedByTime,
+        timeRangeLabel,
+        segmentCount: segments.length,
+        primaryFile,
+      };
+    });
+
+  return { workouts, dailyWalkRollups, allGroups };
 }
 
 /**

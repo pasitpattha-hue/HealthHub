@@ -1,6 +1,8 @@
 package com.example.domain.curve
 
 import com.example.data.health.ActivityFileFormat
+import com.example.data.health.ActivitySport
+import com.example.data.health.CurveSummary
 import com.example.data.health.DriveActivityFile
 import com.example.data.local.WorkoutEntity
 import com.example.data.remote.StravaActivityItem
@@ -10,6 +12,11 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+enum class ActivityCategory(val wire: String) {
+    WORKOUT("workout"),
+    DAILY_WALK("daily_walk")
+}
+
 data class DriveActivityMeta(
     val dateIso: String,
     val timeLabel: String,
@@ -17,13 +24,29 @@ data class DriveActivityMeta(
     val sportLabelTh: String,
     val sportLabelEn: String,
     val stemKey: String,
-    val priority: Int
+    val priority: Int,
+    val category: ActivityCategory = ActivityCategory.WORKOUT
 )
 
 data class DriveActivitySessionGroup(
     val meta: DriveActivityMeta,
     val primary: DriveActivityFile,
     val alternates: List<DriveActivityFile>
+)
+
+data class DailyWalkRollup(
+    val dateIso: String,
+    val shortLabel: String,
+    val segments: List<DriveActivitySessionGroup>,
+    val timeRangeLabel: String,
+    val segmentCount: Int,
+    val primaryFile: DriveActivityFile
+)
+
+data class ConsolidatedDriveFeed(
+    val workouts: List<DriveActivitySessionGroup>,
+    val dailyWalkRollups: List<DailyWalkRollup>,
+    val allGroups: List<DriveActivitySessionGroup>
 )
 
 data class ActivityDateSummary(
@@ -114,6 +137,62 @@ object ActivityDateGrouping {
         return SHORT_FMT.format(parsed)
     }
 
+    private val WORKOUT_WALK_HINT_REGEX = Regex("""WORKOUT|BRISK|FITNESS|POWER|TREADMILL|HIKE|TRAIL""", RegexOption.IGNORE_CASE)
+
+    private fun parseTimeMinutes(timeLabel: String): Int? {
+        val m = Regex("""^(\d{1,2}):(\d{2})$""").matchEntire(timeLabel.trim()) ?: return null
+        val hh = m.groupValues[1].toIntOrNull() ?: return null
+        val mm = m.groupValues[2].toIntOrNull() ?: return null
+        return if (hh in 0..23 && mm in 0..59) hh * 60 + mm else null
+    }
+
+    private fun classifyPreDownloadCategory(file: DriveActivityFile, priority: Int, tag: String): ActivityCategory {
+        if (priority <= 1) return ActivityCategory.WORKOUT
+        val looksWalk = priority == 2 ||
+            tag.contains("STEP", ignoreCase = true) ||
+            tag.contains("DAILY", ignoreCase = true) ||
+            file.name.contains("WALK", ignoreCase = true) ||
+            file.name.contains("STEP", ignoreCase = true)
+        if (looksWalk) {
+            if (WORKOUT_WALK_HINT_REGEX.containsMatchIn(file.name)) return ActivityCategory.WORKOUT
+            val sz = file.sizeBytes ?: 0L
+            if (file.format == ActivityFileFormat.FIT && sz > 20L * 1024L) return ActivityCategory.WORKOUT
+            if (file.format == ActivityFileFormat.TCX && sz > 80L * 1024L) return ActivityCategory.WORKOUT
+            return ActivityCategory.DAILY_WALK
+        }
+        return ActivityCategory.WORKOUT
+    }
+
+    private fun arePrioritiesCompatible(p1: Int, p2: Int): Boolean =
+        p1 == p2 || p1 == 3 || p2 == 3
+
+    fun classifyParsedSession(
+        summary: CurveSummary,
+        matchedWorkout: WorkoutEntity? = null
+    ): ActivityCategory {
+        if (matchedWorkout != null) return ActivityCategory.WORKOUT
+        val sport = summary.session.sport
+        if (sport == ActivitySport.WALKING) {
+            val movingSec = summary.session.movingSec
+            val avgHr = summary.session.avgHr
+            val distM = summary.session.distM
+            val avgPace = summary.session.avgPace
+            val intentional = movingSec >= 1200 && (
+                (avgHr != null && avgHr >= 110) ||
+                    (distM != null && distM >= 1800) ||
+                    (avgPace != null && avgPace <= 11.0)
+                )
+            return if (intentional) ActivityCategory.WORKOUT else ActivityCategory.DAILY_WALK
+        }
+        if (sport == ActivitySport.OTHER) {
+            val avgHr = summary.session.avgHr
+            if (avgHr != null && avgHr < 115 && summary.session.movingSec < 900) {
+                return ActivityCategory.DAILY_WALK
+            }
+        }
+        return ActivityCategory.WORKOUT
+    }
+
     fun extractDriveMeta(file: DriveActivityFile): DriveActivityMeta {
         val trimmed = file.name.trim()
         val hs = HEALTH_SYNC_REGEX.matchEntire(trimmed)
@@ -128,7 +207,8 @@ object ActivityDateGrouping {
                 sportLabelTh = sport.labelTh,
                 sportLabelEn = sport.labelEn,
                 stemKey = "$dateIso|$timeLabel|${sport.tag}",
-                priority = sport.priority
+                priority = sport.priority,
+                category = classifyPreDownloadCategory(file, sport.priority, sport.tag)
             )
         }
 
@@ -150,27 +230,52 @@ object ActivityDateGrouping {
             sportLabelTh = sport.labelTh,
             sportLabelEn = sport.labelEn,
             stemKey = "$dateIso|$baseStem",
-            priority = sport.priority
+            priority = sport.priority,
+            category = classifyPreDownloadCategory(file, sport.priority, sport.tag)
         )
     }
 
     /**
-     * Deduplicates `.fit` / `.tcx` / `.gpx` pairs sharing the same session stem (`.fit` wins as primary)
-     * and orders newest-date first, then runs/rides before training/walking, then latest time first.
+     * Deduplicates `.fit` / `.tcx` / `.gpx` pairs sharing the same session stem or within ±5 minutes
+     * for compatible sports (`.fit` wins as primary, larger file breaks ties).
      */
     fun groupDriveSessions(files: List<DriveActivityFile>): List<DriveActivitySessionGroup> {
-        val grouped = linkedMapOf<String, Pair<DriveActivityMeta, MutableList<DriveActivityFile>>>()
+        val buckets = mutableListOf<Pair<DriveActivityMeta, MutableList<DriveActivityFile>>>()
+        val indexByStem = linkedMapOf<String, Int>()
+
         for (file in files) {
             val meta = extractDriveMeta(file)
-            val entry = grouped[meta.stemKey]
-            if (entry != null) {
-                entry.second.add(file)
+            val exactIdx = indexByStem[meta.stemKey]
+            if (exactIdx != null) {
+                val (bMeta, list) = buckets[exactIdx]
+                list.add(file)
+                if (meta.priority < bMeta.priority) buckets[exactIdx] = meta to list
+                continue
+            }
+
+            val mins = parseTimeMinutes(meta.timeLabel)
+            val fuzzyIdx = if (mins != null) {
+                buckets.indexOfFirst { (bMeta, _) ->
+                    if (bMeta.dateIso != meta.dateIso) return@indexOfFirst false
+                    val bm = parseTimeMinutes(bMeta.timeLabel) ?: return@indexOfFirst false
+                    kotlin.math.abs(bm - mins) <= 5 && arePrioritiesCompatible(bMeta.priority, meta.priority)
+                }
+            } else -1
+
+            if (fuzzyIdx >= 0) {
+                val (bMeta, list) = buckets[fuzzyIdx]
+                list.add(file)
+                if (meta.priority < bMeta.priority) buckets[fuzzyIdx] = meta to list
             } else {
-                grouped[meta.stemKey] = meta to mutableListOf(file)
+                indexByStem[meta.stemKey] = buckets.size
+                buckets.add(meta to mutableListOf(file))
             }
         }
-        return grouped.values.map { (meta, members) ->
-            val ordered = members.sortedBy { formatRank(it) }
+
+        return buckets.map { (meta, members) ->
+            val ordered = members.sortedWith(
+                compareBy<DriveActivityFile> { formatRank(it) }.thenByDescending { it.sizeBytes ?: 0L }
+            )
             DriveActivitySessionGroup(
                 meta = meta,
                 primary = ordered.first(),
@@ -180,6 +285,57 @@ object ActivityDateGrouping {
             compareByDescending<DriveActivitySessionGroup> { it.meta.dateIso }
                 .thenBy { it.meta.priority }
                 .thenByDescending { it.meta.timeLabel }
+        )
+    }
+
+    fun consolidateDriveActivities(
+        files: List<DriveActivityFile>,
+        loggedWorkouts: List<WorkoutEntity> = emptyList()
+    ): ConsolidatedDriveFeed {
+        val allGroups = groupDriveSessions(files)
+        val workouts = mutableListOf<DriveActivitySessionGroup>()
+        val walksByDate = linkedMapOf<String, MutableList<DriveActivitySessionGroup>>()
+
+        for (g in allGroups) {
+            val matchedWalkWorkout = g.meta.category == ActivityCategory.DAILY_WALK &&
+                loggedWorkouts.any { w ->
+                    normalizeWorkoutDateIso(w.date) == g.meta.dateIso &&
+                        (w.type.contains("walk", ignoreCase = true) || w.type.contains("hike", ignoreCase = true))
+                }
+            val effectiveCat = if (matchedWalkWorkout) ActivityCategory.WORKOUT else g.meta.category
+            val normGroup = if (effectiveCat == g.meta.category) g else g.copy(meta = g.meta.copy(category = effectiveCat))
+            if (effectiveCat == ActivityCategory.WORKOUT) {
+                workouts.add(normGroup)
+            } else {
+                walksByDate.getOrPut(g.meta.dateIso) { mutableListOf() }.add(normGroup)
+            }
+        }
+
+        val rollups = walksByDate.entries
+            .sortedByDescending { it.key }
+            .map { (dateIso, segs) ->
+                val byTime = segs.sortedBy { it.meta.timeLabel }
+                val times = byTime.map { it.meta.timeLabel }.filter { it.isNotBlank() }
+                val rangeLabel = if (times.size >= 2 && times.first() != times.last()) {
+                    "${times.first()} – ${times.last()}"
+                } else {
+                    times.firstOrNull() ?: "—"
+                }
+                val primaryFile = segs.maxByOrNull { it.primary.sizeBytes ?: 0L }!!.primary
+                DailyWalkRollup(
+                    dateIso = dateIso,
+                    shortLabel = formatShortDate(dateIso),
+                    segments = byTime,
+                    timeRangeLabel = rangeLabel,
+                    segmentCount = segs.size,
+                    primaryFile = primaryFile
+                )
+            }
+
+        return ConsolidatedDriveFeed(
+            workouts = workouts,
+            dailyWalkRollups = rollups,
+            allGroups = allGroups
         )
     }
 

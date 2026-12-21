@@ -7,7 +7,11 @@ import com.example.data.health.ChartPoint
 import com.example.data.health.CurveCritique
 import com.example.data.health.CurveSummary
 import com.example.data.health.DriveActivityFile
+import com.example.data.local.BodyCompEntity
 import com.example.data.local.CurveCacheStore
+import com.example.data.local.MealEntity
+import com.example.data.local.SleepEntity
+import com.example.data.local.WorkoutEntity
 import com.example.data.remote.GeminiService
 import com.example.data.remote.GoogleAuthExpiredException
 import com.example.data.remote.HealthHubGoogleAuthManager
@@ -15,7 +19,12 @@ import com.example.data.remote.HealthHubGoogleDriveClient
 import com.example.data.remote.StravaActivityItem
 import com.example.data.remote.StravaCurveClient
 import com.example.domain.HealthTelemetryFormatter
+import com.example.domain.curve.ActivityCategory
 import com.example.domain.curve.ActivityDateGrouping
+import com.example.domain.curve.CompanionCsvContent
+import com.example.domain.curve.ConcurrentMetricsContext
+import com.example.domain.curve.DriveCompanionCsvFile
+import com.example.domain.curve.HealthSyncCompanionMetrics
 import com.example.ui.theme.AppLanguage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +42,7 @@ enum class CurveLoadStatus { IDLE, LISTING, DOWNLOADING, READY, EMPTY_FOLDER, AU
 data class WorkoutCurveUiState(
     val status: CurveLoadStatus = CurveLoadStatus.IDLE,
     val files: List<DriveActivityFile> = emptyList(),
+    val companionCsvFiles: List<DriveCompanionCsvFile> = emptyList(),
     val stravaActivities: List<StravaActivityItem> = emptyList(),
     val stravaConnected: Boolean = false,
     val searchedWholeDrive: Boolean = false,
@@ -40,6 +50,8 @@ data class WorkoutCurveUiState(
     val selectedStravaId: Long? = null,
     val summary: CurveSummary? = null,
     val chart: List<ChartPoint> = emptyList(),
+    val activityCategory: ActivityCategory? = null,
+    val concurrentMetrics: ConcurrentMetricsContext? = null,
     val critique: CurveCritique? = null,
     val critiqueLoading: Boolean = false,
     /** Parser/Drive error: short code (e.g. NO_RECORDS, NETWORK) plus Thai detail text when available. */
@@ -58,7 +70,11 @@ class WorkoutCurveDelegate(
     private val geminiService: GeminiService,
     private val language: () -> AppLanguage,
     private val isSignedIn: () -> Boolean,
-    private val cache: CurveCacheStore = CurveCacheStore(app)
+    private val cache: CurveCacheStore = CurveCacheStore(app),
+    private val workoutsProvider: () -> List<WorkoutEntity> = { emptyList() },
+    private val sleepProvider: () -> List<SleepEntity> = { emptyList() },
+    private val mealsProvider: () -> List<MealEntity> = { emptyList() },
+    private val bodyCompProvider: () -> List<BodyCompEntity> = { emptyList() }
 ) {
     private val _state = MutableStateFlow(WorkoutCurveUiState())
     val state: StateFlow<WorkoutCurveUiState> = _state.asStateFlow()
@@ -152,7 +168,7 @@ class WorkoutCurveDelegate(
         job = scope.launch {
             _state.update { it.copy(status = CurveLoadStatus.LISTING, errorCode = null, errorDetailTh = null) }
             try {
-                val page = withDriveToken { tk ->
+                val pageAndCsv = withDriveToken { tk ->
                     var folderId = prefs.getString(PREF_FOLDER_ID, null)?.takeIf { it.isNotBlank() }
                     var listing = if (folderId != null) {
                         runCatching { HealthHubGoogleDriveClient.listHealthSyncActivityFiles(tk, folderId) }
@@ -166,11 +182,20 @@ class WorkoutCurveDelegate(
                         }.apply()
                         listing = HealthHubGoogleDriveClient.listHealthSyncActivityFiles(tk, folderId)
                     }
-                    listing
+                    val csvFiles = runCatching {
+                        HealthHubGoogleDriveClient.listHealthSyncCompanionCsvFiles(tk)
+                    }.getOrDefault(emptyList())
+                    listing to csvFiles
                 } ?: return@launch
+                val (page, csvFiles) = pageAndCsv
                 if (page.files.isEmpty()) {
                     _state.update {
-                        it.copy(status = CurveLoadStatus.EMPTY_FOLDER, files = emptyList(), searchedWholeDrive = page.searchedWholeDrive)
+                        it.copy(
+                            status = CurveLoadStatus.EMPTY_FOLDER,
+                            files = emptyList(),
+                            companionCsvFiles = csvFiles,
+                            searchedWholeDrive = page.searchedWholeDrive
+                        )
                     }
                     return@launch
                 }
@@ -178,6 +203,7 @@ class WorkoutCurveDelegate(
                     it.copy(
                         status = if (it.summary != null) CurveLoadStatus.READY else CurveLoadStatus.LISTING,
                         files = page.files,
+                        companionCsvFiles = csvFiles,
                         searchedWholeDrive = page.searchedWholeDrive
                     )
                 }
@@ -452,12 +478,56 @@ class WorkoutCurveDelegate(
         job = scope.launch { requestCritique(force = true) }
     }
 
+    private suspend fun buildConcurrentMetrics(summary: CurveSummary): ConcurrentMetricsContext {
+        val dateIso = ActivityDateGrouping.extractIsoDateBangkok(summary.session.startIso)
+            .ifBlank { summary.session.startIso.take(10) }
+        val ym = dateIso.take(7)
+        val csvContents = mutableListOf<CompanionCsvContent>()
+        val candidates = _state.value.companionCsvFiles.filter { f ->
+            f.name.contains(dateIso) || f.name.contains(ym) ||
+                f.name.contains(dateIso.replace("-", ".")) ||
+                f.name.contains(ym.replace("-", ".")) ||
+                f.modifiedTime.startsWith(dateIso) ||
+                f.modifiedTime.startsWith(ym)
+        }.take(6)
+        if (candidates.isNotEmpty() && isSignedIn()) {
+            val tk = runCatching { token(false) }.getOrNull()
+            if (!tk.isNullOrBlank()) {
+                for (csv in candidates) {
+                    runCatching {
+                        val txt = HealthHubGoogleDriveClient.downloadDriveTextFile(tk, csv.id, csv.sizeBytes)
+                        csvContents.add(CompanionCsvContent(csv.name, csv.metricKind, txt))
+                    }
+                }
+            }
+        }
+        return HealthSyncCompanionMetrics.buildContext(
+            summary = summary,
+            workouts = workoutsProvider(),
+            sleepRecords = sleepProvider(),
+            meals = mealsProvider(),
+            bodyComps = bodyCompProvider(),
+            companionCsvFiles = csvContents
+        )
+    }
+
     private suspend fun requestCritique(force: Boolean) {
         val summary = _state.value.summary ?: return
         val lang = language()
         if (!force && _state.value.critique != null) return
         _state.update { it.copy(critiqueLoading = true) }
-        val critique = geminiService.critiqueWorkoutCurve(summary, lang).getOrNull()
+        val concurrent = buildConcurrentMetrics(summary)
+        _state.update {
+            it.copy(
+                activityCategory = concurrent.activityCategory,
+                concurrentMetrics = concurrent
+            )
+        }
+        val critique = geminiService.critiqueWorkoutCurve(
+            summary = summary,
+            language = lang,
+            concurrentMetrics = concurrent
+        ).getOrNull()
         _state.update { it.copy(critique = critique, critiqueLoading = false) }
         val key = currentKey
         if (critique != null && key != null) runCatching { cache.updateCritique(key, critique, lang.code) }

@@ -82,6 +82,49 @@ data class NutritionSyncDiff(
     val unchangedCount: Int
 )
 
+/**
+ * Controls where HealthHub pushes nutrition/meal logs to avoid double-writing alongside
+ * third-party bridge apps such as Health Sync.
+ */
+enum class NutritionSyncDestination(val wire: String) {
+    HEALTH_CONNECT_ONLY("health_connect_only"),
+    HUAWEI_ONLY("huawei_only"),
+    BOTH("both"),
+    OFF("off");
+
+    val pushesToHealthConnect: Boolean
+        get() = this == HEALTH_CONNECT_ONLY || this == BOTH
+
+    val pushesToHuawei: Boolean
+        get() = this == HUAWEI_ONLY || this == BOTH
+
+    companion object {
+        fun fromWire(raw: String?): NutritionSyncDestination =
+            entries.firstOrNull { it.wire == raw?.trim()?.lowercase() } ?: HEALTH_CONNECT_ONLY
+    }
+}
+
+/** Lightweight snapshot of an existing Health Connect NutritionRecord for pre-write deduplication. */
+data class ExistingHcNutritionSnapshot(
+    val recordId: String,
+    val clientRecordId: String?,
+    val dataOriginPackage: String,
+    val name: String,
+    val mealType: Int,
+    val calories: Int,
+    val proteinG: Double,
+    val startTimeEpochMs: Long
+)
+
+/** Result of reconciling desired meals against records already inside Health Connect. */
+data class NutritionHcDedupePlan(
+    val toInsert: List<Pair<MealEntity, String>>,
+    val skippedExternalCount: Int,
+    val skippedAlreadyPresentOwnCount: Int,
+    val obsoleteOwnRecordIds: List<String>,
+    val ledgerMatchedExternal: List<Pair<MealEntity, String>> = emptyList()
+)
+
 
 // ---------------------------------------------------------------------------------------------
 // Workout Curve Intelligence (hh.curve.v1) - plain data classes, NOT Room entities.

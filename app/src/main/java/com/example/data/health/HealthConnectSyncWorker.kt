@@ -31,6 +31,7 @@ class HealthConnectSyncWorker(
         private const val TAG = "GoogleHealthSync"
         private const val SETTING_AUTO_SYNC = "google_health_auto_sync"
         private const val SETTING_LAST_SYNC_TIME = "last_google_health_sync_time"
+        private const val SETTING_NUTRITION_DEST = "nutrition_sync_destination"
     }
 
     override suspend fun doWork(): Result {
@@ -43,9 +44,19 @@ class HealthConnectSyncWorker(
                 return Result.success()
             }
 
-            val hcReady = syncManager.isHealthConnectAvailable(applicationContext) &&
+            val destination = NutritionSyncDestination.fromWire(repository.getSetting(SETTING_NUTRITION_DEST))
+            if (destination == NutritionSyncDestination.OFF) {
+                return Result.success()
+            }
+
+            val hcReady = destination.pushesToHealthConnect &&
+                syncManager.isHealthConnectAvailable(applicationContext) &&
                 syncManager.hasNutritionWritePermission(applicationContext)
-            val huaweiStatus = huaweiSyncManager.checkStatus(applicationContext)
+            val huaweiStatus = if (destination.pushesToHuawei) {
+                huaweiSyncManager.checkStatus(applicationContext)
+            } else {
+                HuaweiHealthStatus(isAuthorized = false)
+            }
 
             if (!hcReady && !huaweiStatus.isAuthorized) {
                 return Result.success()

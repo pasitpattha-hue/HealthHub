@@ -1,8 +1,10 @@
 const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, safeStorage, shell } = require('electron');
 const http = require('node:http');
+const https = require('node:https');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { execFile, spawn } = require('node:child_process');
 
 const STATIC_PORT = 4183;
 const MASTER_SHEET_URL = 'https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SPREADSHEET_ID/edit';
@@ -30,8 +32,172 @@ let tray = null;
 let staticServer = null;
 let activeServerPort = STATIC_PORT;
 let isQuitting = false;
+let isInstallingUpdate = false;
 const pendingOAuthFlows = new Map();
 const pendingStravaOAuthFlows = new Map();
+
+const OTA_REPO_DOWNLOAD_PREFIX = '/pasitpattha-hue/HealthHub/releases/download/';
+
+function isAllowedOtaDownloadUrl(rawUrl, isRedirect = false) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  const host = parsed.hostname.toLowerCase();
+  if (!isRedirect) {
+    const pathname = parsed.pathname;
+    if (host !== 'github.com') return false;
+    if (!pathname.startsWith(OTA_REPO_DOWNLOAD_PREFIX)) return false;
+    if (pathname.includes('..')) return false;
+    return pathname.toLowerCase().endsWith('.zip');
+  }
+  return (
+    host === 'github.com' ||
+    host === 'objects.githubusercontent.com' ||
+    host === 'release-assets.githubusercontent.com' ||
+    host.endsWith('.githubusercontent.com') ||
+    host.endsWith('.github.com')
+  );
+}
+
+function sendOtaProgress(payload) {
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+    try {
+      mainWindow.webContents.send('healthhub:ota-progress', payload);
+    } catch {
+      // Ignore send errors during shutdown
+    }
+  }
+}
+
+function downloadFileWithProgress(url, destPath, onProgress, redirectCount = 0) {
+  return new Promise((resolve, reject) => {
+    if (redirectCount > 6) {
+      reject(new Error('Redirect มากเกินไประหว่างดาวน์โหลดอัปเดต'));
+      return;
+    }
+    const isRedirect = redirectCount > 0;
+    if (!isAllowedOtaDownloadUrl(url, isRedirect)) {
+      reject(new Error('URL ดาวน์โหลดอัปเดตไม่ปลอดภัยหรือไม่อยู่ในแหล่งที่อนุญาต'));
+      return;
+    }
+    const req = https.get(
+      url,
+      { headers: { 'User-Agent': 'HealthHub-Crystal-Desktop-Updater' } },
+      (res) => {
+        const status = res.statusCode || 0;
+        if ([301, 302, 303, 307, 308].includes(status) && res.headers.location) {
+          res.resume();
+          let nextUrl;
+          try {
+            nextUrl = new URL(res.headers.location, url).toString();
+          } catch {
+            reject(new Error('Redirect URL ของอัปเดตไม่ถูกต้อง'));
+            return;
+          }
+          downloadFileWithProgress(nextUrl, destPath, onProgress, redirectCount + 1)
+            .then(resolve)
+            .catch(reject);
+          return;
+        }
+        if (status !== 200) {
+          res.resume();
+          reject(new Error(`ดาวน์โหลดอัปเดตไม่สำเร็จ (HTTP ${status})`));
+          return;
+        }
+        const totalBytes = Number(res.headers['content-length'] || 0) || 0;
+        let receivedBytes = 0;
+        let lastEmit = 0;
+        const out = fs.createWriteStream(destPath);
+        const fail = (err) => {
+          out.destroy();
+          try {
+            if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+          } catch {
+            // ignore cleanup error
+          }
+          reject(err);
+        };
+        res.on('data', (chunk) => {
+          receivedBytes += chunk.length;
+          const now = Date.now();
+          if (now - lastEmit >= 120 || (totalBytes > 0 && receivedBytes >= totalBytes)) {
+            lastEmit = now;
+            const percent =
+              totalBytes > 0 ? Math.min(99, Math.round((receivedBytes / totalBytes) * 100)) : 0;
+            onProgress?.({ receivedBytes, totalBytes, percent });
+          }
+        });
+        res.on('error', fail);
+        out.on('error', fail);
+        out.on('finish', () => {
+          out.close(() => {
+            onProgress?.({ receivedBytes, totalBytes: totalBytes || receivedBytes, percent: 100 });
+            resolve({ destPath, sizeBytes: receivedBytes });
+          });
+        });
+        res.pipe(out);
+      }
+    );
+    req.setTimeout(60000, () => {
+      req.destroy(new Error('หมดเวลาเชื่อมต่อระหว่างดาวน์โหลดอัปเดต'));
+    });
+    req.on('error', (err) => {
+      try {
+        if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+      } catch {
+        // ignore
+      }
+      reject(err);
+    });
+  });
+}
+
+function extractZipWindows(zipPath, destDir) {
+  return new Promise((resolve, reject) => {
+    execFile(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-Command',
+        'Expand-Archive -LiteralPath $env:HH_ZIP -DestinationPath $env:HH_DEST -Force',
+      ],
+      {
+        env: { ...process.env, HH_ZIP: zipPath, HH_DEST: destDir },
+        windowsHide: true,
+        timeout: 180000,
+      },
+      (err, _stdout, stderr) => {
+        if (err) {
+          reject(new Error(`แตกไฟล์อัปเดตไม่สำเร็จ: ${(stderr || err.message || '').trim()}`));
+          return;
+        }
+        resolve();
+      }
+    );
+  });
+}
+
+function resolveExtractedPayloadDir(extractDir, expectedExeName) {
+  const candidates = expectedExeName ? [expectedExeName, 'HealthHub Crystal.exe'] : ['HealthHub Crystal.exe'];
+  if (candidates.some((name) => fs.existsSync(path.join(extractDir, name)))) {
+    return extractDir;
+  }
+  const entries = fs.readdirSync(extractDir, { withFileTypes: true }).filter((e) => e.isDirectory());
+  if (entries.length === 1) {
+    const nested = path.join(extractDir, entries[0].name);
+    if (candidates.some((name) => fs.existsSync(path.join(nested, name)))) {
+      return nested;
+    }
+  }
+  return null;
+}
 
 const SENSITIVE_AUTH_KEYS = new Set([
   'googleAccessToken',
@@ -631,6 +797,161 @@ if (gotSingleInstanceLock) {
           reject(err);
         });
       });
+    });
+
+    ipcMain.handle('healthhub:get-app-meta', async () => ({
+      version: app.getVersion(),
+      isPackaged: app.isPackaged,
+      platform: process.platform,
+    }));
+
+    ipcMain.handle('healthhub:install-desktop-update', async (_event, payload) => {
+      if (isInstallingUpdate) {
+        throw new Error('กำลังดาวน์โหลดและติดตั้งอัปเดตอยู่แล้ว');
+      }
+      if (process.platform !== 'win32') {
+        throw new Error('การอัปเดตอัตโนมัติรองรับเฉพาะ Windows');
+      }
+      if (!app.isPackaged) {
+        throw new Error(
+          'โหมดพัฒนา (Dev) ไม่รองรับการแทนที่ไฟล์อัตโนมัติ กรุณารัน npm run desktop:build หรือเปิดจาก HealthHub Crystal.exe'
+        );
+      }
+      const downloadUrl =
+        payload && typeof payload.downloadUrl === 'string' ? payload.downloadUrl.trim() : '';
+      const version =
+        payload && typeof payload.version === 'string' ? payload.version.trim() : '';
+      if (!isAllowedOtaDownloadUrl(downloadUrl, false)) {
+        throw new Error('ลิงก์ไฟล์อัปเดตไม่อยู่ใน GitHub Release ของ HealthHub');
+      }
+
+      isInstallingUpdate = true;
+      const workDir = path.join(app.getPath('temp'), `healthhub-ota-${Date.now()}`);
+      const zipPath = path.join(workDir, 'update.zip');
+      const extractDir = path.join(workDir, 'extracted');
+
+      try {
+        fs.mkdirSync(extractDir, { recursive: true });
+        sendOtaProgress({
+          stage: 'downloading',
+          percent: 0,
+          message: `กำลังดาวน์โหลดอัปเดต${version ? ` v${version}` : ''}...`,
+          receivedBytes: 0,
+          totalBytes: 0,
+        });
+
+        await downloadFileWithProgress(downloadUrl, zipPath, ({ receivedBytes, totalBytes, percent }) => {
+          const mbDone = (receivedBytes / (1024 * 1024)).toFixed(1);
+          const mbTotal = totalBytes > 0 ? (totalBytes / (1024 * 1024)).toFixed(1) : '?';
+          sendOtaProgress({
+            stage: 'downloading',
+            percent,
+            receivedBytes,
+            totalBytes,
+            message: `กำลังดาวน์โหลด... ${mbDone} / ${mbTotal} MB (${percent}%)`,
+          });
+        });
+
+        const fd = fs.openSync(zipPath, 'r');
+        const magic = Buffer.alloc(4);
+        fs.readSync(fd, magic, 0, 4, 0);
+        fs.closeSync(fd);
+        if (magic[0] !== 0x50 || magic[1] !== 0x4b || magic[2] !== 0x03 || magic[3] !== 0x04) {
+          throw new Error('ไฟล์ที่ดาวน์โหลดไม่ใช่ไฟล์ ZIP ที่ถูกต้อง');
+        }
+
+        sendOtaProgress({
+          stage: 'extracting',
+          percent: 100,
+          message: 'กำลังแตกไฟล์อัปเดต...',
+        });
+        await extractZipWindows(zipPath, extractDir);
+
+        const exeName = path.basename(process.execPath);
+        const payloadDir = resolveExtractedPayloadDir(extractDir, exeName);
+        if (!payloadDir) {
+          throw new Error('ไฟล์อัปเดตไม่สมบูรณ์ (ไม่พบ HealthHub Crystal.exe)');
+        }
+
+        sendOtaProgress({
+          stage: 'applying',
+          percent: 100,
+          message: 'กำลังติดตั้งและรีสตาร์ทโปรแกรม...',
+        });
+
+        const ps1Path = path.join(workDir, 'apply-update.ps1');
+        const ps1Content = [
+          'param(',
+          '  [int]$AppPid,',
+          '  [string]$SourceDir,',
+          '  [string]$TargetDir,',
+          '  [string]$ExeName,',
+          '  [string]$TempRoot',
+          ')',
+          "$ErrorActionPreference = 'SilentlyContinue'",
+          'Wait-Process -Id $AppPid -Timeout 30 -ErrorAction SilentlyContinue',
+          'Start-Sleep -Milliseconds 900',
+          "$robocopyArgs = @($SourceDir, $TargetDir, '/E', '/IS', '/IT', '/R:6', '/W:2', '/XF', 'healthhub-local.json', '/NP', '/NFL', '/NDL', '/NJH', '/NJS')",
+          '& robocopy @robocopyArgs | Out-Null',
+          '$exePath = Join-Path $TargetDir $ExeName',
+          'if (Test-Path -LiteralPath $exePath) {',
+          '  Start-Process -FilePath $exePath -WorkingDirectory $TargetDir',
+          '}',
+          'Start-Sleep -Seconds 2',
+          'if ($TempRoot -and (Test-Path -LiteralPath $TempRoot)) {',
+          '  Remove-Item -LiteralPath $TempRoot -Recurse -Force -ErrorAction SilentlyContinue',
+          '}',
+        ].join('\r\n');
+        fs.writeFileSync(ps1Path, ps1Content, 'utf8');
+
+        const child = spawn(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-WindowStyle',
+            'Hidden',
+            '-File',
+            ps1Path,
+            '-AppPid',
+            String(process.pid),
+            '-SourceDir',
+            payloadDir,
+            '-TargetDir',
+            path.dirname(process.execPath),
+            '-ExeName',
+            exeName,
+            '-TempRoot',
+            workDir,
+          ],
+          { detached: true, stdio: 'ignore', windowsHide: true }
+        );
+        child.unref();
+
+        setTimeout(() => {
+          isQuitting = true;
+          app.quit();
+        }, 400);
+
+        return { started: true, version };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'อัปเดตอัตโนมัติไม่สำเร็จ';
+        sendOtaProgress({
+          stage: 'error',
+          percent: 0,
+          message,
+        });
+        try {
+          if (fs.existsSync(workDir)) {
+            fs.rmSync(workDir, { recursive: true, force: true });
+          }
+        } catch {
+          // ignore cleanup failure
+        }
+        isInstallingUpdate = false;
+        throw err;
+      }
     });
 
     createTray();

@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.data.health.HuaweiHealthStatus
+import com.example.data.health.NutritionSyncDestination
 import com.example.data.local.MealEntity
 import com.example.data.model.DailySummary
 import com.example.ui.components.AddCustomMealDialog
@@ -112,6 +113,9 @@ fun NutritionScreen(
     googleHealthSyncStatus: String = "Ready to sync with Google Health",
     lastGoogleHealthSyncTime: String? = null,
     autoSyncGoogleHealth: Boolean = true,
+    nutritionSyncDestination: NutritionSyncDestination = NutritionSyncDestination.HEALTH_CONNECT_ONLY,
+    onSelectNutritionSyncDestination: (NutritionSyncDestination) -> Unit = {},
+    onCleanupDuplicateHealthConnectMeals: () -> Unit = {},
     isHealthConnectAvailable: Boolean = false,
     hasHealthConnectPermission: Boolean = false,
     onSyncToGoogleHealth: () -> Unit = {},
@@ -626,6 +630,9 @@ fun NutritionScreen(
                                 syncStatus = googleHealthSyncStatus,
                                 lastSyncTime = lastGoogleHealthSyncTime,
                                 autoSyncEnabled = autoSyncGoogleHealth,
+                                nutritionSyncDestination = nutritionSyncDestination,
+                                onSelectNutritionSyncDestination = onSelectNutritionSyncDestination,
+                                onCleanupDuplicateMeals = onCleanupDuplicateHealthConnectMeals,
                                 isHealthConnectAvailable = isHealthConnectAvailable,
                                 hasHealthConnectPermission = hasHealthConnectPermission,
                                 onSyncNow = onSyncToGoogleHealth,
@@ -662,6 +669,9 @@ private fun GoogleHealthSyncCard(
     syncStatus: String,
     lastSyncTime: String?,
     autoSyncEnabled: Boolean,
+    nutritionSyncDestination: NutritionSyncDestination = NutritionSyncDestination.HEALTH_CONNECT_ONLY,
+    onSelectNutritionSyncDestination: (NutritionSyncDestination) -> Unit = {},
+    onCleanupDuplicateMeals: () -> Unit = {},
     isHealthConnectAvailable: Boolean,
     hasHealthConnectPermission: Boolean = false,
     onSyncNow: () -> Unit,
@@ -928,6 +938,74 @@ private fun GoogleHealthSyncCard(
                     modifier = Modifier.fillMaxWidth(),
                     testTag = "sync_full_history_button"
                 )
+
+                // Anti-duplicate routing selector (prevents echo loop with Health Sync)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = tr("ปลายทางส่งอาหาร (ป้องกันข้อมูลซ้อน)", "Meal Sync Target (Anti-Duplicate)"),
+                        color = TextSecondary,
+                        fontFamily = ChillaxRoundedDisplayFamily,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val options = listOf(
+                            NutritionSyncDestination.HEALTH_CONNECT_ONLY to tr("HC (แนะนำ)", "HC (Rec.)"),
+                            NutritionSyncDestination.HUAWEI_ONLY to tr("Huawei เท่านั้น", "Huawei Only"),
+                            NutritionSyncDestination.OFF to tr("ปิดส่งอาหาร", "Off")
+                        )
+                        options.forEach { (dest, label) ->
+                            val selected = nutritionSyncDestination == dest
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .testTag("nutrition_dest_${dest.wire}")
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) EmeraldMist.copy(alpha = 0.18f) else CrystalGlassElevated)
+                                    .border(
+                                        1.dp,
+                                        if (selected) EmeraldMist else SpecularBorder,
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { onSelectNutritionSyncDestination(dest) }
+                                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) EmeraldMist else TextSecondary,
+                                    fontFamily = OutfitBodyFamily,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = tr(
+                            "หากใช้แอป Health Sync อยู่ แนะนำส่งทางเดียว (หรือปิดส่งอาหารใน Health Sync) เพื่อกันข้อมูลซ้อนกัน",
+                            "When using Health Sync, pick one destination (or disable nutrition sync in Health Sync) to avoid duplicates."
+                        ),
+                        color = TextTertiary,
+                        fontFamily = OutfitBodyFamily,
+                        fontSize = 10.sp
+                    )
+                    CrystalButton(
+                        text = tr("ล้างอาหารซ้ำใน HC", "Clean Duplicate Meals in HC"),
+                        icon = Icons.Default.Sync,
+                        onClick = onCleanupDuplicateMeals,
+                        enabled = !isSyncing,
+                        isPrimary = false,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "cleanup_duplicate_hc_meals_button"
+                    )
+                }
 
                 val huaweiReady = huaweiHealthStatus.isAuthorized
                 val huaweiActionText = when {

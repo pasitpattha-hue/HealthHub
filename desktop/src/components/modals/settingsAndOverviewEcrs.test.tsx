@@ -180,4 +180,60 @@ describe('ECRS Redesign — Settings Progressive Disclosure & Overview Command C
     expect(onSyncDrive).toHaveBeenCalledTimes(1);
     expect(onOpenIceCard).toHaveBeenCalledTimes(1);
   });
+
+  it('renders 1-click self-update button when desktop updater bridge is available', async () => {
+    const installDesktopUpdate = vi.fn().mockResolvedValue({ started: true, version: '7.6.0' });
+    (window as { HealthHubDesktop?: unknown }).HealthHubDesktop = {
+      isElectron: true,
+      installDesktopUpdate,
+    };
+
+    try {
+      await act(async () => {
+        root!.render(
+          <SettingsModal
+            isOpen={true}
+            spreadsheetId="1ConfiguredDemoSheetId999"
+            gasUrl={DEFAULT_GAS_URL}
+            activeYear={2026}
+            telemetry={SAMPLE_TELEMETRY}
+            initialOtaInfo={{
+              tagName: 'v7.6.0',
+              versionName: '7.6.0',
+              currentVersionName: '7.5.0',
+              isUpdateAvailable: true,
+              changelog: 'Auto-update test release',
+              releaseUrl: 'https://github.com/pasitpattha-hue/HealthHub/releases/tag/v7.6.0',
+              pcZipDownloadUrl:
+                'https://github.com/pasitpattha-hue/HealthHub/releases/download/v7.6.0/HealthHub-v7.6.0-pc-portable.zip',
+              pcZipFileName: 'HealthHub-v7.6.0-pc-portable.zip',
+              noReleasePublishedYet: false,
+            }}
+            onClose={() => {}}
+            onSave={() => {}}
+            onImportBackup={() => {}}
+            onYearlyRollover={() => {}}
+            onToast={() => {}}
+          />
+        );
+      });
+
+      const btn = host!.querySelector('[data-testid="ota-self-update-btn"]') as HTMLButtonElement | null;
+      expect(btn).not.toBeNull();
+      expect(btn!.textContent).toContain('อัปเดตอัตโนมัติ & รีสตาร์ท');
+
+      await act(async () => {
+        btn!.click();
+      });
+
+      expect(installDesktopUpdate).toHaveBeenCalledWith({
+        downloadUrl:
+          'https://github.com/pasitpattha-hue/HealthHub/releases/download/v7.6.0/HealthHub-v7.6.0-pc-portable.zip',
+        version: '7.6.0',
+        fileName: 'HealthHub-v7.6.0-pc-portable.zip',
+      });
+    } finally {
+      delete (window as { HealthHubDesktop?: unknown }).HealthHubDesktop;
+    }
+  });
 });

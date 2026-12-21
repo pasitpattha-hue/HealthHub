@@ -48,8 +48,14 @@ object HealthConnectNutritionMapper {
 
     val ECOSYSTEM_PERMISSIONS: Set<String> = ALL_SYNC_PERMISSIONS + WEIGHT_PERMISSIONS + HYDRATION_PERMISSIONS
 
+    fun normalizeMealName(name: String): String =
+        name.trim().lowercase().replace(Regex("\\s+"), " ")
+
+    private fun round1Str(v: Double): String =
+        String.format(java.util.Locale.US, "%.1f", v)
+
     private fun mealDedupeKey(meal: MealEntity): String {
-        val normalizedName = meal.name.trim().lowercase().replace(Regex("\\s+"), " ")
+        val normalizedName = normalizeMealName(meal.name)
         val mealTypeCode = mapMealType(meal.mealType)
         return "${meal.date}|$mealTypeCode|$normalizedName|${meal.calories}|${meal.proteinG.roundToInt()}"
     }
@@ -75,7 +81,125 @@ object HealthConnectNutritionMapper {
         "healthhub_meal_${dateStr}_${mealId}"
 
     fun buildMealContentFingerprint(meal: MealEntity): String =
-        "${meal.date}|${mapMealType(meal.mealType)}|${meal.name.trim()}|${meal.calories}|${meal.proteinG}|${meal.carbsG}|${meal.fatG}|${meal.sodiumMg}|${meal.sugarG}|${meal.fiberG}"
+        "${meal.date}|${mapMealType(meal.mealType)}|${normalizeMealName(meal.name)}|${meal.calories}|${round1Str(meal.proteinG)}|${round1Str(meal.carbsG)}|${round1Str(meal.fatG)}|${meal.sodiumMg}|${round1Str(meal.sugarG)}|${round1Str(meal.fiberG)}"
+
+    /**
+     * Checks whether [existing] (from Health Connect) represents the same meal as [meal],
+     * distinguishing own-package records from external writers such as Health Sync (`nl.appyhapps.healthsync`).
+     */
+    fun isSameMealAsExistingHcRecord(
+        meal: MealEntity,
+        existing: ExistingHcNutritionSnapshot,
+        selfPackageName: String,
+        expectedClientId: String
+    ): Boolean {
+        val normMealName = normalizeMealName(meal.name)
+        val normExistingName = normalizeMealName(existing.name)
+        val calDiff = kotlin.math.abs(existing.calories - meal.calories)
+        val mappedType = mapMealType(meal.mealType)
+
+        if (existing.dataOriginPackage == selfPackageName) {
+            if (!existing.clientRecordId.isNullOrBlank() && existing.clientRecordId == expectedClientId) {
+                return true
+            }
+            return normMealName.isNotEmpty() &&
+                normExistingName == normMealName &&
+                calDiff <= 5 &&
+                existing.mealType == mappedType
+        }
+
+        // External writer (e.g. Health Sync, Huawei Health)
+        if (calDiff > 5) return false
+        val nameOverlap = normMealName.isNotEmpty() && normExistingName.isNotEmpty() && (
+            normExistingName == normMealName ||
+                normExistingName.contains(normMealName) ||
+                normMealName.contains(normExistingName)
+            )
+        val macroAndTypeMatch = kotlin.math.abs(existing.proteinG - meal.proteinG) <= 2.0 &&
+            (existing.mealType == mappedType || existing.mealType == MealType.MEAL_TYPE_UNKNOWN)
+        return nameOverlap || macroAndTypeMatch
+    }
+
+    /**
+     * Reconciles [desired] meals (with canonical clientRecordIds) against records already stored in
+     * Health Connect for the same day. External records are consumed at most once so two genuinely
+     * identical snacks on the same day aren't both suppressed by a single external entry.
+     */
+    fun planHealthConnectDedupe(
+        desired: List<Pair<MealEntity, String>>,
+        existingRecords: List<ExistingHcNutritionSnapshot>,
+        selfPackageName: String
+    ): NutritionHcDedupePlan {
+        val availableExternal = existingRecords
+            .filter { it.dataOriginPackage != selfPackageName }
+            .toMutableList()
+        val ownRecords = existingRecords.filter { it.dataOriginPackage == selfPackageName }
+        val consumedOwnIds = mutableSetOf<String>()
+        val obsoleteOwnIds = linkedSetOf<String>()
+        val toInsert = mutableListOf<Pair<MealEntity, String>>()
+        val ledgerMatchedExternal = mutableListOf<Pair<MealEntity, String>>()
+        var skippedExternalCount = 0
+        var skippedOwnCount = 0
+
+        for ((meal, clientId) in desired) {
+            // 1. Check external writers first (e.g. Health Sync) to prevent cross-app duplication.
+            val extIdx = availableExternal.indexOfFirst { ext ->
+                isSameMealAsExistingHcRecord(meal, ext, selfPackageName, clientId)
+            }
+            if (extIdx >= 0) {
+                availableExternal.removeAt(extIdx)
+                skippedExternalCount++
+                ledgerMatchedExternal.add(meal to clientId)
+                // Any own-package copies of this same meal are now duplicates of Health Sync's record.
+                ownRecords.filter { own ->
+                    own.recordId !in consumedOwnIds &&
+                        isSameMealAsExistingHcRecord(meal, own, selfPackageName, clientId)
+                }.forEach { dup ->
+                    if (dup.recordId.isNotBlank()) obsoleteOwnIds.add(dup.recordId)
+                    consumedOwnIds.add(dup.recordId)
+                }
+                continue
+            }
+
+            // 2. Check own-package records for exact match or legacy/duplicate copies.
+            val matchingOwn = ownRecords.filter { own ->
+                own.recordId !in consumedOwnIds &&
+                    isSameMealAsExistingHcRecord(meal, own, selfPackageName, clientId)
+            }
+            if (matchingOwn.isNotEmpty()) {
+                val canonical = matchingOwn.firstOrNull { it.clientRecordId == clientId }
+                matchingOwn.forEach { consumedOwnIds.add(it.recordId) }
+                // Any matching own records without canonical clientId (or extras) should be removed.
+                matchingOwn.filter { it !== canonical && it.recordId.isNotBlank() }
+                    .forEach { obsoleteOwnIds.add(it.recordId) }
+
+                val normName = normalizeMealName(meal.name)
+                val exactDataMatch = canonical != null &&
+                    kotlin.math.abs(canonical.calories - meal.calories) <= 1 &&
+                    kotlin.math.abs(canonical.proteinG - meal.proteinG) <= 0.5 &&
+                    normalizeMealName(canonical.name) == normName &&
+                    canonical.mealType == mapMealType(meal.mealType)
+                if (exactDataMatch) {
+                    skippedOwnCount++
+                    continue
+                }
+                if (canonical != null && canonical.recordId.isNotBlank()) {
+                    // Replace canonical if macros/name changed
+                    obsoleteOwnIds.add(canonical.recordId)
+                }
+            }
+
+            toInsert.add(meal to clientId)
+        }
+
+        return NutritionHcDedupePlan(
+            toInsert = toInsert,
+            skippedExternalCount = skippedExternalCount,
+            skippedAlreadyPresentOwnCount = skippedOwnCount,
+            obsoleteOwnRecordIds = obsoleteOwnIds.toList(),
+            ledgerMatchedExternal = ledgerMatchedExternal
+        )
+    }
 
     fun computeNutritionSyncDiff(
         meals: List<MealEntity>,

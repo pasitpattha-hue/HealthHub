@@ -7,8 +7,10 @@ import com.example.BuildConfig
 import com.example.data.health.CurveCritique
 import com.example.data.health.CurveSummary
 import com.example.data.model.CategoryType
+import com.example.domain.curve.ConcurrentMetricsContext
 import com.example.domain.curve.CurveHeuristicCoach
 import com.example.domain.curve.CurveSummaryJson
+import com.example.domain.curve.HealthSyncCompanionMetrics
 import com.example.ui.theme.AppLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -129,15 +131,17 @@ class GeminiService {
     companion object {
         private const val TAG = "GeminiService"
         private const val MODELS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
-        const val DEFAULT_GEMINI_MODEL = "gemini-flash-latest"
+        const val DEFAULT_GEMINI_MODEL = "gemini-4-helium"
         private val FALLBACK_MODELS = listOf(
+            "gemini-4-helium",
+            "gemini-4-hydrogen",
+            "gemini-4-neon",
             "gemini-flash-latest",
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite"
+            "gemini-3.8-flash",
+            "gemini-2.5-flash"
         )
-        private val LEGACY_DEAD_MODELS = setOf("gemini-4-hydrogen", "gemini-3.8-flash")
         private val EXCLUDED_MODEL_REGEX = Regex(
-            "(?:^|-)(?:tts|embedding|aqa|lyria|veo|imagen|robotics|computer-use|native-audio)(?:$|-)",
+            "(?:^|-)(?:tts|embedding|aqa|lyria|veo|imagen|robotics|computer-use|native-audio|image|nano-banana|transcribe|deep-research|antigravity|omni)(?:$|-)",
             RegexOption.IGNORE_CASE
         )
 
@@ -152,32 +156,155 @@ class GeminiService {
 
         val SUPPORTED_MODELS: List<AiModelOption> = listOf(
             AiModelOption(
+                id = "gemini-4-helium",
+                label = "Gemini 4 Helium",
+                badgeTh = "Gemini 4 • แนะนำ",
+                badgeEn = "Gemini 4 • Rec",
+                descTh = "โมเดล Gemini 4 ความเร็วสูง เสถียรที่สุดสำหรับการวิเคราะห์สุขภาพและโค้ช AI",
+                descEn = "Fast, reliable Gemini 4 model recommended for health coaching and analysis"
+            ),
+            AiModelOption(
+                id = "gemini-4-hydrogen",
+                label = "Gemini 4 Hydrogen",
+                badgeTh = "Gemini 4",
+                badgeEn = "Gemini 4",
+                descTh = "Gemini 4 รุ่นประหยัดพลังงานและเร็วสำหรับงานประจำวัน",
+                descEn = "Efficient high-speed Gemini 4 model for everyday tasks"
+            ),
+            AiModelOption(
+                id = "gemini-4-neon",
+                label = "Gemini 4 Neon",
+                badgeTh = "Gemini 4",
+                badgeEn = "Gemini 4",
+                descTh = "Gemini 4 สมดุลความฉลาดและความเร็วสำหรับวิเคราะห์กราฟเชิงลึก",
+                descEn = "Balanced frontier Gemini 4 model for deep workout curve analysis"
+            ),
+            AiModelOption(
+                id = "gemini-4-carbon",
+                label = "Gemini 4 Carbon",
+                badgeTh = "Gemini 4 Pro",
+                badgeEn = "Gemini 4 Pro",
+                descTh = "Gemini 4 รุ่นเรือธงเน้นการให้เหตุผลซับซ้อนที่สุด",
+                descEn = "Flagship Gemini 4 reasoning model for complex analysis"
+            ),
+            AiModelOption(
+                id = "gemini-4-argon",
+                label = "Gemini 4 Argon",
+                badgeTh = "Gemini 4",
+                badgeEn = "Gemini 4",
+                descTh = "โมเดลในตระกูล Gemini 4 สำหรับงานวิเคราะห์ทั่วไป",
+                descEn = "Gemini 4 family model for general analysis"
+            ),
+            AiModelOption(
+                id = "gemini-helium",
+                label = "Gemini Helium",
+                badgeTh = "Gemini 4",
+                badgeEn = "Gemini 4",
+                descTh = "Alias ความเร็วสูงในตระกูล Helium",
+                descEn = "High-speed Helium family alias"
+            ),
+            AiModelOption(
                 id = "gemini-flash-latest",
                 label = "Gemini Flash Latest",
                 badgeTh = "อัตโนมัติ",
                 badgeEn = "Auto",
                 descTh = "เลือก Gemini Flash รุ่นล่าสุดจาก Google AI อัตโนมัติ",
                 descEn = "Automatically tracks the latest Gemini Flash release from Google AI"
+            ),
+            AiModelOption(
+                id = "gemini-pro-latest",
+                label = "Gemini Pro Latest",
+                badgeTh = "อัตโนมัติ",
+                badgeEn = "Auto",
+                descTh = "เลือก Gemini Pro รุ่นล่าสุดจาก Google AI อัตโนมัติ",
+                descEn = "Automatically tracks the latest Gemini Pro release"
+            ),
+            AiModelOption(
+                id = "gemini-3.8-flash",
+                label = "Gemini 3.8 Flash",
+                badgeTh = "Flash",
+                badgeEn = "Flash",
+                descTh = "รุ่นเสถียรสายความเร็วสูง ตระกูล Gemini 3.8",
+                descEn = "Fast GA workhorse in the Gemini 3.8 family"
+            ),
+            AiModelOption(
+                id = "gemini-3.5-flash",
+                label = "Gemini 3.5 Flash",
+                badgeTh = "Flash",
+                badgeEn = "Flash",
+                descTh = "รุ่นสมดุล ตระกูล Gemini 3.5",
+                descEn = "Balanced Gemini 3.5 Flash model"
+            ),
+            AiModelOption(
+                id = "gemini-3.5-flash-lite",
+                label = "Gemini 3.5 Flash Lite",
+                badgeTh = "ประหยัด",
+                badgeEn = "Lite",
+                descTh = "รุ่นเร็วและประหยัดโควต้าที่สุดในตระกูล 3.5",
+                descEn = "Fastest low-cost Gemini 3.5 tier"
+            ),
+            AiModelOption(
+                id = "gemini-2.5-flash",
+                label = "Gemini 2.5 Flash",
+                badgeTh = "สำรอง",
+                badgeEn = "Legacy",
+                descTh = "รุ่นสำรองตระกูล Gemini 2.5",
+                descEn = "Fallback Gemini 2.5 Flash model"
             )
         )
 
+        private val CURATED_BY_ID: Map<String, AiModelOption> by lazy {
+            SUPPORTED_MODELS.associateBy { it.id }
+        }
+
         fun normalizeModelId(raw: String?): String {
             val cleaned = raw?.trim().orEmpty()
-            return if (cleaned.isBlank() || LEGACY_DEAD_MODELS.contains(cleaned.lowercase())) {
-                DEFAULT_GEMINI_MODEL
-            } else {
-                cleaned
-            }
+            return if (cleaned.isBlank()) DEFAULT_GEMINI_MODEL else cleaned
         }
 
         private fun scoreModelId(id: String): Double {
-            if (id == DEFAULT_GEMINI_MODEL) return 10_000.0
-            if (id.endsWith("-latest")) return 9_000.0
+            if (id == DEFAULT_GEMINI_MODEL) return 30_000.0
+            if (id.startsWith("gemini-4-", ignoreCase = true) || id.equals("gemini-helium", ignoreCase = true)) {
+                val sub = when {
+                    id.contains("helium", ignoreCase = true) -> 900.0
+                    id.contains("hydrogen", ignoreCase = true) -> 800.0
+                    id.contains("neon", ignoreCase = true) -> 700.0
+                    id.contains("carbon", ignoreCase = true) -> 600.0
+                    id.contains("argon", ignoreCase = true) -> 500.0
+                    else -> 400.0
+                }
+                return 20_000.0 + sub
+            }
+            if (id.equals("gemini-flash-latest", ignoreCase = true)) return 15_500.0
+            if (id.equals("gemini-pro-latest", ignoreCase = true)) return 15_400.0
+            if (id.endsWith("-latest", ignoreCase = true)) return 15_000.0
             val verMatch = Regex("""gemini-(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE).find(id)
             val ver = (verMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: 0.0) * 100.0
             val flashBonus = if (id.contains("flash", ignoreCase = true)) 30.0 else 0.0
             val stableBonus = if (id.contains("preview", ignoreCase = true) || id.contains("exp", ignoreCase = true)) 0.0 else 10.0
             return ver + flashBonus + stableBonus
+        }
+
+        /**
+         * Extracts answer text from a Gemini `generateContent` JSON response while skipping
+         * Gemini 4 / thinking-model internal `thought: true` parts.
+         */
+        fun extractResponseText(responseBody: String): String? {
+            return runCatching {
+                val parts = JSONObject(responseBody)
+                    .optJSONArray("candidates")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?: return null
+                for (i in 0 until parts.length()) {
+                    val part = parts.optJSONObject(i) ?: continue
+                    if (part.optBoolean("thought", false)) continue
+                    val text = part.optString("text", "")
+                    if (text.isNotBlank()) return text
+                }
+                null
+            }.getOrNull()
         }
 
         fun parseAvailableModelsJson(jsonBody: String): List<AiModelOption> {
@@ -197,14 +324,20 @@ class GeminiService {
                 }
                 if (!supportsGenerate) continue
 
-                val displayName = obj.optString("displayName").trim().ifBlank { id }
+                val curated = CURATED_BY_ID[id]
+                val displayName = curated?.label ?: obj.optString("displayName").trim().ifBlank { id }
                 val desc = obj.optString("description").trim()
-                val (badgeTh, badgeEn) = when {
-                    id.endsWith("-latest") -> "อัตโนมัติ" to "Auto"
-                    id.contains("lite", ignoreCase = true) -> "ประหยัด" to "Lite"
-                    id.contains("pro", ignoreCase = true) -> "Pro" to "Pro"
-                    id.contains("flash", ignoreCase = true) -> "เร็ว" to "Flash"
-                    else -> "Gemini" to "Gemini"
+                val (badgeTh, badgeEn) = if (curated != null) {
+                    curated.badgeTh to curated.badgeEn
+                } else {
+                    when {
+                        id.startsWith("gemini-4", ignoreCase = true) || id.equals("gemini-helium", ignoreCase = true) -> "Gemini 4" to "Gemini 4"
+                        id.endsWith("-latest") -> "อัตโนมัติ" to "Auto"
+                        id.contains("lite", ignoreCase = true) -> "ประหยัด" to "Lite"
+                        id.contains("pro", ignoreCase = true) -> "Pro" to "Pro"
+                        id.contains("flash", ignoreCase = true) -> "Flash" to "Flash"
+                        else -> "Gemini" to "Gemini"
+                    }
                 }
                 out.add(
                     AiModelOption(
@@ -212,8 +345,8 @@ class GeminiService {
                         label = displayName,
                         badgeTh = badgeTh,
                         badgeEn = badgeEn,
-                        descTh = desc,
-                        descEn = desc
+                        descTh = curated?.descTh?.ifBlank { desc } ?: desc,
+                        descEn = curated?.descEn?.ifBlank { desc } ?: desc
                     )
                 )
             }
@@ -309,9 +442,9 @@ class GeminiService {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
-        .callTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
+        .callTimeout(50, TimeUnit.SECONDS)
         .build()
 
     @Volatile
@@ -437,8 +570,21 @@ class GeminiService {
                     }
                     lastCode = response.code
                     lastBody = body
-                    lastError = "HTTP ${response.code}"
+                    lastError = if (response.code == 429) {
+                        "โควต้าชั่วคราวเต็ม (HTTP 429) ลองเลือกโมเดลอื่นเช่น gemini-4-helium"
+                    } else {
+                        "HTTP ${response.code}"
+                    }
                     Log.w(TAG, "Model $model failed with HTTP ${response.code}, trying fallback if available")
+                    if (!allowFallback || response.code !in setOf(400, 404, 429, 503)) {
+                        return GenerateCallResult(
+                            success = false,
+                            httpCode = lastCode,
+                            body = lastBody,
+                            modelUsed = model,
+                            errorMessage = lastError
+                        )
+                    }
                 }
             } catch (e: Exception) {
                 lastError = e.message ?: e::class.java.simpleName
@@ -784,12 +930,8 @@ class GeminiService {
     }
 
     private fun parseMealEstimateResponse(responseBody: String): MealPhotoEstimate {
-        val root = JSONObject(responseBody)
-        val candidates = root.getJSONArray("candidates")
-        val candidate = candidates.getJSONObject(0)
-        val content = candidate.getJSONObject("content")
-        val parts = content.getJSONArray("parts")
-        val text = parts.getJSONObject(0).getString("text")
+        val text = extractResponseText(responseBody)
+            ?: throw IllegalStateException("Empty Gemini response")
 
         val json = JSONObject(text.trim().removeSurrounding("```json", "```").trim())
         val ingredientsArr = json.optJSONArray("detectedIngredients")
@@ -847,12 +989,8 @@ class GeminiService {
     }
 
     private fun parseGeminiResponse(responseBody: String): AiExtractedHealthData {
-        val root = JSONObject(responseBody)
-        val candidates = root.getJSONArray("candidates")
-        val candidate = candidates.getJSONObject(0)
-        val content = candidate.getJSONObject("content")
-        val parts = content.getJSONArray("parts")
-        val text = parts.getJSONObject(0).getString("text")
+        val text = extractResponseText(responseBody)
+            ?: throw IllegalStateException("Empty Gemini response")
 
         val json = JSONObject(text.trim().removeSurrounding("```json", "```").trim())
         val categoryStr = json.optString("category", "NUTRITION").uppercase()
@@ -1270,10 +1408,12 @@ class GeminiService {
     suspend fun critiqueWorkoutCurve(
         summary: CurveSummary,
         language: AppLanguage = AppLanguage.TH,
-        apiKeyOverride: String? = null
+        apiKeyOverride: String? = null,
+        concurrentMetrics: ConcurrentMetricsContext? = null
     ): Result<CurveCritique> = withContext(Dispatchers.IO) {
         fun offline(aiIncomplete: Boolean): Result<CurveCritique> = Result.success(
-            CurveHeuristicCoach.critique(summary, language).copy(aiIncomplete = aiIncomplete)
+            CurveHeuristicCoach.critique(summary, language, concurrentMetrics = concurrentMetrics)
+                .copy(aiIncomplete = aiIncomplete)
         )
 
         val apiKey = resolveGeminiApiKey(apiKeyOverride)
@@ -1284,19 +1424,25 @@ class GeminiService {
             val systemPrompt = if (thai) {
                 "คุณคือโค้ชความอดทน (endurance coach) ที่วิเคราะห์ 'กราฟพฤติกรรมการออกกำลังกาย' " +
                     "ใช้เฉพาะตัวเลขที่ให้มา ห้ามแต่งค่าเพิ่ม ถ้า status ของตัวชี้วัดไม่ใช่ ok ให้บอกว่าประเมินไม่ได้ " +
+                    "หากมีข้อมูล concurrentMetrics ให้ระบุว่าเป็นออกกำลังกาย (workout) หรือเดินระหว่างวัน (daily_walk) " +
+                    "และเชื่อมโยงค่าสุขภาพช่วงเวลาเดียวกัน (การนอน/HRV, SpO2, Stress, ก้าว, โภชนาการ, น้ำหนัก) เข้าในการวิเคราะห์ " +
                     "ใช้ภาษาไทยกระชับ ไม่ใช่คำวินิจฉัยทางการแพทย์ ตอบเป็น JSON ตาม schema เท่านั้น"
             } else {
                 "You are an endurance coach analysing a workout behavioral curve. Use ONLY the numbers given; " +
-                    "never invent values. If a metric status is not ok, say it is unavailable. Answer in concise English, " +
-                    "non-medical language, and reply as JSON matching the schema only."
+                    "never invent values. If a metric status is not ok, say it is unavailable. When concurrentMetrics is provided, " +
+                    "distinguish workout vs daily_walk and weave same-window metrics (sleep/HRV, SpO2, stress, steps, nutrition, weight) into the critique. " +
+                    "Answer in concise English, non-medical language, and reply as JSON matching the schema only."
             }
+            val companionBlock = concurrentMetrics?.let {
+                "\nconcurrentMetrics:\n" + HealthSyncCompanionMetrics.toJsonString(it)
+            }.orEmpty()
             val instruction = if (thai) {
                 "วิเคราะห์การคุมเพซ (headlineTh, pacingTh: splits/positive-negative split/late fade), ภูมิประเทศ (terrainTh: ขึ้น/ราบ/ลง และ overstride), " +
-                    "ความล้า (fatigueTh: cardiac drift พร้อมข้อควรระวังเรื่องภูมิประเทศ, cadence decay, HR recovery 60 วินาที) " +
+                    "ความล้า (fatigueTh: cardiac drift พร้อมข้อควรระวังเรื่องภูมิประเทศ, cadence decay, HR recovery 60 วินาที และค่าสุขภาพร่วมถ้ามี) " +
                     "และคำแนะนำ 1-3 ข้อ (recommendationsTh). ข้อมูล hh.curve.v1:\n"
             } else {
                 "Critique pacing (headlineTh, pacingTh: splits, positive/negative split, late fade), terrain (terrainTh: up/flat/down and overstride), " +
-                    "fatigue (fatigueTh: cardiac drift with the terrain caveat, cadence decay, 60 s HR recovery) and give 1-3 actionable " +
+                    "fatigue (fatigueTh: cardiac drift with the terrain caveat, cadence decay, 60 s HR recovery, and concurrent metrics if present) and give 1-3 actionable " +
                     "recommendations (recommendationsTh). Fields keep their *Th names but must be written in English. hh.curve.v1 data:\n"
             }
             fun strSchema() = JSONObject().put("type", "STRING")
@@ -1319,11 +1465,11 @@ class GeminiService {
             val requestJson = JSONObject().apply {
                 put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
                 put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(
-                    JSONObject().put("text", instruction + CurveSummaryJson.toJson(summary))
+                    JSONObject().put("text", instruction + CurveSummaryJson.toJson(summary) + companionBlock)
                 ))))
                 put("generationConfig", JSONObject().apply {
                     put("temperature", 0.4)
-                    put("maxOutputTokens", 900)
+                    put("maxOutputTokens", 2048)
                     put("responseMimeType", "application/json")
                     put("responseSchema", schema)
                 })
@@ -1349,10 +1495,7 @@ class GeminiService {
     /** Validates the AI answer: 4 non-empty strings (<= 600 chars) and 1..3 recommendations. */
     internal fun parseCurveCritiqueResponse(responseBody: String, model: String): CurveCritique? {
         return runCatching {
-            val text = JSONObject(responseBody)
-                .optJSONArray("candidates")?.optJSONObject(0)
-                ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
-                ?.optString("text").orEmpty()
+            val text = extractResponseText(responseBody).orEmpty()
             if (text.isBlank()) return null
             val o = JSONObject(text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
             fun field(k: String): String? =
@@ -1431,13 +1574,7 @@ class GeminiService {
                 return@withContext generateContextAwareCoachReply(userMessage)
             }
 
-            val root = JSONObject(call.body)
-            val text = root.optJSONArray("candidates")
-                ?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-                ?.optString("text")
+            val text = extractResponseText(call.body)
 
             if (!text.isNullOrBlank()) text.trim() else generateContextAwareCoachReply(userMessage)
         } catch (e: Exception) {

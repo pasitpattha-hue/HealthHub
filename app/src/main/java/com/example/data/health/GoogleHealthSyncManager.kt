@@ -67,6 +67,13 @@ class GoogleHealthSyncManager {
         ): NutritionSyncDiff =
             HealthConnectNutritionMapper.computeNutritionSyncDiff(meals, existingLedger, targetDates)
 
+        fun planHealthConnectDedupe(
+            desired: List<Pair<MealEntity, String>>,
+            existingRecords: List<ExistingHcNutritionSnapshot>,
+            selfPackageName: String
+        ): NutritionHcDedupePlan =
+            HealthConnectNutritionMapper.planHealthConnectDedupe(desired, existingRecords, selfPackageName)
+
         fun mapMealType(typeString: String): Int =
             HealthConnectNutritionMapper.mapMealType(typeString)
     }
@@ -244,7 +251,54 @@ class GoogleHealthSyncManager {
         }
     }
 
-    suspend fun syncMeal(context: Context, meal: MealEntity): HealthSyncResult = syncMutex.withLock {
+    private suspend fun readDayNutritionSnapshots(
+        client: HealthConnectClient,
+        granted: Set<String>,
+        dateStr: String,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): List<ExistingHcNutritionSnapshot> {
+        if (!granted.contains(HealthPermission.getReadPermission(NutritionRecord::class))) {
+            return emptyList()
+        }
+        return try {
+            val (dayStart, dayEnd) = resolveDayTimeWindow(dateStr, zoneId)
+            val records = mutableListOf<NutritionRecord>()
+            var pageToken: String? = null
+            do {
+                val res = client.readRecords(
+                    ReadRecordsRequest(
+                        recordType = NutritionRecord::class,
+                        timeRangeFilter = TimeRangeFilter.between(dayStart, dayEnd),
+                        pageToken = pageToken
+                    )
+                )
+                records.addAll(res.records)
+                pageToken = res.pageToken
+            } while (!pageToken.isNullOrBlank())
+
+            records.map { r ->
+                ExistingHcNutritionSnapshot(
+                    recordId = r.metadata.id,
+                    clientRecordId = r.metadata.clientRecordId,
+                    dataOriginPackage = r.metadata.dataOrigin.packageName,
+                    name = r.name.orEmpty(),
+                    mealType = r.mealType,
+                    calories = r.energy?.inKilocalories?.roundToInt() ?: 0,
+                    proteinG = r.protein?.inGrams ?: 0.0,
+                    startTimeEpochMs = r.startTime.toEpochMilli()
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not inspect existing Health Connect nutrition records for $dateStr: ${e.message}")
+            emptyList()
+        }
+    }
+
+    suspend fun syncMeal(
+        context: Context,
+        meal: MealEntity,
+        dayMeals: List<MealEntity> = listOf(meal)
+    ): HealthSyncResult = syncMutex.withLock {
         if (!isHealthConnectAvailable(context)) {
             val status = getSdkStatus(context)
             return@withLock HealthSyncResult.Unavailable(
@@ -261,7 +315,12 @@ class GoogleHealthSyncManager {
                 return@withLock HealthSyncResult.PermissionRequired(ECOSYSTEM_PERMISSIONS)
             }
 
-            val clientId = buildStableMealClientRecordId(meal)
+            val scopedDayMeals = if (dayMeals.isNotEmpty()) dayMeals else listOf(meal)
+            val assigned = assignStableMealClientRecordIds(scopedDayMeals)
+            val targetPair = assigned.firstOrNull { (m, _) ->
+                if (meal.id > 0L) m.id == meal.id else m.name == meal.name && m.calories == meal.calories && m.mealType == meal.mealType
+            } ?: (meal to buildStableMealClientRecordId(meal))
+            val clientId = targetPair.second
             val fingerprint = buildMealContentFingerprint(meal)
             val mealLedger = HealthConnectLedgerStore.loadLedger(context, HealthConnectLedgerStore.KEY_MEAL_PREFIX)
             if (mealLedger[clientId] == fingerprint) {
@@ -269,6 +328,25 @@ class GoogleHealthSyncManager {
             }
 
             val zoneId = ZoneId.systemDefault()
+            val existingSnapshots = readDayNutritionSnapshots(client, granted, meal.date, zoneId)
+            val dedupePlan = planHealthConnectDedupe(listOf(targetPair), existingSnapshots, context.packageName)
+            if (dedupePlan.obsoleteOwnRecordIds.isNotEmpty()) {
+                runCatching {
+                    dedupePlan.obsoleteOwnRecordIds.chunked(100).forEach { chunk ->
+                        client.deleteRecords(NutritionRecord::class, chunk, emptyList())
+                    }
+                }
+            }
+            if (dedupePlan.toInsert.isEmpty()) {
+                HealthConnectLedgerStore.saveLedger(context, HealthConnectLedgerStore.KEY_MEAL_PREFIX, mapOf(clientId to fingerprint))
+                val msg = if (dedupePlan.skippedExternalCount > 0) {
+                    "ข้าม '${meal.name}' เพราะมีใน Health Connect แล้ว (ป้องกันข้อมูลซ้อนกับ Health Sync)"
+                } else {
+                    "Already synced ${meal.name} (${meal.calories} kcal)"
+                }
+                return@withLock HealthSyncResult.Success(0, meal.calories, msg)
+            }
+
             val (startInstant, endInstant) = resolveMealTimeRange(meal, zoneId = zoneId)
             val offset = zoneId.rules.getOffset(endInstant)
             val record = buildNutritionRecord(meal, startInstant, endInstant, offset, clientId)
@@ -333,18 +411,46 @@ class GoogleHealthSyncManager {
                     )
                 }
 
-                val records = diff.toInsert.mapIndexed { index, (meal, clientId) ->
+                val existingSnapshots = readDayNutritionSnapshots(client, granted, dateStr, zoneId)
+                val dedupePlan = planHealthConnectDedupe(diff.toInsert, existingSnapshots, context.packageName)
+                if (dedupePlan.obsoleteOwnRecordIds.isNotEmpty()) {
+                    runCatching {
+                        dedupePlan.obsoleteOwnRecordIds.chunked(100).forEach { chunk ->
+                            client.deleteRecords(NutritionRecord::class, chunk, emptyList())
+                        }
+                    }
+                }
+                if (dedupePlan.ledgerMatchedExternal.isNotEmpty()) {
+                    HealthConnectLedgerStore.saveLedger(
+                        context,
+                        HealthConnectLedgerStore.KEY_MEAL_PREFIX,
+                        dedupePlan.ledgerMatchedExternal.associate { (m, id) -> id to buildMealContentFingerprint(m) }
+                    )
+                }
+                if (dedupePlan.toInsert.isEmpty()) {
+                    val skipNote = if (dedupePlan.skippedExternalCount > 0) {
+                        " • ข้าม ${dedupePlan.skippedExternalCount} มื้อที่ซ้ำกับ Health Sync"
+                    } else ""
+                    return@withLock HealthSyncResult.Success(
+                        0, totalKcal, "ข้อมูลอาหารวันที่ $dateStr ($totalKcal kcal) ซิงค์ตรงกันอยู่แล้ว (${diff.unchangedCount + dedupePlan.skippedAlreadyPresentOwnCount} มื้อ$skipNote)"
+                    )
+                }
+
+                val records = dedupePlan.toInsert.mapIndexed { index, (meal, clientId) ->
                     val (mealStart, mealEnd) = resolveMealTimeRange(meal, index, zoneId)
                     buildNutritionRecord(meal, mealStart, mealEnd, zoneId.rules.getOffset(mealEnd), clientId)
                 }
                 val response = client.insertRecords(records)
-                val insertedMap = diff.toInsert.associate { (meal, clientId) -> clientId to buildMealContentFingerprint(meal) }
+                val insertedMap = dedupePlan.toInsert.associate { (meal, clientId) -> clientId to buildMealContentFingerprint(meal) }
                 HealthConnectLedgerStore.saveLedger(context, HealthConnectLedgerStore.KEY_MEAL_PREFIX, insertedMap)
 
+                val skipNote = if (dedupePlan.skippedExternalCount > 0) {
+                    ", ${dedupePlan.skippedExternalCount} skipped (Health Sync duplicate)"
+                } else ""
                 HealthSyncResult.Success(
                     recordsCount = response.recordIdsList.size,
                     totalKcal = totalKcal,
-                    message = "Successfully pushed $totalKcal kcal (${records.size} changed, ${diff.unchangedCount} unchanged) to Health Connect",
+                    message = "Successfully pushed $totalKcal kcal (${records.size} changed, ${diff.unchangedCount} unchanged$skipNote) to Health Connect",
                     pushedRecordIds = response.recordIdsList
                 )
             } else {
@@ -482,19 +588,38 @@ class GoogleHealthSyncManager {
             }
 
             val nutritionRecords = mutableListOf<NutritionRecord>()
-            mealsToInsert.groupBy { it.first.date }.toSortedMap().forEach { (_, dayPairs) ->
-                dayPairs.forEachIndexed { index, (meal, clientId) ->
+            val ledgerUpdates = linkedMapOf<String, String>()
+            var skippedExternalTotal = 0
+            var cleanedObsoleteTotal = 0
+
+            mealsToInsert.groupBy { it.first.date }.toSortedMap().forEach { (dateStr, dayPairs) ->
+                val existingSnapshots = readDayNutritionSnapshots(client, granted, dateStr, zoneId)
+                val dedupePlan = planHealthConnectDedupe(dayPairs, existingSnapshots, context.packageName)
+                skippedExternalTotal += dedupePlan.skippedExternalCount
+                if (dedupePlan.obsoleteOwnRecordIds.isNotEmpty()) {
+                    cleanedObsoleteTotal += dedupePlan.obsoleteOwnRecordIds.size
+                    runCatching {
+                        dedupePlan.obsoleteOwnRecordIds.chunked(100).forEach { chunk ->
+                            client.deleteRecords(NutritionRecord::class, chunk, emptyList())
+                        }
+                    }
+                }
+                dedupePlan.ledgerMatchedExternal.forEach { (meal, clientId) ->
+                    ledgerUpdates[clientId] = buildMealContentFingerprint(meal)
+                }
+                dedupePlan.toInsert.forEachIndexed { index, (meal, clientId) ->
                     val (mealStart, mealEnd) = resolveMealTimeRange(meal, index, zoneId)
                     nutritionRecords.add(buildNutritionRecord(meal, mealStart, mealEnd, zoneId.rules.getOffset(mealEnd), clientId))
+                    ledgerUpdates[clientId] = buildMealContentFingerprint(meal)
                 }
             }
 
             nutritionRecords.chunked(100).forEach { batch -> client.insertRecords(batch) }
-            if (mealsToInsert.isNotEmpty()) {
+            if (ledgerUpdates.isNotEmpty()) {
                 HealthConnectLedgerStore.saveLedger(
                     context,
                     HealthConnectLedgerStore.KEY_MEAL_PREFIX,
-                    mealsToInsert.associate { (meal, clientId) -> clientId to buildMealContentFingerprint(meal) }
+                    ledgerUpdates
                 )
             }
 
@@ -537,10 +662,14 @@ class GoogleHealthSyncManager {
             }
 
             val totalKcal = scopedMeals.sumOf { it.calories }
+            val dedupeSummary = buildString {
+                if (skippedExternalTotal > 0) append(", skippedExternal=$skippedExternalTotal")
+                if (cleanedObsoleteTotal > 0) append(", cleanedDuplicates=$cleanedObsoleteTotal")
+            }
             val summaryMsg = if (effectiveReplace) {
-                "Backfilled ${nutritionRecords.size} meals across ${mealsByDate.size} days and $weightsSyncedCount weights to Health Connect"
+                "Backfilled ${nutritionRecords.size} meals across ${mealsByDate.size} days and $weightsSyncedCount weights to Health Connect$dedupeSummary"
             } else {
-                "Incremental sync: inserted=${nutritionRecords.size}, unchanged=$unchangedCount, weightsInserted=$weightsSyncedCount"
+                "Incremental sync: inserted=${nutritionRecords.size}, unchanged=$unchangedCount, weightsInserted=$weightsSyncedCount$dedupeSummary"
             }
             HistoryBackfillResult(
                 mealsSynced = nutritionRecords.size,
@@ -680,6 +809,100 @@ class GoogleHealthSyncManager {
             HealthSyncResult.Success(1, 0, "Pushed hydration ${volumeMl}ml to Health Connect", res.recordIdsList)
         } catch (e: Exception) {
             HealthSyncResult.Error(e, "Failed to push hydration: ${e.message}")
+        }
+    }
+
+    /**
+     * Scans recent Health Connect nutrition records and deletes duplicate own-package entries
+     * (either extra HealthHub copies of the same meal or HealthHub copies that overlap an external
+     * writer such as Health Sync).
+     */
+    suspend fun cleanupDuplicateOwnNutritionRecords(
+        context: Context,
+        daysBack: Long = 30L
+    ): HealthSyncResult = syncMutex.withLock {
+        if (!isHealthConnectAvailable(context)) {
+            return@withLock HealthSyncResult.Unavailable("Google Health Connect is not available on this device.")
+        }
+        return@withLock try {
+            val client = HealthConnectClient.getOrCreate(context)
+            val granted = client.permissionController.getGrantedPermissions()
+            if (!granted.contains(HealthPermission.getReadPermission(NutritionRecord::class)) ||
+                !granted.contains(HealthPermission.getWritePermission(NutritionRecord::class))
+            ) {
+                return@withLock HealthSyncResult.PermissionRequired(REQUIRED_PERMISSIONS)
+            }
+
+            val zoneId = ZoneId.systemDefault()
+            val today = LocalDate.now(zoneId)
+            val start = today.minusDays(daysBack.coerceAtLeast(1L)).atStartOfDay(zoneId).toInstant()
+            val end = Instant.now()
+            val records = mutableListOf<NutritionRecord>()
+            var pageToken: String? = null
+            do {
+                val res = client.readRecords(
+                    ReadRecordsRequest(
+                        recordType = NutritionRecord::class,
+                        timeRangeFilter = TimeRangeFilter.between(start, end),
+                        pageToken = pageToken
+                    )
+                )
+                records.addAll(res.records)
+                pageToken = res.pageToken
+            } while (!pageToken.isNullOrBlank())
+
+            val selfPkg = context.packageName
+            val byDate = records.groupBy { it.startTime.atZone(zoneId).toLocalDate().toString() }
+            val idsToDelete = linkedSetOf<String>()
+
+            byDate.forEach { (_, dayRecords) ->
+                val external = dayRecords.filter { it.metadata.dataOrigin.packageName != selfPkg }
+                val own = dayRecords.filter { it.metadata.dataOrigin.packageName == selfPkg }
+                val availableExt = external.toMutableList()
+                val keptOwnKeys = mutableSetOf<String>()
+
+                own.sortedByDescending { it.metadata.lastModifiedTime }.forEach { ownRec ->
+                    val kcal = ownRec.energy?.inKilocalories?.roundToInt() ?: 0
+                    val protein = ownRec.protein?.inGrams ?: 0.0
+                    val normName = HealthConnectNutritionMapper.normalizeMealName(ownRec.name.orEmpty())
+                    val extIdx = availableExt.indexOfFirst { ext ->
+                        val extKcal = ext.energy?.inKilocalories?.roundToInt() ?: 0
+                        val extProtein = ext.protein?.inGrams ?: 0.0
+                        val extName = HealthConnectNutritionMapper.normalizeMealName(ext.name.orEmpty())
+                        kotlin.math.abs(extKcal - kcal) <= 5 && (
+                            (normName.isNotEmpty() && extName.isNotEmpty() &&
+                                (extName == normName || extName.contains(normName) || normName.contains(extName))) ||
+                                (kotlin.math.abs(extProtein - protein) <= 2.0 &&
+                                    (ext.mealType == ownRec.mealType || ext.mealType == MealType.MEAL_TYPE_UNKNOWN))
+                            )
+                    }
+                    if (extIdx >= 0) {
+                        availableExt.removeAt(extIdx)
+                        idsToDelete.add(ownRec.metadata.id)
+                    } else {
+                        val key = "${ownRec.mealType}|$normName|$kcal"
+                        if (!keptOwnKeys.add(key)) {
+                            idsToDelete.add(ownRec.metadata.id)
+                        }
+                    }
+                }
+            }
+
+            if (idsToDelete.isNotEmpty()) {
+                idsToDelete.toList().chunked(100).forEach { chunk ->
+                    client.deleteRecords(NutritionRecord::class, chunk, emptyList())
+                }
+            }
+
+            val msg = if (idsToDelete.isEmpty()) {
+                "✅ ไม่พบรายการอาหารซ้ำใน Health Connect ($daysBack วันล่าสุด)"
+            } else {
+                "🧹 ล้างรายการอาหารซ้ำใน Health Connect ออก ${idsToDelete.size} รายการแล้ว!"
+            }
+            HealthSyncResult.Success(idsToDelete.size, 0, msg)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to cleanup duplicate Health Connect meals", e)
+            HealthSyncResult.Error(e, e.localizedMessage ?: "ล้างรายการซ้ำไม่สำเร็จ")
         }
     }
 

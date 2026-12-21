@@ -1,4 +1,5 @@
 import type { CurveCritique, CurveSummary } from '../types/health';
+import type { ConcurrentMetricsContext } from '../services/healthSyncCompanion';
 
 /** Deterministic offline Thai critique: same CurveSummary -> same strings. */
 
@@ -19,14 +20,20 @@ const SPORT_TH: Record<string, string> = {
   other: 'ออกกำลังกาย',
 };
 
-export function buildOfflineCurveCritique(s: CurveSummary, createdAtIso: string = new Date().toISOString()): CurveCritique {
+export function buildOfflineCurveCritique(
+  s: CurveSummary,
+  createdAtIso: string = new Date().toISOString(),
+  concurrentMetrics?: ConcurrentMetricsContext,
+): CurveCritique {
   const sess = s.session;
   const flags = new Set(s.flags);
   const km = sess.distM !== null ? (sess.distM / 1000).toFixed(2) : null;
   const mins = Math.round(sess.movingSec / 60);
+  const isDailyWalk = concurrentMetrics?.activityCategory === 'daily_walk';
 
+  const sportLabel = isDailyWalk ? 'เดินระหว่างวัน' : (SPORT_TH[sess.sport] ?? 'ออกกำลังกาย');
   const headlineTh =
-    `${SPORT_TH[sess.sport] ?? 'ออกกำลังกาย'}${km ? ` ${km} กม.` : ''} ใน ${mins} นาที` +
+    `${sportLabel}${km ? ` ${km} กม.` : ''} ใน ${mins} นาที` +
     (sess.avgPace !== null ? ` เพซเฉลี่ย ${fmtPace(sess.avgPace)} /กม.` : '') +
     (sess.avgHr !== null ? ` HR เฉลี่ย ${sess.avgHr} bpm` : '') +
     '.';
@@ -85,7 +92,28 @@ export function buildOfflineCurveCritique(s: CurveSummary, createdAtIso: string 
   } else {
     f.push('การฟื้นตัวของ HR ประเมินไม่ได้');
   }
-  const fatigueTh = f.join(' | ') + '. (ผลนี้เป็นข้อมูลประกอบการฝึก ไม่ใช่คำแนะนำทางการแพทย์)';
+  let fatigueTh = f.join(' | ') + '.';
+  if (concurrentMetrics) {
+    const ctxBits: string[] = [];
+    const sl = concurrentMetrics.sameDaySleep;
+    if (sl && (sl.score > 0 || sl.avgHrv > 0)) {
+      ctxBits.push(`การนอนวันเดียวกัน${sl.score > 0 ? ` คะแนน ${sl.score}` : ''}${sl.avgHrv > 0 ? ` HRV ${sl.avgHrv}ms` : ''}`);
+    }
+    const dc = concurrentMetrics.driveCompanion;
+    if (dc) {
+      if (dc.windowAvgSpo2 !== null) ctxBits.push(`SpO2 ช่วงเวลานั้น ${dc.windowAvgSpo2}%`);
+      if (dc.windowAvgStress !== null) ctxBits.push(`Stress ${dc.windowAvgStress}`);
+      if (dc.dailyTotalSteps !== null) ctxBits.push(`ก้าวทั้งวัน ${dc.dailyTotalSteps.toLocaleString('en-US')}`);
+    }
+    const nut = concurrentMetrics.sameDayNutrition;
+    if (nut && nut.intakeKcal > 0) {
+      ctxBits.push(`โภชนาการวันนั้น ${nut.intakeKcal} kcal (P ${nut.proteinG}g)`);
+    }
+    if (ctxBits.length > 0) {
+      fatigueTh += ` ค่าสุขภาพร่วม: ${ctxBits.join(' • ')}.`;
+    }
+  }
+  fatigueTh += ' (ผลนี้เป็นข้อมูลประกอบการฝึก ไม่ใช่คำแนะนำทางการแพทย์)';
 
   // recommendations (fixed order, first 3)
   const rec: string[] = [];

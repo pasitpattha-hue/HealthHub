@@ -15,6 +15,7 @@ import com.example.data.health.HuaweiHealthStatus
 import com.example.data.health.HuaweiHealthSyncManager
 import com.example.data.health.HuaweiSyncResult
 import com.example.data.health.NutrientPushSummary
+import com.example.data.health.NutritionSyncDestination
 import com.example.data.local.MealEntity
 import com.example.data.model.DailySummary
 import com.example.data.repository.HealthHubRepository
@@ -70,6 +71,9 @@ class HealthConnectSyncDelegate(
     private val _autoSyncGoogleHealth = MutableStateFlow(true)
     val autoSyncGoogleHealth: StateFlow<Boolean> = _autoSyncGoogleHealth.asStateFlow()
 
+    private val _nutritionSyncDestination = MutableStateFlow(NutritionSyncDestination.HEALTH_CONNECT_ONLY)
+    val nutritionSyncDestination: StateFlow<NutritionSyncDestination> = _nutritionSyncDestination.asStateFlow()
+
     private val _isHealthConnectAvailable = MutableStateFlow(false)
     val isHealthConnectAvailable: StateFlow<Boolean> = _isHealthConnectAvailable.asStateFlow()
 
@@ -117,6 +121,9 @@ class HealthConnectSyncDelegate(
         refreshHealthConnectStatus()
         refreshHuaweiHealthStatus()
         repository.getSetting("google_health_auto_sync")?.let { _autoSyncGoogleHealth.value = it.toBoolean() }
+        repository.getSetting("nutrition_sync_destination")?.let {
+            _nutritionSyncDestination.value = NutritionSyncDestination.fromWire(it)
+        }
         repository.getSetting("last_google_health_sync_time")?.let { _lastGoogleHealthSyncTime.value = it }
         if (!isRobolectric && _autoSyncGoogleHealth.value) {
             HealthConnectSyncScheduler.ensurePeriodicSyncScheduled(application)
@@ -293,11 +300,60 @@ class HealthConnectSyncDelegate(
         }
     }
 
+    fun setNutritionSyncDestination(destination: NutritionSyncDestination) {
+        _nutritionSyncDestination.value = destination
+        scope.launch { repository.saveSetting("nutrition_sync_destination", destination.wire) }
+        val msg = when (destination) {
+            NutritionSyncDestination.HEALTH_CONNECT_ONLY -> "ส่งอาหารเข้า Health Connect ทางเดียว (แนะนำสำหรับใช้คู่ Health Sync)"
+            NutritionSyncDestination.HUAWEI_ONLY -> "ส่งอาหารเข้า Huawei Health ทางเดียว"
+            NutritionSyncDestination.BOTH -> "ส่งอาหารทั้ง Health Connect และ Huawei (ระวังข้อมูลซ้อนหากเปิด Health Sync)"
+            NutritionSyncDestination.OFF -> "ปิดการส่งอาหารออกจาก HealthHub แล้ว"
+        }
+        _googleHealthSyncStatus.value = msg
+        showSnackbar(msg)
+    }
+
+    fun cleanupDuplicateHealthConnectMeals(daysBack: Long = 30L) {
+        if (_isGoogleHealthSyncing.value) return
+        scope.launch {
+            _isGoogleHealthSyncing.value = true
+            _googleHealthSyncStatus.value = "กำลังตรวจสอบและล้างรายการอาหารซ้ำใน Health Connect..."
+            try {
+                when (val res = googleHealthSyncManager.cleanupDuplicateOwnNutritionRecords(application, daysBack)) {
+                    is HealthSyncResult.Success -> {
+                        _googleHealthSyncStatus.value = res.message
+                        showSnackbar(res.message)
+                    }
+                    is HealthSyncResult.PermissionRequired -> {
+                        _googleHealthSyncStatus.value = "🔐 กรุณาอนุญาตสิทธิ์อ่าน/เขียนอาหารใน Health Connect เพื่อล้างรายการซ้ำ"
+                        requestHealthConnectPermissions(onGranted = { cleanupDuplicateHealthConnectMeals(daysBack) })
+                    }
+                    is HealthSyncResult.Unavailable -> {
+                        _googleHealthSyncStatus.value = "⚠️ ไม่พบ Google Health Connect บนเครื่องนี้"
+                        showSnackbar(_googleHealthSyncStatus.value)
+                    }
+                    is HealthSyncResult.Error -> {
+                        val msg = "❌ ล้างรายการซ้ำไม่สำเร็จ: ${res.message}"
+                        _googleHealthSyncStatus.value = msg
+                        showSnackbar(msg)
+                    }
+                }
+            } finally {
+                _isGoogleHealthSyncing.value = false
+            }
+        }
+    }
+
     suspend fun syncSingleMealIfEnabled(savedMeal: MealEntity) {
         if (!_autoSyncGoogleHealth.value) return
-        val syncResult = googleHealthSyncManager.syncMeal(application, savedMeal)
-        handleSingleMealHealthSyncResult(savedMeal, syncResult)
-        if (_huaweiHealthStatus.value.isAuthorized) {
+        val dest = _nutritionSyncDestination.value
+        if (dest == NutritionSyncDestination.OFF) return
+        if (dest.pushesToHealthConnect) {
+            val dayMeals = runCatching { repository.getMealsForDate(savedMeal.date).first() }.getOrDefault(listOf(savedMeal))
+            val syncResult = googleHealthSyncManager.syncMeal(application, savedMeal, dayMeals)
+            handleSingleMealHealthSyncResult(savedMeal, syncResult)
+        }
+        if (dest.pushesToHuawei && _huaweiHealthStatus.value.isAuthorized) {
             try {
                 val hRes = huaweiHealthSyncManager.syncMeal(application, savedMeal)
                 if (hRes is HuaweiSyncResult.Success) _huaweiHealthSyncMessage.value = hRes.message
@@ -379,16 +435,15 @@ class HealthConnectSyncDelegate(
                 allMeals to weightsByDate
             }
 
-            val res: HistoryBackfillResult = googleHealthSyncManager.syncHistoryToHealthConnect(
-                context = application,
-                meals = allMeals,
-                weightsByDate = weightsByDate,
-                replaceExistingNutrition = replaceExisting,
-                oneTimeBackfillFlagKey = oneTimeBackfillFlagKey,
-                incrementalDaysLimit = daysLimit
-            )
+            val dest = _nutritionSyncDestination.value
+            if (dest == NutritionSyncDestination.OFF) {
+                val msg = "⏸️ ปิดการส่งอาหารอยู่ (เปลี่ยนปลายทางได้ด้านล่าง)"
+                _googleHealthSyncStatus.value = msg
+                if (!silent) showSnackbar(msg)
+                return
+            }
 
-            if (_huaweiHealthStatus.value.isAuthorized) {
+            if (dest.pushesToHuawei && _huaweiHealthStatus.value.isAuthorized) {
                 try {
                     when (val hRes = huaweiHealthSyncManager.syncHistory(application, targetMeals, targetWeights)) {
                         is HuaweiSyncResult.Success -> _huaweiHealthSyncMessage.value = hRes.message
@@ -397,6 +452,24 @@ class HealthConnectSyncDelegate(
                     }
                 } catch (_: Exception) {}
             }
+
+            if (!dest.pushesToHealthConnect) {
+                val nowFormatted = SimpleDateFormat("hh:mm a", Locale.US).format(Date())
+                _lastGoogleHealthSyncTime.value = "Today, $nowFormatted"
+                repository.saveSetting("last_google_health_sync_time", "Today, $nowFormatted")
+                _googleHealthSyncStatus.value = _huaweiHealthSyncMessage.value
+                if (!silent) showSnackbar(_huaweiHealthSyncMessage.value)
+                return
+            }
+
+            val res: HistoryBackfillResult = googleHealthSyncManager.syncHistoryToHealthConnect(
+                context = application,
+                meals = allMeals,
+                weightsByDate = weightsByDate,
+                replaceExistingNutrition = replaceExisting,
+                oneTimeBackfillFlagKey = oneTimeBackfillFlagKey,
+                incrementalDaysLimit = daysLimit
+            )
 
             when (val syncResult = res.syncResult) {
                 is HealthSyncResult.Success -> {
@@ -477,13 +550,15 @@ class HealthConnectSyncDelegate(
             val fallbackActiveBurn = summary?.activeBurnKcal ?: 0
             val fallbackTotalBurn = summary?.tdee ?: HealthTelemetryFormatter.estimateFallbackTdee(totalKcal, fallbackActiveBurn)
 
+            val dest = _nutritionSyncDestination.value
+            val mealsForPush = if (dest.pushesToHealthConnect) meals else emptyList()
             val bidirectionalResult: BidirectionalHealthSyncResult = googleHealthSyncManager.synchronizeDailyHealthData(
                 context = application,
                 dateStr = targetDate,
-                meals = meals,
+                meals = mealsForPush,
                 fallbackActiveBurnKcal = fallbackActiveBurn,
                 fallbackTotalBurnKcal = fallbackTotalBurn,
-                fallbackIntakeKcal = totalKcal
+                fallbackIntakeKcal = if (dest.pushesToHealthConnect) totalKcal else 0
             )
 
             _lastSyncedExpenditure.value = bidirectionalResult.expenditure
@@ -503,7 +578,7 @@ class HealthConnectSyncDelegate(
             if (waterMl > 0) {
                 try { googleHealthSyncManager.syncHydration(application, waterMl, targetDate) } catch (_: Exception) {}
             }
-            if (_huaweiHealthStatus.value.isAuthorized) {
+            if (dest.pushesToHuawei && _huaweiHealthStatus.value.isAuthorized) {
                 try {
                     val weightMap = if (summary != null && summary.weightKg > 0.0) mapOf(targetDate to summary.weightKg) else emptyMap()
                     val hRes = huaweiHealthSyncManager.syncHistory(application, meals, weightMap)

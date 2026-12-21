@@ -10,6 +10,7 @@ import {
 } from './googleSheetsDirectSync';
 import {
   HEALTHHUB_DESKTOP_VERSION,
+  isAllowedDesktopOtaZipUrl,
   isNewerVersion,
   normalizeVersionTag,
   parseGithubReleasePayload,
@@ -22,7 +23,7 @@ describe('otaService', () => {
     expect(normalizeVersionTag('v7.1.0')).toBe('7.1.0');
     expect(normalizeVersionTag(' V7.2.0-beta.1 ')).toBe('7.2.0-beta.1');
 
-    expect(isNewerVersion('7.4.5', HEALTHHUB_DESKTOP_VERSION)).toBe(true);
+    expect(isNewerVersion('7.5.1', HEALTHHUB_DESKTOP_VERSION)).toBe(true);
     expect(isNewerVersion('v7.10.0', '7.2.0')).toBe(true);
     expect(isNewerVersion('v7.1.0', '7.1.0')).toBe(false);
     expect(isNewerVersion('7.0.0', '7.1.0')).toBe(false);
@@ -55,6 +56,34 @@ describe('otaService', () => {
     expect(info.isUpdateAvailable).toBe(true);
     expect(info.apkFileName).toBe('HealthHub-v7.2.0-android.apk');
     expect(info.pcZipFileName).toBe('HealthHub-v7.2.0-pc-portable.zip');
+  });
+
+  it('validates allowed GitHub Release ZIP URLs for desktop self-update', () => {
+    expect(
+      isAllowedDesktopOtaZipUrl(
+        'https://github.com/pasitpattha-hue/HealthHub/releases/download/v7.5.0/HealthHub-v7.5.0-pc-portable.zip'
+      )
+    ).toBe(true);
+    expect(
+      isAllowedDesktopOtaZipUrl(
+        'http://github.com/pasitpattha-hue/HealthHub/releases/download/v7.5.0/HealthHub-v7.5.0-pc-portable.zip'
+      )
+    ).toBe(false);
+    expect(
+      isAllowedDesktopOtaZipUrl(
+        'https://evil.example.com/pasitpattha-hue/HealthHub/releases/download/v7.5.0/HealthHub-v7.5.0-pc-portable.zip'
+      )
+    ).toBe(false);
+    expect(
+      isAllowedDesktopOtaZipUrl(
+        'https://github.com/pasitpattha-hue/HealthHub/releases/download/v7.5.0/HealthHub-v7.5.0-android.apk'
+      )
+    ).toBe(false);
+    expect(
+      isAllowedDesktopOtaZipUrl(
+        'https://github.com/pasitpattha-hue/HealthHub/releases/download/../evil.zip'
+      )
+    ).toBe(false);
   });
 });
 

@@ -68,9 +68,9 @@ class GeminiCurveCritiqueTest {
 
     @Test
     fun dynamicGeminiModelsNormalizeLegacyDeadIdsFilterNonChatAndRoundTripCache() {
-        assertEquals("gemini-flash-latest", GeminiService.normalizeModelId("gemini-4-hydrogen"))
-        assertEquals("gemini-flash-latest", GeminiService.normalizeModelId("gemini-3.8-flash"))
-        assertEquals("gemini-flash-latest", GeminiService.normalizeModelId("   "))
+        assertEquals("gemini-4-hydrogen", GeminiService.normalizeModelId("gemini-4-hydrogen"))
+        assertEquals("gemini-3.8-flash", GeminiService.normalizeModelId("gemini-3.8-flash"))
+        assertEquals("gemini-4-helium", GeminiService.normalizeModelId("   "))
         assertEquals("gemini-2.5-pro", GeminiService.normalizeModelId("gemini-2.5-pro"))
 
         val apiPayload = """

@@ -11,7 +11,13 @@ import {
 } from 'recharts';
 import { useCallback, useMemo, useState } from 'react';
 import { Activity, Calendar } from 'lucide-react';
-import type { WorkoutEntry, WorkoutFilter } from '../../types/health';
+import type {
+  BodyCompEntry,
+  MealEntry,
+  SleepEntry,
+  WorkoutEntry,
+  WorkoutFilter,
+} from '../../types/health';
 import { listCurveCacheEntries } from '../../services/curveCache';
 import { buildAvailableActivityDates, formatThaiShortDate } from '../../utils/activityDateIndex';
 import { findMatchingCurveKey } from '../../utils/curveMatch';
@@ -23,6 +29,9 @@ import { CRYSTAL_AXIS_TICK, CRYSTAL_GRID_STROKE, CRYSTAL_TOOLTIP_STYLE } from '.
 
 interface WorkoutViewProps {
   workoutData: WorkoutEntry[];
+  sleepData?: SleepEntry[];
+  nutritionData?: MealEntry[];
+  bodycompData?: BodyCompEntry[];
   filter: WorkoutFilter;
   onChangeFilter: (f: WorkoutFilter) => void;
   /** Workout Curve Intelligence: Google sign-in / settings hooks supplied by App */
@@ -39,7 +48,17 @@ const WORKOUT_FILTERS: Array<{ id: WorkoutFilter; label: string }> = [
   { id: 'other', label: 'อื่นๆ' },
 ];
 
-export function WorkoutView({ workoutData, filter, onChangeFilter, onGoogleSignIn, onOpenSettings, onToast }: WorkoutViewProps) {
+export function WorkoutView({
+  workoutData,
+  sleepData = [],
+  nutritionData = [],
+  bodycompData = [],
+  filter,
+  onChangeFilter,
+  onGoogleSignIn,
+  onOpenSettings,
+  onToast,
+}: WorkoutViewProps) {
   const [requestedCurve, setRequestedCurve] = useState<RequestedCurve | null>(null);
   const [selectedDateIso, setSelectedDateIso] = useState<string | null>(null);
   const [cacheVersion, setCacheVersion] = useState(0);
@@ -272,6 +291,10 @@ export function WorkoutView({ workoutData, filter, onChangeFilter, onGoogleSignI
         onCacheChanged={refreshChips}
         selectedDateIso={selectedDateIso}
         onSelectDateIso={setSelectedDateIso}
+        workoutData={workoutData}
+        sleepData={sleepData}
+        nutritionData={nutritionData}
+        bodycompData={bodycompData}
       />
 
       <div className="crystal-card rounded-3xl p-5">

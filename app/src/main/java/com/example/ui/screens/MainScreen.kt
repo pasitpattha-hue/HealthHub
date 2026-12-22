@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.FitnessCenter
@@ -465,7 +466,16 @@ fun MainScreen(
                                 color = TextPrimary,
                                 fontFamily = ChillaxRoundedDisplayFamily,
                                 fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            CrystalIconButton(
+                                icon = Icons.Filled.Settings,
+                                contentDescription = tr("ตั้งค่า & อัปเดตแอป OTA", "Settings & OTA Update"),
+                                onClick = { viewModel.openSettingsDialog() },
+                                tint = CrystalIceLight,
+                                sizeDp = 40.dp,
+                                testTag = "open_settings_button"
                             )
                         }
                         Spacer(modifier = Modifier.height(12.dp))
@@ -540,7 +550,19 @@ fun MainScreen(
 
                         MainScreenTab.AI_LOGGER -> AiSnapScreen(
                             formState = aiSnapForm,
+                            activeGeminiModel = geminiModel,
+                            availableGeminiModels = availableGeminiModels,
+                            onSelectGeminiModel = { viewModel.selectGeminiModel(it) },
+                            onOpenSettings = { viewModel.openSettingsDialog() },
                             onImageSelected = { viewModel.onImageSelected(it) },
+                            onMultipleImagesSelected = { viewModel.enqueueBatchImages(it) },
+                            onToggleMultiScanMode = { viewModel.setMultiScanMode(it) },
+                            onToggleSavePhotosToDevice = { viewModel.setSavePhotosToDevice(it) },
+                            onSelectQueueItem = { viewModel.selectQueueItem(it) },
+                            onRetryQueueItem = { viewModel.retryQueueItem(it) },
+                            onRemoveQueueItem = { viewModel.removeQueueItem(it) },
+                            onClearSavedQueueItems = { viewModel.clearSavedQueueItems() },
+                            onSaveAllQueueItems = { viewModel.saveAllQueueItems() },
                             onClearImage = { viewModel.clearAiImage() },
                             onAnalyze = { viewModel.analyzeImage() },
                             onReanalyzeTitle = { viewModel.reanalyzeNutritionFromTitle() },
@@ -635,7 +657,8 @@ fun MainScreen(
                             waterIntakeMl = waterIntakeMl,
                             onAddWater = { viewModel.addWater(it) },
                             isSheetSyncing = isSheetSyncing,
-                            onSyncGoogleSheet = { viewModel.syncWithGoogleSheet() }
+                            onSyncGoogleSheet = { viewModel.syncWithGoogleSheet() },
+                            onOpenSettings = { viewModel.openSettingsDialog() }
                         )
 
                         MainScreenTab.MICROCYCLE -> GymPlanScreen(
@@ -645,7 +668,8 @@ fun MainScreen(
                             onToggleExercise = { viewModel.toggleGymExercise(it) },
                             onUpdateSetCount = { ex, count -> viewModel.updateGymSetCount(ex, count) },
                             isSheetSyncing = isSheetSyncing,
-                            onSyncGoogleSheet = { viewModel.syncWithGoogleSheet() }
+                            onSyncGoogleSheet = { viewModel.syncWithGoogleSheet() },
+                            onOpenSettings = { viewModel.openSettingsDialog() }
                         )
                     }
                 }

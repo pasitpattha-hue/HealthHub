@@ -21,7 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.LocalHospital
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -136,10 +136,11 @@ internal fun CommandTopBar(
                     testTag = "open_medical_button"
                 )
                 CrystalIconButton(
-                    icon = Icons.Filled.Tune,
-                    contentDescription = tr("ตั้งค่า", "Settings"),
+                    icon = Icons.Filled.Settings,
+                    contentDescription = tr("ตั้งค่า & อัปเดตแอป OTA", "Settings & OTA Update"),
                     onClick = onOpenSettings,
-                    tint = TextSecondary,
+                    tint = CrystalIce,
+                    accentBorder = CrystalIce.copy(alpha = 0.45f),
                     sizeDp = 34.dp,
                     testTag = "open_settings_button"
                 )

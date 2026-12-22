@@ -9,18 +9,39 @@ import com.example.data.local.MealEntity
 import com.example.data.local.SleepEntity
 import com.example.data.local.WorkoutEntity
 import com.example.data.model.CategoryType
+import com.example.data.remote.AiExtractedHealthData
 import com.example.data.remote.FoodComponentMacro
 import com.example.data.remote.GeminiService
 import com.example.data.remote.GoogleAppsScriptService
+import com.example.data.remote.MealPhotoEstimate
 import com.example.data.repository.HealthHubRepository
 import com.example.domain.HealthTelemetryFormatter
+import com.example.util.MediaStoreImageSaver
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+enum class ScanItemStatus { QUEUED, ANALYZING, DONE, SAVED, FAILED }
+
+data class ScanQueueItem(
+    val id: String = "scan_${UUID.randomUUID().toString().take(8)}",
+    val bitmap: Bitmap,
+    val category: CategoryType = CategoryType.NUTRITION,
+    val savedPhotoPath: String? = null,
+    val status: ScanItemStatus = ScanItemStatus.QUEUED,
+    val estimate: MealPhotoEstimate? = null,
+    val healthData: AiExtractedHealthData? = null,
+    val modelUsed: String = "",
+    val elapsedMs: Long = 0L,
+    val errorMessage: String? = null
+)
 
 data class AiSnapFormState(
     val isAnalyzing: Boolean = false,
@@ -58,7 +79,12 @@ data class AiSnapFormState(
     val sleepScore: String = "",
     val sleepHrvMs: String = "",
     val notes: String = "",
-    val statusMessage: String? = null
+    val statusMessage: String? = null,
+    val savePhotosToDevice: Boolean = true,
+    val multiScanMode: Boolean = false,
+    val scanQueue: List<ScanQueueItem> = emptyList(),
+    val activeQueueItemId: String? = null,
+    val lastSavedPhotoPath: String? = null
 ) {
     val hasUnprocessedTitleChange: Boolean
         get() = category == CategoryType.NUTRITION &&
@@ -85,17 +111,318 @@ class AiSnapDelegate(
 
     private var titleDebounceJob: Job? = null
     private var activeAnalysisJob: Job? = null
+    private var queueProcessorJob: Job? = null
+
+    private fun formatTimingSuffix(modelUsed: String, elapsedMs: Long): String {
+        val parts = mutableListOf<String>()
+        if (modelUsed.isNotBlank()) parts.add(GeminiService.resolveModelLabel(modelUsed))
+        if (elapsedMs > 0L) parts.add(String.format(java.util.Locale.US, "%.1fs", elapsedMs / 1000.0))
+        return if (parts.isEmpty()) "" else " • ${parts.joinToString(" ")}"
+    }
+
+    private suspend fun maybeSavePhotoToDevice(bitmap: Bitmap, category: CategoryType): String? {
+        if (!_aiSnapForm.value.savePhotosToDevice) return null
+        val path = withContext(Dispatchers.IO) {
+            MediaStoreImageSaver.saveBitmapToDeviceGallery(
+                context = application,
+                bitmap = bitmap,
+                prefix = "HealthHub_${category.name}"
+            )
+        }
+        if (path != null) {
+            _aiSnapForm.value = _aiSnapForm.value.copy(lastSavedPhotoPath = path)
+        }
+        return path
+    }
+
+    fun setSavePhotosToDevice(enabled: Boolean) {
+        _aiSnapForm.value = _aiSnapForm.value.copy(savePhotosToDevice = enabled)
+    }
+
+    fun setMultiScanMode(enabled: Boolean) {
+        _aiSnapForm.value = _aiSnapForm.value.copy(multiScanMode = enabled)
+    }
+
+    fun enqueueBatchImages(
+        bitmaps: List<Bitmap>,
+        category: CategoryType = _aiSnapForm.value.category
+    ) {
+        if (bitmaps.isEmpty()) return
+        val newItems = bitmaps.map { bmp ->
+            ScanQueueItem(bitmap = bmp, category = category, status = ScanItemStatus.QUEUED)
+        }
+        val current = _aiSnapForm.value
+        val updatedQueue = current.scanQueue + newItems
+        _aiSnapForm.value = current.copy(
+            scanQueue = updatedQueue,
+            statusMessage = "📚 เพิ่ม ${newItems.size} รูปเข้าคิวประมวลผลแล้ว (ทั้งหมด ${updatedQueue.size} รายการ)"
+        )
+        processScanQueueIfNeeded()
+    }
+
+    private fun processScanQueueIfNeeded() {
+        if (queueProcessorJob?.isActive == true) return
+        queueProcessorJob = scope.launch {
+            while (true) {
+                val nextItem = _aiSnapForm.value.scanQueue.firstOrNull { it.status == ScanItemStatus.QUEUED }
+                    ?: break
+
+                _aiSnapForm.value = _aiSnapForm.value.copy(
+                    scanQueue = _aiSnapForm.value.scanQueue.map {
+                        if (it.id == nextItem.id) it.copy(status = ScanItemStatus.ANALYZING, errorMessage = null) else it
+                    }
+                )
+
+                val savedPath = nextItem.savedPhotoPath ?: maybeSavePhotoToDevice(nextItem.bitmap, nextItem.category)
+
+                if (nextItem.category == CategoryType.NUTRITION) {
+                    val result = geminiService.estimateMealFromCameraPhoto(nextItem.bitmap)
+                    result.onSuccess { est ->
+                        val updatedQueue = _aiSnapForm.value.scanQueue.map {
+                            if (it.id == nextItem.id) {
+                                it.copy(
+                                    savedPhotoPath = savedPath,
+                                    status = ScanItemStatus.DONE,
+                                    estimate = est,
+                                    modelUsed = est.modelUsed,
+                                    elapsedMs = est.elapsedMs
+                                )
+                            } else it
+                        }
+                        _aiSnapForm.value = _aiSnapForm.value.copy(
+                            scanQueue = updatedQueue,
+                            lastSavedPhotoPath = savedPath ?: _aiSnapForm.value.lastSavedPhotoPath
+                        )
+                        if (_aiSnapForm.value.activeQueueItemId == null) {
+                            selectQueueItem(nextItem.id)
+                        }
+                    }.onFailure { err ->
+                        _aiSnapForm.value = _aiSnapForm.value.copy(
+                            scanQueue = _aiSnapForm.value.scanQueue.map {
+                                if (it.id == nextItem.id) {
+                                    it.copy(
+                                        savedPhotoPath = savedPath,
+                                        status = ScanItemStatus.FAILED,
+                                        errorMessage = err.message ?: "วิเคราะห์ไม่สำเร็จ"
+                                    )
+                                } else it
+                            }
+                        )
+                    }
+                } else {
+                    val result = geminiService.analyzeHealthImage(nextItem.bitmap, nextItem.category)
+                    result.onSuccess { data ->
+                        val updatedQueue = _aiSnapForm.value.scanQueue.map {
+                            if (it.id == nextItem.id) {
+                                it.copy(
+                                    savedPhotoPath = savedPath,
+                                    status = ScanItemStatus.DONE,
+                                    healthData = data,
+                                    modelUsed = data.modelUsed,
+                                    elapsedMs = data.elapsedMs
+                                )
+                            } else it
+                        }
+                        _aiSnapForm.value = _aiSnapForm.value.copy(
+                            scanQueue = updatedQueue,
+                            lastSavedPhotoPath = savedPath ?: _aiSnapForm.value.lastSavedPhotoPath
+                        )
+                        if (_aiSnapForm.value.activeQueueItemId == null) {
+                            selectQueueItem(nextItem.id)
+                        }
+                    }.onFailure { err ->
+                        _aiSnapForm.value = _aiSnapForm.value.copy(
+                            scanQueue = _aiSnapForm.value.scanQueue.map {
+                                if (it.id == nextItem.id) {
+                                    it.copy(
+                                        savedPhotoPath = savedPath,
+                                        status = ScanItemStatus.FAILED,
+                                        errorMessage = err.message ?: "วิเคราะห์ไม่สำเร็จ"
+                                    )
+                                } else it
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun selectQueueItem(itemId: String) {
+        val item = _aiSnapForm.value.scanQueue.firstOrNull { it.id == itemId } ?: return
+        val base = _aiSnapForm.value.copy(
+            imageBitmap = item.bitmap,
+            category = item.category,
+            activeQueueItemId = item.id,
+            lastSavedPhotoPath = item.savedPhotoPath ?: _aiSnapForm.value.lastSavedPhotoPath
+        )
+        _aiSnapForm.value = when {
+            item.estimate != null -> HealthTelemetryFormatter.applyMealEstimateToForm(
+                current = base,
+                est = item.estimate,
+                statusMessage = "✅ ${item.estimate.mealName} (${item.estimate.calories} kcal)${formatTimingSuffix(item.modelUsed, item.elapsedMs)}"
+            )
+            item.healthData != null -> HealthTelemetryFormatter.applyHealthImageToForm(base, item.healthData)
+            else -> base
+        }
+    }
+
+    fun retryQueueItem(itemId: String) {
+        _aiSnapForm.value = _aiSnapForm.value.copy(
+            scanQueue = _aiSnapForm.value.scanQueue.map {
+                if (it.id == itemId) it.copy(status = ScanItemStatus.QUEUED, errorMessage = null) else it
+            }
+        )
+        processScanQueueIfNeeded()
+    }
+
+    fun removeQueueItem(itemId: String) {
+        val current = _aiSnapForm.value
+        val nextQueue = current.scanQueue.filterNot { it.id == itemId }
+        _aiSnapForm.value = current.copy(
+            scanQueue = nextQueue,
+            activeQueueItemId = if (current.activeQueueItemId == itemId) null else current.activeQueueItemId
+        )
+    }
+
+    fun clearSavedQueueItems() {
+        val current = _aiSnapForm.value
+        val nextQueue = current.scanQueue.filterNot { it.status == ScanItemStatus.SAVED }
+        val activeStillPresent = current.activeQueueItemId != null && nextQueue.any { it.id == current.activeQueueItemId }
+        _aiSnapForm.value = current.copy(
+            scanQueue = nextQueue,
+            activeQueueItemId = if (activeStillPresent) current.activeQueueItemId else null
+        )
+    }
+
+    fun saveAllQueueItems(
+        googleHealthSyncManager: GoogleHealthSyncManager,
+        huaweiHealthSyncManager: HuaweiHealthSyncManager
+    ) {
+        val date = selectedDateProvider()
+        val webhookUrl = gasWebhookUrlProvider()
+        scope.launch {
+            queueProcessorJob?.let { job ->
+                if (job.isActive) {
+                    _aiSnapForm.value = _aiSnapForm.value.copy(
+                        statusMessage = "⏳ กำลังรอให้คิวประมวลผลเสร็จก่อนบันทึกทั้งหมด..."
+                    )
+                    job.join()
+                }
+            }
+            val doneItems = _aiSnapForm.value.scanQueue.filter { it.status == ScanItemStatus.DONE }
+            if (doneItems.isEmpty()) {
+                showSnackbar("ยังไม่มีรายการที่ประมวลผลเสร็จพร้อมบันทึก")
+                return@launch
+            }
+            var savedCount = 0
+            for (item in doneItems) {
+                when (item.category) {
+                    CategoryType.NUTRITION -> {
+                        val est = item.estimate ?: continue
+                        val meal = MealEntity(
+                            date = date,
+                            mealType = GoogleAppsScriptService.normalizeMealTypeToThai(est.mealType),
+                            name = est.mealName.trim().ifBlank { "AI Logged Meal" },
+                            calories = est.calories,
+                            proteinG = est.proteinG,
+                            carbsG = est.carbsG,
+                            fatG = est.fatG,
+                            sugarG = est.sugarG,
+                            fiberG = est.fiberG,
+                            sodiumMg = est.sodiumMg,
+                            note = est.coachRecommendation.ifBlank { "-" },
+                            isSynced = false
+                        )
+                        val insertedId = repository.addMealAndRecalculate(meal)
+                        val savedMeal = meal.copy(id = insertedId)
+                        healthSyncDelegate.syncSingleMealIfEnabled(savedMeal)
+                        repository.syncMealToGoogleSheet(webhookUrl, savedMeal)
+                        savedCount += 1
+                    }
+                    CategoryType.WORKOUT -> {
+                        val data = item.healthData ?: continue
+                        val workout = WorkoutEntity(
+                            date = date,
+                            type = data.workoutType.ifBlank { "Trail Run" },
+                            title = data.title.ifBlank { "AI Logged Workout" },
+                            distanceKm = data.distanceKm.takeIf { it > 0.0 } ?: 5.0,
+                            durationMin = data.durationMin.takeIf { it > 0 } ?: 35,
+                            activeBurnKcal = data.activeBurnKcal.takeIf { it > 0 } ?: 420,
+                            avgHr = data.avgHr.takeIf { it > 0 } ?: 148,
+                            elevationDPlus = data.elevationDPlus.takeIf { it > 0 } ?: 80,
+                            isSynced = false
+                        )
+                        repository.addWorkoutAndRecalculate(workout)
+                        repository.syncWorkoutToGoogleSheet(webhookUrl, workout)
+                        savedCount += 1
+                    }
+                    CategoryType.BODYCOMP -> {
+                        val data = item.healthData ?: continue
+                        val weightKg = data.weightKg.takeIf { it > 0.0 } ?: 68.4
+                        val bodyComp = BodyCompEntity(
+                            date = date,
+                            sourceDevice = data.sourceDevice,
+                            weightKg = weightKg,
+                            bodyFatPct = data.bodyFatPct.takeIf { it > 0.0 } ?: 13.8,
+                            smmKg = data.smmKg.takeIf { it > 0.0 } ?: 32.8,
+                            aptCm = data.aptCm.takeIf { it > 0.0 } ?: 11.7,
+                            isSynced = false
+                        )
+                        repository.addBodyCompAndRecalculate(bodyComp)
+                        if (healthSyncDelegate.autoSyncGoogleHealth.value && weightKg > 0.0) {
+                            try { googleHealthSyncManager.syncWeight(application, weightKg, date) } catch (_: Exception) {}
+                            if (healthSyncDelegate.huaweiHealthStatus.value.isAuthorized) {
+                                try { huaweiHealthSyncManager.syncWeight(application, weightKg, date) } catch (_: Exception) {}
+                            }
+                        }
+                        repository.syncBodyCompToGoogleSheet(webhookUrl, bodyComp)
+                        savedCount += 1
+                    }
+                    CategoryType.SLEEP -> {
+                        val data = item.healthData ?: continue
+                        val sleep = SleepEntity(
+                            date = date,
+                            durationHours = data.sleepDurationHours.takeIf { it > 0.0 } ?: 7.8,
+                            sleepScore = data.sleepScore.takeIf { it > 0 } ?: 88,
+                            deepSleepPct = data.deepSleepPct.takeIf { it > 0 } ?: 24,
+                            avgHr = data.avgSleepHr.takeIf { it > 0 } ?: 48,
+                            avgHrvMs = data.avgSleepHrvMs.takeIf { it > 0 } ?: 84,
+                            isSynced = false
+                        )
+                        repository.addSleepAndRecalculate(sleep)
+                        repository.syncSleepToGoogleSheet(webhookUrl, sleep)
+                        savedCount += 1
+                    }
+                }
+                _aiSnapForm.value = _aiSnapForm.value.copy(
+                    scanQueue = _aiSnapForm.value.scanQueue.map {
+                        if (it.id == item.id) it.copy(status = ScanItemStatus.SAVED) else it
+                    }
+                )
+            }
+            val msg = "✅ บันทึกครบทั้ง $savedCount รายการจากคิวสแกนเรียบร้อยแล้ว!"
+            _aiSnapForm.value = _aiSnapForm.value.copy(statusMessage = msg)
+            showSnackbar(msg)
+        }
+    }
 
     fun onImageSelected(bitmap: Bitmap) {
+        if (_aiSnapForm.value.multiScanMode) {
+            enqueueBatchImages(listOf(bitmap), _aiSnapForm.value.category)
+            return
+        }
         titleDebounceJob?.cancel()
         _aiSnapForm.value = _aiSnapForm.value.copy(
             imageBitmap = bitmap,
             title = "",
             lastAnalyzedTitle = "",
-            statusMessage = "📸 โหลดรูปภาพแล้ว! กำลังวิเคราะห์ด้วย Gemini AI..."
+            statusMessage = "📸 โหลดรูปภาพแล้ว! กำลังวิเคราะห์ด้วย ${GeminiService.resolveModelLabel(geminiService.getSelectedModel())}..."
         )
         if (_aiSnapForm.value.category == CategoryType.NUTRITION) {
             captureMealPhotoAndEstimateWithGemini(bitmap)
+        } else {
+            scope.launch { maybeSavePhotoToDevice(bitmap, _aiSnapForm.value.category) }
         }
     }
 
@@ -115,24 +442,27 @@ class AiSnapDelegate(
         titleDebounceJob?.cancel()
         activeAnalysisJob?.cancel()
         val cleanHint = mealHint.trim()
+        val activeModelLabel = GeminiService.resolveModelLabel(geminiService.getSelectedModel())
         activeAnalysisJob = scope.launch {
             _aiSnapForm.value = _aiSnapForm.value.copy(
                 imageBitmap = bitmap,
                 category = CategoryType.NUTRITION,
                 isAnalyzing = true,
                 statusMessage = if (cleanHint.isNotBlank()) {
-                    "🔄 กำลังประมวลผลโภชนาการใหม่ตามชื่อ '$cleanHint'..."
+                    "🔄 $activeModelLabel กำลังประมวลผลใหม่ตามชื่อ '$cleanHint'..."
                 } else {
-                    "📸 กำลังส่งรูปอาหารไปยัง Gemini API เพื่อคำนวณแคลอรี่และสารอาหารหลักอัตโนมัติ..."
+                    "📸 กำลังส่งรูปไปยัง $activeModelLabel เพื่อคำนวณแคลอรี่และสารอาหาร..."
                 }
             )
+            val savedPath = maybeSavePhotoToDevice(bitmap, CategoryType.NUTRITION)
             val result = geminiService.estimateMealFromCameraPhoto(bitmap, cleanHint)
             result.onSuccess { est ->
+                val savedNote = if (savedPath != null) " • 💾 เซฟรูปแล้ว" else ""
                 _aiSnapForm.value = HealthTelemetryFormatter.applyMealEstimateToForm(
                     current = _aiSnapForm.value,
                     est = est,
                     overrideTitle = cleanHint.takeIf { it.isNotBlank() },
-                    statusMessage = "✅ Gemini คำนวณแมโครสำเร็จ: ${cleanHint.ifBlank { est.mealName }} (${est.calories} kcal • P:${est.proteinG.toInt()}g C:${est.carbsG.toInt()}g F:${est.fatG.toInt()}g)"
+                    statusMessage = "✅ คำนวณแมโครสำเร็จ: ${cleanHint.ifBlank { est.mealName }} (${est.calories} kcal • P:${est.proteinG.toInt()}g C:${est.carbsG.toInt()}g F:${est.fatG.toInt()}g)${formatTimingSuffix(est.modelUsed, est.elapsedMs)}$savedNote"
                 )
             }.onFailure { err ->
                 _aiSnapForm.value = _aiSnapForm.value.copy(
@@ -427,7 +757,14 @@ class AiSnapDelegate(
                     }
                     _aiSnapForm.value = AiSnapFormState(
                         category = CategoryType.NUTRITION,
-                        statusMessage = msg
+                        statusMessage = msg,
+                        savePhotosToDevice = state.savePhotosToDevice,
+                        multiScanMode = state.multiScanMode,
+                        scanQueue = state.scanQueue.map {
+                            if (state.activeQueueItemId != null && it.id == state.activeQueueItemId) {
+                                it.copy(status = ScanItemStatus.SAVED)
+                            } else it
+                        }
                     )
                     showSnackbar(msg)
                 }

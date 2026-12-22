@@ -11,7 +11,7 @@ import {
   Plus,
   RefreshCw,
   ScanLine,
-  SlidersHorizontal,
+  Settings,
   Stethoscope,
   Sun,
   Utensils,
@@ -1095,10 +1095,12 @@ export function App() {
             <button
               type="button"
               onClick={() => setIsSettingsOpen(true)}
-              className="inline-flex items-center justify-center h-9 w-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 border border-transparent dark:border-slate-700 transition-colors cursor-pointer"
-              title="ตั้งค่า Google Sheets & Money Hub Outbox"
+              className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+              title="ตั้งค่า / อัปเดตแอป OTA / Google Sheets"
+              aria-label="ตั้งค่าและอัปเดตแอป OTA"
             >
-              <SlidersHorizontal className="w-4 h-4" />
+              <Settings className="w-4 h-4" />
+              <span className="hidden sm:inline">ตั้งค่า / OTA</span>
             </button>
           </div>
         </header>

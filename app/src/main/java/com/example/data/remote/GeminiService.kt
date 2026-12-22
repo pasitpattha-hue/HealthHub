@@ -70,7 +70,9 @@ data class MealPhotoEstimate(
     val confidenceScorePct: Int = 94,
     val detectedIngredients: List<String> = emptyList(),
     val itemizedMacros: List<FoodComponentMacro> = emptyList(),
-    val coachRecommendation: String = ""
+    val coachRecommendation: String = "",
+    val modelUsed: String = "",
+    val elapsedMs: Long = 0L
 ) {
     val calculatedMacros: CalculatedMacroSummary
         get() = GeminiService.calculateMacronutrientMetrics(
@@ -123,7 +125,9 @@ data class AiExtractedHealthData(
     val deepSleepPct: Int = 0,
     val avgSleepHr: Int = 0,
     val avgSleepHrvMs: Int = 0,
-    val notes: String = ""
+    val notes: String = "",
+    val modelUsed: String = "",
+    val elapsedMs: Long = 0L
 )
 
 class GeminiService {
@@ -133,12 +137,11 @@ class GeminiService {
         private const val MODELS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
         const val DEFAULT_GEMINI_MODEL = "gemini-4-helium"
         private val FALLBACK_MODELS = listOf(
-            "gemini-4-helium",
-            "gemini-4-hydrogen",
-            "gemini-4-neon",
             "gemini-flash-latest",
+            "gemini-2.5-flash",
             "gemini-3.8-flash",
-            "gemini-2.5-flash"
+            "gemini-4-helium",
+            "gemini-4-hydrogen"
         )
         private val EXCLUDED_MODEL_REGEX = Regex(
             "(?:^|-)(?:tts|embedding|aqa|lyria|veo|imagen|robotics|computer-use|native-audio|image|nano-banana|transcribe|deep-research|antigravity|omni)(?:$|-)",
@@ -260,6 +263,11 @@ class GeminiService {
         fun normalizeModelId(raw: String?): String {
             val cleaned = raw?.trim().orEmpty()
             return if (cleaned.isBlank()) DEFAULT_GEMINI_MODEL else cleaned
+        }
+
+        fun resolveModelLabel(modelId: String): String {
+            val normalized = normalizeModelId(modelId)
+            return CURATED_BY_ID[normalized]?.label ?: normalized
         }
 
         private fun scoreModelId(id: String): Double {
@@ -441,10 +449,10 @@ class GeminiService {
     }
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(25, TimeUnit.SECONDS)
-        .callTimeout(50, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
         .build()
 
     @Volatile
@@ -538,7 +546,9 @@ class GeminiService {
     ): GenerateCallResult {
         val normalizedPreferred = normalizeModelId(preferredModel)
         val candidates = if (allowFallback) {
-            (listOf(normalizedPreferred) + FALLBACK_MODELS).distinct().toMutableList()
+            (listOf(normalizedPreferred) + FALLBACK_MODELS.filter { it != normalizedPreferred }.take(2))
+                .distinct()
+                .toMutableList()
         } else {
             mutableListOf(normalizedPreferred)
         }
@@ -547,16 +557,20 @@ class GeminiService {
         var lastBody = ""
         var lastError: String? = null
         var liveDiscoveryTried = false
+        var attempts = 0
+        val maxAttempts = if (allowFallback) 3 else 1
         var idx = 0
 
-        while (idx < candidates.size) {
+        while (idx < candidates.size && attempts < maxAttempts) {
             val model = candidates[idx++]
+            attempts += 1
             val url = "$MODELS_ENDPOINT/$model:generateContent"
             val request = Request.Builder()
                 .url(url)
                 .header("x-goog-api-key", apiKey)
                 .post(payload.toRequestBody("application/json".toMediaType()))
                 .build()
+            var timedOut = false
             try {
                 client.newCall(request).execute().use { response ->
                     val body = response.body?.string().orEmpty()
@@ -571,7 +585,7 @@ class GeminiService {
                     lastCode = response.code
                     lastBody = body
                     lastError = if (response.code == 429) {
-                        "โควต้าชั่วคราวเต็ม (HTTP 429) ลองเลือกโมเดลอื่นเช่น gemini-4-helium"
+                        "โควต้าชั่วคราวเต็ม (HTTP 429) ลองเลือกโมเดลอื่นเช่น gemini-2.5-flash"
                     } else {
                         "HTTP ${response.code}"
                     }
@@ -587,16 +601,18 @@ class GeminiService {
                     }
                 }
             } catch (e: Exception) {
+                timedOut = e is java.net.SocketTimeoutException || e is java.io.InterruptedIOException
                 lastError = e.message ?: e::class.java.simpleName
-                Log.w(TAG, "Model $model exception: $lastError, trying fallback if available")
+                Log.w(TAG, "Model $model exception: $lastError (timeout=$timedOut)")
+                if (timedOut && (!allowFallback || model != normalizedPreferred)) {
+                    break
+                }
             }
 
-            if (allowFallback && idx >= candidates.size && !liveDiscoveryTried) {
+            if (allowFallback && !timedOut && idx >= candidates.size && attempts < maxAttempts && !liveDiscoveryTried) {
                 liveDiscoveryTried = true
                 fetchAvailableModelsSync(apiKey).getOrNull()?.let { discovered ->
-                    for (option in discovered.take(4)) {
-                        if (!candidates.contains(option.id)) candidates.add(option.id)
-                    }
+                    discovered.firstOrNull { !candidates.contains(it.id) }?.let { candidates.add(it.id) }
                 }
             }
         }
@@ -769,22 +785,33 @@ class GeminiService {
                 put("generationConfig", genConfig)
             }
 
+            val startMs = System.currentTimeMillis()
             val call = executeGenerateContent(apiKey = apiKey, requestJson = requestJson)
+            val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
 
             if (!call.success) {
                 Log.e(TAG, "Meal estimation API failed with code ${call.httpCode}: ${call.body}")
-                return@withContext Result.success(estimateMealFromBitmapSignature(bitmap, cleanHint))
+                return@withContext Result.success(
+                    estimateMealFromBitmapSignature(bitmap, cleanHint).copy(
+                        modelUsed = "offline-fallback",
+                        elapsedMs = elapsedMs
+                    )
+                )
             }
 
             val parsedEstimate = parseMealEstimateResponse(call.body)
             val finalEstimate = if (cleanHint.isNotBlank()) {
                 parsedEstimate.copy(
                     mealName = cleanHint,
-                    mealType = GoogleAppsScriptService.normalizeMealTypeToThai(parsedEstimate.mealType)
+                    mealType = GoogleAppsScriptService.normalizeMealTypeToThai(parsedEstimate.mealType),
+                    modelUsed = call.modelUsed,
+                    elapsedMs = elapsedMs
                 )
             } else {
                 parsedEstimate.copy(
-                    mealType = GoogleAppsScriptService.normalizeMealTypeToThai(parsedEstimate.mealType)
+                    mealType = GoogleAppsScriptService.normalizeMealTypeToThai(parsedEstimate.mealType),
+                    modelUsed = call.modelUsed,
+                    elapsedMs = elapsedMs
                 )
             }
             Result.success(finalEstimate)
@@ -914,14 +941,24 @@ class GeminiService {
                 put("generationConfig", genConfig)
             }
 
+            val startMs = System.currentTimeMillis()
             val call = executeGenerateContent(apiKey = apiKey, requestJson = requestJson)
+            val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
 
             if (!call.success) {
                 Log.e(TAG, "API request failed with code ${call.httpCode}: ${call.body}")
-                return@withContext Result.success(createSmartFallbackData(preferredCategory ?: CategoryType.NUTRITION, bitmap))
+                return@withContext Result.success(
+                    createSmartFallbackData(preferredCategory ?: CategoryType.NUTRITION, bitmap).copy(
+                        modelUsed = "offline-fallback",
+                        elapsedMs = elapsedMs
+                    )
+                )
             }
 
-            val parsedJson = parseGeminiResponse(call.body)
+            val parsedJson = parseGeminiResponse(call.body, call.modelUsed).copy(
+                modelUsed = call.modelUsed,
+                elapsedMs = elapsedMs
+            )
             Result.success(parsedJson)
         } catch (e: Exception) {
             Log.e(TAG, "Error calling Gemini API: ${e.message}", e)
@@ -988,7 +1025,7 @@ class GeminiService {
         )
     }
 
-    private fun parseGeminiResponse(responseBody: String): AiExtractedHealthData {
+    private fun parseGeminiResponse(responseBody: String, modelUsed: String = selectedModelId): AiExtractedHealthData {
         val text = extractResponseText(responseBody)
             ?: throw IllegalStateException("Empty Gemini response")
 
@@ -1044,7 +1081,7 @@ class GeminiService {
             deepSleepPct = json.optInt("deepSleepPct", 22),
             avgSleepHr = json.optInt("avgSleepHr", 49),
             avgSleepHrvMs = json.optInt("avgSleepHrvMs", 84),
-            notes = json.optString("notes", "Scanned via Gemini 3.5 Flash")
+            notes = json.optString("notes", "Scanned via $modelUsed")
         )
     }
 
@@ -1629,14 +1666,14 @@ class GeminiService {
 
     private fun bitmapToBase64(bitmap: Bitmap): String {
         val outputStream = ByteArrayOutputStream()
-        val maxDim = 1024
+        val maxDim = 768
         val scaledBitmap = if (bitmap.width > maxDim || bitmap.height > maxDim) {
             val ratio = Math.min(maxDim.toFloat() / bitmap.width, maxDim.toFloat() / bitmap.height)
             Bitmap.createScaledBitmap(bitmap, (bitmap.width * ratio).toInt(), (bitmap.height * ratio).toInt(), true)
         } else {
             bitmap
         }
-        scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 85, outputStream)
+        scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 75, outputStream)
         return Base64.encodeToString(outputStream.toByteArray(), Base64.NO_WRAP)
     }
 }

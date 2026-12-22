@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,6 +68,7 @@ import com.example.data.model.DailySummary
 import com.example.ui.components.AddCustomMealDialog
 import com.example.ui.components.CrystalButton
 import com.example.ui.components.CrystalCard
+import com.example.ui.components.CrystalIconButton
 import com.example.ui.components.CrystalPeriodModeSelector
 import com.example.ui.components.CrystalPeriodOptionRibbon
 import com.example.ui.components.CrystalPill
@@ -135,7 +137,8 @@ fun NutritionScreen(
     onAddWater: (Int) -> Unit = {},
     isSheetSyncing: Boolean = false,
     onSyncGoogleSheet: () -> Unit = {},
-    expandHealthSyncInitial: Boolean = false
+    expandHealthSyncInitial: Boolean = false,
+    onOpenSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showAddMealDialog by remember { mutableStateOf(false) }
@@ -265,11 +268,20 @@ fun NutritionScreen(
                             fontWeight = FontWeight.Medium
                         )
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             ThemeTogglePill()
                             LanguageTogglePill()
+                            CrystalIconButton(
+                                icon = Icons.Filled.Settings,
+                                contentDescription = tr("ตั้งค่า & อัปเดตแอป OTA", "Settings & OTA Update"),
+                                onClick = onOpenSettings,
+                                tint = CrystalIce,
+                                accentBorder = CrystalIce.copy(alpha = 0.45f),
+                                sizeDp = 34.dp,
+                                testTag = "open_settings_button"
+                            )
                         }
                     }
                     Row(

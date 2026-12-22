@@ -52,9 +52,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CategoryType
+import com.example.data.remote.GeminiService
 import com.example.ui.components.CrystalButton
 import com.example.ui.components.CrystalCard
 import com.example.ui.theme.ChillaxRoundedDisplayFamily
@@ -100,11 +102,13 @@ typealias AiSnapFieldChangeCallback = (
 internal fun AiSnapViewfinderCard(
     formState: AiSnapFormState,
     laserOffset: Float,
+    activeGeminiModel: String = GeminiService.DEFAULT_GEMINI_MODEL,
     onClearImage: () -> Unit,
     onLoadPreset: (CategoryType, Bitmap) -> Unit,
     onAnalyze: () -> Unit
 ) {
     val bmp = formState.imageBitmap
+    val modelLabel = GeminiService.resolveModelLabel(activeGeminiModel)
     CrystalCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -116,6 +120,7 @@ internal fun AiSnapViewfinderCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -130,7 +135,9 @@ internal fun AiSnapViewfinderCard(
                         color = if (bmp != null) EmeraldMist else TextSecondary,
                         fontFamily = ChillaxRoundedDisplayFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -257,9 +264,9 @@ internal fun AiSnapViewfinderCard(
 
             CrystalButton(
                 text = if (formState.isAnalyzing) {
-                    tr("Gemini 3.8 Flash กำลังประเมินแคลอรี่ & แมโคร...", "Gemini 3.8 Flash analyzing macros...")
+                    tr("$modelLabel กำลังประเมินแคลอรี่ & แมโคร...", "$modelLabel analyzing macros...")
                 } else {
-                    tr("ประเมินแคลอรี่ & แมโครด้วย Gemini 3.8 Flash", "Analyze Calories & Macros (Gemini 3.8)")
+                    tr("ประเมินแคลอรี่ & แมโครด้วย $modelLabel", "Analyze Calories & Macros ($modelLabel)")
                 },
                 icon = if (formState.isAnalyzing) null else Icons.Default.AutoAwesome,
                 enabled = !formState.isAnalyzing,

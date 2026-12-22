@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -92,7 +93,8 @@ fun GymPlanScreen(
     onToggleExercise: (GymExerciseEntity) -> Unit,
     onUpdateSetCount: (GymExerciseEntity, Int) -> Unit,
     isSheetSyncing: Boolean = false,
-    onSyncGoogleSheet: () -> Unit = {}
+    onSyncGoogleSheet: () -> Unit = {},
+    onOpenSettings: () -> Unit = {}
 ) {
     val days = listOf(
         Triple("P-01", tr("อา.", "SUN"), "P-01"),
@@ -164,11 +166,20 @@ fun GymPlanScreen(
                         )
                     }
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         ThemeTogglePill()
                         LanguageTogglePill()
+                        com.example.ui.components.CrystalIconButton(
+                            icon = Icons.Filled.Settings,
+                            contentDescription = tr("ตั้งค่า & อัปเดตแอป OTA", "Settings & OTA Update"),
+                            onClick = onOpenSettings,
+                            tint = CrystalIce,
+                            accentBorder = CrystalIce.copy(alpha = 0.45f),
+                            sizeDp = 34.dp,
+                            testTag = "open_settings_button"
+                        )
                     }
                 }
             }

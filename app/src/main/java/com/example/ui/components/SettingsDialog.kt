@@ -805,6 +805,7 @@ fun SettingsDialog(
                                         onClick = {
                                             geminiModelInput = option.id
                                             modelDropdownExpanded = false
+                                            onSaveAiConfig(geminiKeyInput, option.id)
                                         },
                                         modifier = Modifier.testTag("settings_ai_model_${option.id}")
                                     )

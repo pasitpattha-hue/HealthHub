@@ -478,9 +478,7 @@ class HealthHubViewModel @JvmOverloads constructor(
             res.onSuccess { models ->
                 _availableGeminiModels.value = models
                 repository.saveSetting("gemini_models_cache", GeminiService.serializeModelOptionsJson(models))
-                if (_geminiModel.value != GeminiService.DEFAULT_GEMINI_MODEL &&
-                    models.none { it.id == _geminiModel.value }
-                ) {
+                if (models.none { it.id == _geminiModel.value }) {
                     val fallback = models.first().id
                     _geminiModel.value = fallback
                     geminiService.setRuntimeConfig(_geminiApiKey.value, fallback)
@@ -801,7 +799,23 @@ class HealthHubViewModel @JvmOverloads constructor(
         viewModelScope.launch { repository.updateGymSetCount(exercise, count) }
     }
 
+    fun selectGeminiModel(modelId: String) {
+        updateAiConfig(_geminiApiKey.value, modelId)
+    }
+
     fun onImageSelected(bitmap: Bitmap) = aiSnapDelegate.onImageSelected(bitmap)
+    fun enqueueBatchImages(bitmaps: List<Bitmap>, category: CategoryType = aiSnapForm.value.category) =
+        aiSnapDelegate.enqueueBatchImages(bitmaps, category)
+    fun setSavePhotosToDevice(enabled: Boolean) = aiSnapDelegate.setSavePhotosToDevice(enabled)
+    fun setMultiScanMode(enabled: Boolean) = aiSnapDelegate.setMultiScanMode(enabled)
+    fun selectQueueItem(itemId: String) = aiSnapDelegate.selectQueueItem(itemId)
+    fun retryQueueItem(itemId: String) = aiSnapDelegate.retryQueueItem(itemId)
+    fun removeQueueItem(itemId: String) = aiSnapDelegate.removeQueueItem(itemId)
+    fun clearSavedQueueItems() = aiSnapDelegate.clearSavedQueueItems()
+    fun saveAllQueueItems() = aiSnapDelegate.saveAllQueueItems(
+        healthSyncDelegate.googleHealthSyncManager,
+        healthSyncDelegate.huaweiHealthSyncManager
+    )
     fun onSharedImageReceived(bitmap: Bitmap, mealHint: String = "") =
         aiSnapDelegate.onSharedImageReceived(bitmap, mealHint)
     fun captureMealPhotoAndEstimateWithGemini(bitmap: Bitmap, mealHint: String = "") =

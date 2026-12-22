@@ -1,7 +1,9 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import com.example.data.health.PendingSheetDeletes
 import com.example.data.health.VaccineReminderWorker
+import com.example.data.remote.SheetRowDeleteResult
 import com.example.data.local.IceProfileEntity
 import com.example.data.local.LabResultEntity
 import com.example.data.local.MedicalVisitEntity
@@ -106,8 +108,20 @@ class MedicalRecordsDelegate(
 
     fun deleteMedicalVisit(id: Long) {
         scope.launch {
+            val entity = repository.getMedicalVisitById(id)
             repository.deleteMedicalVisit(id)
-            showSnackbar("🗑️ ลบประวัติพบแพทย์แล้ว")
+            val sheetRes = if (entity != null) {
+                repository.deleteMedicalRowFromSheetOrQueue(PendingSheetDeletes.TAB_MEDICAL_VISITS, entity.visitId)
+            } else {
+                SheetRowDeleteResult.NOT_FOUND
+            }
+            showSnackbar(
+                if (sheetRes == SheetRowDeleteResult.FAILED) {
+                    "🗑️ ลบประวัติพบแพทย์ในเครื่องแล้ว (จะลบใน Google Sheets เมื่อซิงค์)"
+                } else {
+                    "🗑️ ลบประวัติพบแพทย์ออกจากเครื่องและ Google Sheets แล้ว"
+                }
+            )
         }
     }
 
@@ -120,8 +134,20 @@ class MedicalRecordsDelegate(
 
     fun deleteMedication(id: Long) {
         scope.launch {
+            val entity = repository.getMedicationById(id)
             repository.deleteMedication(id)
-            showSnackbar("🗑️ ลบรายการยาแล้ว")
+            val sheetRes = if (entity != null) {
+                repository.deleteMedicalRowFromSheetOrQueue(PendingSheetDeletes.TAB_MEDICATIONS, entity.medId)
+            } else {
+                SheetRowDeleteResult.NOT_FOUND
+            }
+            showSnackbar(
+                if (sheetRes == SheetRowDeleteResult.FAILED) {
+                    "🗑️ ลบรายการยาในเครื่องแล้ว (จะลบใน Google Sheets เมื่อซิงค์)"
+                } else {
+                    "🗑️ ลบรายการยาออกจากเครื่องและ Google Sheets แล้ว"
+                }
+            )
         }
     }
 
@@ -142,8 +168,20 @@ class MedicalRecordsDelegate(
 
     fun deleteVaccine(id: Long) {
         scope.launch {
+            val entity = repository.getVaccineById(id)
             repository.deleteVaccine(id)
-            showSnackbar("🗑️ ลบรายการวัคซีนแล้ว")
+            val sheetRes = if (entity != null) {
+                repository.deleteMedicalRowFromSheetOrQueue(PendingSheetDeletes.TAB_VACCINES, entity.vaccineId)
+            } else {
+                SheetRowDeleteResult.NOT_FOUND
+            }
+            showSnackbar(
+                if (sheetRes == SheetRowDeleteResult.FAILED) {
+                    "🗑️ ลบรายการวัคซีนในเครื่องแล้ว (จะลบใน Google Sheets เมื่อซิงค์)"
+                } else {
+                    "🗑️ ลบรายการวัคซีนออกจากเครื่องและ Google Sheets แล้ว"
+                }
+            )
         }
     }
 
@@ -156,8 +194,20 @@ class MedicalRecordsDelegate(
 
     fun deleteLabResult(id: Long) {
         scope.launch {
+            val entity = repository.getLabResultById(id)
             repository.deleteLabResult(id)
-            showSnackbar("🗑️ ลบผลตรวจแล็บแล้ว")
+            val sheetRes = if (entity != null) {
+                repository.deleteMedicalRowFromSheetOrQueue(PendingSheetDeletes.TAB_LAB_RESULTS, entity.labId)
+            } else {
+                SheetRowDeleteResult.NOT_FOUND
+            }
+            showSnackbar(
+                if (sheetRes == SheetRowDeleteResult.FAILED) {
+                    "🗑️ ลบผลตรวจแล็บในเครื่องแล้ว (จะลบใน Google Sheets เมื่อซิงค์)"
+                } else {
+                    "🗑️ ลบผลตรวจแล็บออกจากเครื่องและ Google Sheets แล้ว"
+                }
+            )
         }
     }
 

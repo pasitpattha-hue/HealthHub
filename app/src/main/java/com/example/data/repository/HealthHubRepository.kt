@@ -3,6 +3,8 @@ package com.example.data.repository
 import android.content.Context
 import android.os.Build
 import com.example.data.health.HealthConnectNutritionMapper
+import com.example.data.health.PendingSheetDelete
+import com.example.data.health.PendingSheetDeletes
 import com.example.data.local.AppDatabase
 import com.example.data.local.BodyCompEntity
 import com.example.data.local.DailyLogDao
@@ -29,6 +31,7 @@ import com.example.data.remote.GoogleAuthExpiredException
 import com.example.data.remote.HealthHubDriveAppConfig
 import com.example.data.remote.HealthHubGoogleAuthManager
 import com.example.data.remote.HealthHubGoogleDriveClient
+import com.example.data.remote.SheetRowDeleteResult
 import com.example.data.remote.StravaCurveClient
 import com.example.data.remote.ParsedSheetData
 import com.example.domain.YearlyRolloverManager
@@ -159,6 +162,146 @@ class HealthHubRepository(
     fun getIceProfile(): Flow<IceProfileEntity?> =
         medicalDao.getIceProfile()
 
+    suspend fun getMealById(id: Long): MealEntity? =
+        nutritionDao.getNutritionEntryById(id)
+
+    suspend fun getMedicalVisitById(id: Long): MedicalVisitEntity? =
+        medicalDao.getMedicalVisitById(id)
+
+    suspend fun getMedicationById(id: Long): MedicationEntity? =
+        medicalDao.getMedicationById(id)
+
+    suspend fun getVaccineById(id: Long): VaccineEntity? =
+        medicalDao.getVaccineById(id)
+
+    suspend fun getLabResultById(id: Long): LabResultEntity? =
+        medicalDao.getLabResultById(id)
+
+    suspend fun loadPendingSheetDeletes(): List<PendingSheetDelete> =
+        PendingSheetDeletes.deserialize(getSetting(PendingSheetDeletes.SETTING_KEY))
+
+    suspend fun savePendingSheetDeletes(list: List<PendingSheetDelete>) {
+        saveSetting(PendingSheetDeletes.SETTING_KEY, PendingSheetDeletes.serialize(list))
+    }
+
+    private suspend fun clearOnePendingMealDelete(meal: MealEntity) {
+        val current = loadPendingSheetDeletes()
+        if (current.isEmpty()) return
+        val next = PendingSheetDeletes.consumeOne(
+            current,
+            PendingSheetDeletes.TAB_NUTRITION,
+            PendingSheetDeletes.mealKey(meal.date, meal.name, meal.calories)
+        )
+        if (next != current) savePendingSheetDeletes(next)
+    }
+
+    suspend fun deleteMealFromSheetOrQueue(meal: MealEntity): SheetRowDeleteResult {
+        val pending = PendingSheetDeletes.forMeal(meal)
+        val token = resolveSilentGoogleAccessToken()
+        val sheetId = getSpreadsheetId()
+        if (!token.isNullOrBlank() && sheetId.isNotBlank() && sheetId != HealthConstants.DEFAULT_SPREADSHEET_ID) {
+            val result = try {
+                HealthHubGoogleDriveClient.deleteMatchingRowViaSheetsApi(
+                    accessToken = token,
+                    spreadsheetId = sheetId,
+                    tabName = pending.tabName,
+                ) { rows ->
+                    HealthHubGoogleDriveClient.findMatchingNutritionRowIndex(
+                        rows = rows,
+                        dateIso = pending.dateIso,
+                        normalizedName = pending.name,
+                        calories = pending.calories,
+                        mealType = pending.mealType,
+                    )
+                }
+            } catch (_: GoogleAuthExpiredException) {
+                appContext?.let { HealthHubGoogleAuthManager.clearCachedAccessToken(it) }
+                SheetRowDeleteResult.FAILED
+            } catch (_: Exception) {
+                SheetRowDeleteResult.FAILED
+            }
+            if (result != SheetRowDeleteResult.FAILED) {
+                return result
+            }
+        }
+        val next = PendingSheetDeletes.enqueue(loadPendingSheetDeletes(), pending)
+        savePendingSheetDeletes(next)
+        return SheetRowDeleteResult.FAILED
+    }
+
+    suspend fun deleteMedicalRowFromSheetOrQueue(tabName: String, recordId: String): SheetRowDeleteResult {
+        if (recordId.isBlank()) return SheetRowDeleteResult.NOT_FOUND
+        val pending = PendingSheetDeletes.forMedicalRecord(tabName, recordId)
+        val token = resolveSilentGoogleAccessToken()
+        val sheetId = getSpreadsheetId()
+        if (!token.isNullOrBlank() && sheetId.isNotBlank() && sheetId != HealthConstants.DEFAULT_SPREADSHEET_ID) {
+            val result = try {
+                HealthHubGoogleDriveClient.deleteMatchingRowViaSheetsApi(
+                    accessToken = token,
+                    spreadsheetId = sheetId,
+                    tabName = tabName,
+                ) { rows ->
+                    HealthHubGoogleDriveClient.findMatchingIdRowIndex(rows, recordId)
+                }
+            } catch (_: GoogleAuthExpiredException) {
+                appContext?.let { HealthHubGoogleAuthManager.clearCachedAccessToken(it) }
+                SheetRowDeleteResult.FAILED
+            } catch (_: Exception) {
+                SheetRowDeleteResult.FAILED
+            }
+            if (result != SheetRowDeleteResult.FAILED) {
+                return result
+            }
+        }
+        val next = PendingSheetDeletes.enqueue(loadPendingSheetDeletes(), pending)
+        savePendingSheetDeletes(next)
+        return SheetRowDeleteResult.FAILED
+    }
+
+    private suspend fun flushPendingSheetDeletes(token: String, spreadsheetId: String) {
+        val current = loadPendingSheetDeletes()
+        if (current.isEmpty()) return
+        val remaining = mutableListOf<PendingSheetDelete>()
+        for (item in current) {
+            var left = item.count.coerceAtLeast(1)
+            while (left > 0) {
+                val res = try {
+                    HealthHubGoogleDriveClient.deleteMatchingRowViaSheetsApi(
+                        accessToken = token,
+                        spreadsheetId = spreadsheetId,
+                        tabName = item.tabName,
+                    ) { rows ->
+                        if (item.tabName == PendingSheetDeletes.TAB_NUTRITION) {
+                            HealthHubGoogleDriveClient.findMatchingNutritionRowIndex(
+                                rows = rows,
+                                dateIso = item.dateIso,
+                                normalizedName = item.name,
+                                calories = item.calories,
+                                mealType = item.mealType,
+                            )
+                        } else {
+                            HealthHubGoogleDriveClient.findMatchingIdRowIndex(rows, item.recordId)
+                        }
+                    }
+                } catch (expired: GoogleAuthExpiredException) {
+                    throw expired
+                } catch (_: Exception) {
+                    SheetRowDeleteResult.FAILED
+                }
+                if (res == SheetRowDeleteResult.FAILED) {
+                    break
+                }
+                left -= 1
+            }
+            if (left > 0) {
+                remaining.add(item.copy(count = left))
+            }
+        }
+        if (remaining != current) {
+            savePendingSheetDeletes(remaining)
+        }
+    }
+
     suspend fun saveMedicalVisit(visit: MedicalVisitEntity): Long =
         medicalDao.insertMedicalVisit(visit)
 
@@ -236,6 +379,7 @@ class HealthHubRepository(
     }
 
     suspend fun addMealAndRecalculate(meal: MealEntity): Long {
+        clearOnePendingMealDelete(meal)
         val insertedId = nutritionDao.insertNutritionEntry(meal)
         recalculateDailySummary(meal.date)
         return insertedId
@@ -498,6 +642,9 @@ class HealthHubRepository(
                 }
 
                 if (resolvedId != HealthConstants.DEFAULT_SPREADSHEET_ID) {
+                    // 1b-delete. Flush queued deletes BEFORE pushing or pulling so deleted rows stay gone!
+                    flushPendingSheetDeletes(token, resolvedId)
+
                     // 1c. Push pending unsynced local meals via Direct Sheets API v4
                     val pendingMeals = nutritionDao.getUnsyncedNutritionEntries()
                     if (pendingMeals.isNotEmpty()) {
@@ -522,6 +669,7 @@ class HealthHubRepository(
                             resolvedId = resolvedId,
                             resolvedGasUrl = resolvedGasUrl.takeUnless { GoogleAppsScriptService.isPlaceholderGasUrl(it) },
                             resolvedYear = resolvedYear,
+                            pulledTabs = pullResult.existingTitles,
                         )
 
                         // 1e. Backup healthhub-config.json to appDataFolder after sync (1-pass PATCH when fileId known)
@@ -622,15 +770,24 @@ class HealthHubRepository(
         resolvedId: String,
         resolvedGasUrl: String?,
         resolvedYear: Int,
+        pulledTabs: Set<String> = emptySet(),
     ): Int {
+        val pendingDeletes = loadPendingSheetDeletes()
+        val filteredNutrition = PendingSheetDeletes.filterMeals(data.nutritionEntries, pendingDeletes)
+        val filteredVisits = PendingSheetDeletes.filterMedicalVisits(data.medicalVisits, pendingDeletes)
+        val filteredMeds = PendingSheetDeletes.filterMedications(data.medications, pendingDeletes)
+        val filteredVaccines = PendingSheetDeletes.filterVaccines(data.vaccines, pendingDeletes)
+        val filteredLabs = PendingSheetDeletes.filterLabResults(data.labResults, pendingDeletes)
         var count = 0
         database.withTransaction {
-            if (data.nutritionEntries.isNotEmpty()) {
+            if (filteredNutrition.isNotEmpty() || PendingSheetDeletes.TAB_NUTRITION in pulledTabs) {
                 // Only delete already-synced entries so offline/unsynced local meals are never lost!
                 nutritionDao.deleteSyncedNutritionEntries()
-                nutritionDao.insertNutritionEntries(data.nutritionEntries)
+                if (filteredNutrition.isNotEmpty()) {
+                    nutritionDao.insertNutritionEntries(filteredNutrition)
+                }
                 // Remove unsynced local rows that are already present in the pulled sheet to avoid duplicates
-                val sheetKeys = data.nutritionEntries.map { entry ->
+                val sheetKeys = filteredNutrition.map { entry ->
                     "${entry.date}|${HealthConnectNutritionMapper.normalizeMealName(entry.name)}|${entry.calories}"
                 }.toSet()
                 nutritionDao.getUnsyncedNutritionEntries().forEach { local ->
@@ -639,7 +796,7 @@ class HealthHubRepository(
                         nutritionDao.deleteNutritionEntryById(local.id)
                     }
                 }
-                count += data.nutritionEntries.size
+                count += filteredNutrition.size
             }
             if (data.workouts.isNotEmpty()) {
                 workoutDao.deleteAllWorkouts()
@@ -668,28 +825,36 @@ class HealthHubRepository(
                 dailyLogDao.upsertDailyLogs(data.dailyLogs)
                 count += data.dailyLogs.size
             }
-            if (data.medicalVisits.isNotEmpty()) {
+            if (filteredVisits.isNotEmpty() || PendingSheetDeletes.TAB_MEDICAL_VISITS in pulledTabs) {
                 medicalDao.deleteAllMedicalVisits()
-                medicalDao.insertMedicalVisits(data.medicalVisits)
-                count += data.medicalVisits.size
+                if (filteredVisits.isNotEmpty()) {
+                    medicalDao.insertMedicalVisits(filteredVisits)
+                }
+                count += filteredVisits.size
             }
-            if (data.medications.isNotEmpty()) {
+            if (filteredMeds.isNotEmpty() || PendingSheetDeletes.TAB_MEDICATIONS in pulledTabs) {
                 medicalDao.deleteAllMedications()
-                medicalDao.insertMedications(data.medications)
-                count += data.medications.size
+                if (filteredMeds.isNotEmpty()) {
+                    medicalDao.insertMedications(filteredMeds)
+                }
+                count += filteredMeds.size
             }
-            if (data.vaccines.isNotEmpty()) {
+            if (filteredVaccines.isNotEmpty() || PendingSheetDeletes.TAB_VACCINES in pulledTabs) {
                 medicalDao.deleteAllVaccines()
-                medicalDao.insertVaccines(data.vaccines)
-                count += data.vaccines.size
+                if (filteredVaccines.isNotEmpty()) {
+                    medicalDao.insertVaccines(filteredVaccines)
+                }
+                count += filteredVaccines.size
             } else {
                 // Remove demo placeholder vaccine when syncing against a real workbook without a VACCINES tab
                 medicalDao.deleteDemoVaccines()
             }
-            if (data.labResults.isNotEmpty()) {
+            if (filteredLabs.isNotEmpty() || PendingSheetDeletes.TAB_LAB_RESULTS in pulledTabs) {
                 medicalDao.deleteAllLabResults()
-                medicalDao.insertLabResults(data.labResults)
-                count += data.labResults.size
+                if (filteredLabs.isNotEmpty()) {
+                    medicalDao.insertLabResults(filteredLabs)
+                }
+                count += filteredLabs.size
             }
             if (data.iceProfile != null) {
                 medicalDao.upsertIceProfile(data.iceProfile)

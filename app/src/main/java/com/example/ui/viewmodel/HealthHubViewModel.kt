@@ -774,8 +774,9 @@ class HealthHubViewModel @JvmOverloads constructor(
     }
 
     fun deleteMeal(id: Long) {
-        val targetDate = _selectedDate.value
         viewModelScope.launch {
+            val meal = repository.getMealById(id)
+            val targetDate = meal?.date?.takeIf { it.isNotBlank() } ?: _selectedDate.value
             val dayMeals = repository.getMealsForDate(targetDate).first()
             val stableClientId = GoogleHealthSyncManager.assignStableMealClientRecordIds(dayMeals)
                 .firstOrNull { it.first.id == id }
@@ -787,7 +788,17 @@ class HealthHubViewModel @JvmOverloads constructor(
                 }
                 healthSyncDelegate.googleHealthSyncManager.deleteMealRecord(getApplication(), targetDate, id)
             }
-            showSnackbar("🗑️ Meal entry removed")
+            val sheetRes = if (meal != null) {
+                repository.deleteMealFromSheetOrQueue(meal)
+            } else {
+                com.example.data.remote.SheetRowDeleteResult.NOT_FOUND
+            }
+            val msg = if (sheetRes == com.example.data.remote.SheetRowDeleteResult.FAILED) {
+                "🗑️ ลบในเครื่องแล้ว (จะลบใน Google Sheets อัตโนมัติเมื่อซิงค์)"
+            } else {
+                "🗑️ ลบมื้ออาหารออกจากเครื่องและ Google Sheets แล้ว"
+            }
+            showSnackbar(msg)
         }
     }
 

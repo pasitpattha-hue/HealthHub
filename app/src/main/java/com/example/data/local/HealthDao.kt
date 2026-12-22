@@ -51,6 +51,9 @@ interface NutritionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNutritionEntries(entries: List<NutritionEntryEntity>)
 
+    @Query("SELECT * FROM nutrition_entries WHERE id = :id LIMIT 1")
+    suspend fun getNutritionEntryById(id: Long): NutritionEntryEntity?
+
     @Query("DELETE FROM nutrition_entries WHERE id = :id")
     suspend fun deleteNutritionEntryById(id: Long)
 

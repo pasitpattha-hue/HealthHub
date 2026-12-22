@@ -4,8 +4,11 @@ import com.example.data.health.ActivityFileFormat
 import com.example.data.health.DriveActivityFile
 import com.example.data.health.DriveActivityPage
 import kotlinx.coroutines.Dispatchers
+import com.example.data.health.HealthConnectNutritionMapper
 import com.example.domain.curve.DriveCompanionCsvFile
 import com.example.domain.curve.HealthSyncCompanionMetrics
+import com.example.util.DateNormalizer
+import kotlin.math.roundToInt
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -38,6 +41,12 @@ data class SheetsCsvPullResult(
     val existingTitles: Set<String>,
     val csvByTab: Map<String, String>,
 )
+
+enum class SheetRowDeleteResult {
+    DELETED,
+    NOT_FOUND,
+    FAILED,
+}
 
 class GoogleAuthExpiredException(message: String) : IllegalStateException(message)
 
@@ -593,6 +602,130 @@ object HealthHubGoogleDriveClient {
         httpClient.newCall(appendReq).execute().use { res ->
             checkAuthOrThrow(res.code, "Sheets append")
             res.isSuccessful
+        }
+    }
+
+    internal fun findMatchingNutritionRowIndex(
+        rows: List<List<String>>,
+        dateIso: String,
+        normalizedName: String,
+        calories: Int,
+        mealType: String = "",
+    ): Int {
+        val targetDate = DateNormalizer.normalizeToIsoDate(dateIso).ifBlank { dateIso.trim() }
+        val targetName = HealthConnectNutritionMapper.normalizeMealName(normalizedName)
+        val targetMealType = GoogleAppsScriptService.normalizeMealTypeToThai(mealType)
+        var fallbackIndex = -1
+        for (i in rows.lastIndex downTo 1) {
+            val row = rows[i]
+            val rowDate = DateNormalizer.normalizeToIsoDate(row.getOrNull(0).orEmpty())
+            if (rowDate != targetDate) continue
+            val rowName = HealthConnectNutritionMapper.normalizeMealName(row.getOrNull(2).orEmpty())
+            if (rowName != targetName) continue
+            val rowCal = row.getOrNull(3)
+                ?.replace(",", "")
+                ?.trim()
+                ?.toDoubleOrNull()
+                ?.roundToInt()
+                ?: -1
+            if (rowCal != calories) continue
+            val rowType = GoogleAppsScriptService.normalizeMealTypeToThai(row.getOrNull(1).orEmpty())
+            if (mealType.isNotBlank() && rowType.equals(targetMealType, ignoreCase = true)) {
+                return i
+            }
+            if (fallbackIndex < 0) fallbackIndex = i
+        }
+        return fallbackIndex
+    }
+
+    internal fun findMatchingIdRowIndex(
+        rows: List<List<String>>,
+        recordId: String,
+    ): Int {
+        val target = recordId.trim()
+        if (target.isBlank()) return -1
+        for (i in rows.lastIndex downTo 1) {
+            val cell = rows[i].getOrNull(0)?.trim().orEmpty()
+            if (cell.equals(target, ignoreCase = true)) {
+                return i
+            }
+        }
+        return -1
+    }
+
+    suspend fun deleteMatchingRowViaSheetsApi(
+        accessToken: String,
+        spreadsheetId: String,
+        tabName: String,
+        rowMatcher: (List<List<String>>) -> Int,
+    ): SheetRowDeleteResult = withContext(Dispatchers.IO) {
+        val encodedId = URLEncoder.encode(spreadsheetId, "UTF-8")
+        val metaUrl = "https://sheets.googleapis.com/v4/spreadsheets/$encodedId?fields=sheets.properties(sheetId,title)"
+        val metaReq = Request.Builder()
+            .url(metaUrl)
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        var targetSheetId: Int? = null
+        val metaOk = httpClient.newCall(metaReq).execute().use { res ->
+            checkAuthOrThrow(res.code, "Sheets metadata (delete)")
+            if (!res.isSuccessful) return@use false
+            val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("sheets") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+                val props = arr.optJSONObject(i)?.optJSONObject("properties") ?: continue
+                if (props.optString("title", "").trim() == tabName) {
+                    targetSheetId = props.optInt("sheetId")
+                    break
+                }
+            }
+            true
+        }
+        if (!metaOk) return@withContext SheetRowDeleteResult.FAILED
+        val sheetId = targetSheetId ?: return@withContext SheetRowDeleteResult.NOT_FOUND
+
+        val valuesUrl = "https://sheets.googleapis.com/v4/spreadsheets/$encodedId/values/${URLEncoder.encode("'$tabName'", "UTF-8")}?valueRenderOption=FORMATTED_VALUE"
+        val valuesReq = Request.Builder()
+            .url(valuesUrl)
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        val rows = httpClient.newCall(valuesReq).execute().use { res ->
+            checkAuthOrThrow(res.code, "Sheets read (delete)")
+            if (!res.isSuccessful) return@use null
+            val valuesArr = JSONObject(res.body?.string().orEmpty()).optJSONArray("values") ?: JSONArray()
+            List(valuesArr.length()) { rIdx ->
+                val rowArr = valuesArr.optJSONArray(rIdx) ?: JSONArray()
+                List(rowArr.length()) { cIdx -> rowArr.opt(cIdx)?.toString().orEmpty() }
+            }
+        } ?: return@withContext SheetRowDeleteResult.FAILED
+
+        val rowIndex = rowMatcher(rows)
+        if (rowIndex < 1) return@withContext SheetRowDeleteResult.NOT_FOUND
+
+        val batchBody = JSONObject().put(
+            "requests",
+            JSONArray().put(
+                JSONObject().put(
+                    "deleteDimension",
+                    JSONObject().put(
+                        "range",
+                        JSONObject()
+                            .put("sheetId", sheetId)
+                            .put("dimension", "ROWS")
+                            .put("startIndex", rowIndex)
+                            .put("endIndex", rowIndex + 1)
+                    )
+                )
+            )
+        ).toString()
+        val batchReq = Request.Builder()
+            .url("https://sheets.googleapis.com/v4/spreadsheets/$encodedId:batchUpdate")
+            .header("Authorization", "Bearer $accessToken")
+            .post(batchBody.toRequestBody(jsonMediaType))
+            .build()
+        httpClient.newCall(batchReq).execute().use { res ->
+            checkAuthOrThrow(res.code, "Sheets deleteDimension")
+            if (res.isSuccessful) SheetRowDeleteResult.DELETED else SheetRowDeleteResult.FAILED
         }
     }
 

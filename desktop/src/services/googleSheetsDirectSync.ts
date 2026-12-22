@@ -746,3 +746,292 @@ export async function backupStravaConfigToDrive(accessToken: string): Promise<bo
     return false;
   }
 }
+
+export type SheetRowDeleteResult = 'deleted' | 'not_found' | 'failed';
+
+export interface PendingSheetDelete {
+  tabName: string;
+  key: string;
+  dateIso?: string;
+  mealType?: string;
+  menu?: string;
+  calories?: number;
+  recordId?: string;
+  count: number;
+}
+
+export const PENDING_SHEET_DELETES_STORAGE_KEY = 'healthhub_pending_sheet_deletes_v1';
+
+export function normalizeDateForMatch(raw: string): string {
+  const clean = (raw || '').trim().replace(/^['"]|['"]$/g, '');
+  if (!clean) return '';
+  const datePart = clean.split(/[\sT]/)[0] || clean;
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(datePart);
+  if (iso) {
+    let y = Number(iso[1]);
+    if (y >= 2400 && y <= 2700) y -= 543;
+    return `${y}-${String(Number(iso[2])).padStart(2, '0')}-${String(Number(iso[3])).padStart(2, '0')}`;
+  }
+  const slash = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(datePart);
+  if (slash) {
+    let y = Number(slash[3]);
+    if (y >= 2400 && y <= 2700) y -= 543;
+    return `${y}-${String(Number(slash[2])).padStart(2, '0')}-${String(Number(slash[1])).padStart(2, '0')}`;
+  }
+  return datePart;
+}
+
+export function normalizeMealNameForMatch(raw: string): string {
+  return (raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function buildMealDeleteKey(meal: Pick<MealEntry, 'date' | 'menu' | 'calories'>): string {
+  const dateIso = normalizeDateForMatch(meal.date);
+  const name = normalizeMealNameForMatch(meal.menu);
+  const cal = Math.round(Number(meal.calories) || 0);
+  return `${SHEET_NAMES.nutrition}|${dateIso}|${name}|${cal}`;
+}
+
+export function buildMedicalDeleteKey(tabName: string, recordId: string): string {
+  return `${tabName}|${(recordId || '').trim().toLowerCase()}`;
+}
+
+export function loadPendingSheetDeletes(): PendingSheetDelete[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(PENDING_SHEET_DELETES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (x): x is PendingSheetDelete =>
+        Boolean(x && typeof x.tabName === 'string' && typeof x.key === 'string' && typeof x.count === 'number' && x.count > 0)
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function savePendingSheetDeletes(list: PendingSheetDelete[]): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (list.length === 0) localStorage.removeItem(PENDING_SHEET_DELETES_STORAGE_KEY);
+    else localStorage.setItem(PENDING_SHEET_DELETES_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function enqueuePendingSheetDelete(item: Omit<PendingSheetDelete, 'count'> & { count?: number }): PendingSheetDelete[] {
+  const list = loadPendingSheetDeletes();
+  const addCount = Math.max(1, item.count ?? 1);
+  const idx = list.findIndex((cur) => cur.tabName === item.tabName && cur.key === item.key);
+  const next =
+    idx >= 0
+      ? list.map((cur, i) => (i === idx ? { ...cur, count: cur.count + addCount } : cur))
+      : [...list, { ...item, count: addCount }];
+  savePendingSheetDeletes(next);
+  return next;
+}
+
+export function consumePendingSheetDelete(tabName: string, key: string): PendingSheetDelete[] {
+  const list = loadPendingSheetDeletes();
+  const idx = list.findIndex((cur) => cur.tabName === tabName && cur.key === key);
+  if (idx < 0) return list;
+  const cur = list[idx];
+  const next =
+    cur.count <= 1
+      ? list.filter((_, i) => i !== idx)
+      : list.map((entry, i) => (i === idx ? { ...entry, count: entry.count - 1 } : entry));
+  savePendingSheetDeletes(next);
+  return next;
+}
+
+export function filterPendingDeletedMeals(
+  meals: MealEntry[],
+  pending: PendingSheetDelete[] = loadPendingSheetDeletes()
+): MealEntry[] {
+  const remaining = new Map<string, number>();
+  for (const item of pending) {
+    if (item.tabName === SHEET_NAMES.nutrition && item.count > 0) {
+      remaining.set(item.key, (remaining.get(item.key) || 0) + item.count);
+    }
+  }
+  if (remaining.size === 0) return meals;
+  const keep = Array.from({ length: meals.length }, () => true);
+  for (let i = meals.length - 1; i >= 0; i -= 1) {
+    const key = buildMealDeleteKey(meals[i]);
+    const left = remaining.get(key) || 0;
+    if (left > 0) {
+      keep[i] = false;
+      remaining.set(key, left - 1);
+    }
+  }
+  return meals.filter((_, i) => keep[i]);
+}
+
+export function filterPendingDeletedById<T>(
+  items: T[],
+  tabName: string,
+  getId: (item: T) => string,
+  pending: PendingSheetDelete[] = loadPendingSheetDeletes()
+): T[] {
+  const blocked = new Set<string>();
+  for (const item of pending) {
+    if (item.tabName === tabName && item.count > 0 && item.recordId) {
+      blocked.add(item.recordId.trim().toLowerCase());
+    }
+  }
+  if (blocked.size === 0) return items;
+  return items.filter((item) => !blocked.has((getId(item) || '').trim().toLowerCase()));
+}
+
+export function findMatchingNutritionRowIndex(
+  rows: string[][],
+  meal: { dateIso?: string; date?: string; menu: string; calories: number; mealType?: string }
+): number {
+  const targetDate = normalizeDateForMatch(meal.dateIso || meal.date || '');
+  const targetName = normalizeMealNameForMatch(meal.menu);
+  const targetCal = Math.round(Number(meal.calories) || 0);
+  const targetType = (meal.mealType || '').trim().toLowerCase();
+  let fallbackIdx = -1;
+
+  for (let i = rows.length - 1; i >= 1; i -= 1) {
+    const row = rows[i] || [];
+    if (normalizeDateForMatch(String(row[0] ?? '')) !== targetDate) continue;
+    if (normalizeMealNameForMatch(String(row[2] ?? '')) !== targetName) continue;
+    const rawCal = String(row[3] ?? '').replace(/,/g, '').trim();
+    const rowCal = rawCal ? Math.round(Number(rawCal)) : -1;
+    if (rowCal !== targetCal) continue;
+    const rowType = String(row[1] ?? '').trim().toLowerCase();
+    if (targetType && rowType === targetType) return i;
+    if (fallbackIdx < 0) fallbackIdx = i;
+  }
+  return fallbackIdx;
+}
+
+export function findMatchingIdRowIndex(rows: string[][], recordId: string): number {
+  const target = (recordId || '').trim().toLowerCase();
+  if (!target) return -1;
+  for (let i = rows.length - 1; i >= 1; i -= 1) {
+    const cell = String((rows[i] || [])[0] ?? '').trim().toLowerCase();
+    if (cell === target) return i;
+  }
+  return -1;
+}
+
+export async function deleteMatchingRowViaSheetsApi(
+  accessToken: string,
+  spreadsheetId: string,
+  tabName: string,
+  matchRow: (rows: string[][]) => number
+): Promise<SheetRowDeleteResult> {
+  const encodedId = encodeURIComponent(spreadsheetId);
+  const metaRes = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}?fields=sheets.properties(sheetId,title)`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  checkAuthStatus(metaRes, 'Sheets metadata (delete)');
+  if (!metaRes.ok) return 'failed';
+  const metaJson = (await metaRes.json()) as {
+    sheets?: Array<{ properties?: { sheetId?: number; title?: string } }>;
+  };
+  const sheet = (metaJson.sheets ?? []).find((s) => s.properties?.title?.trim() === tabName);
+  const sheetId = sheet?.properties?.sheetId;
+  if (typeof sheetId !== 'number') return 'not_found';
+
+  const valRes = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}/values/${encodeURIComponent(
+      `'${tabName}'`
+    )}?valueRenderOption=FORMATTED_VALUE`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  checkAuthStatus(valRes, 'Sheets read (delete)');
+  if (!valRes.ok) return 'failed';
+  const valJson = (await valRes.json()) as { values?: unknown[][] };
+  const rows = (valJson.values ?? []).map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '')) : []));
+  const rowIndex = matchRow(rows);
+  if (rowIndex < 1) return 'not_found';
+
+  const delRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodedId}:batchUpdate`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json; charset=utf-8',
+    },
+    body: JSON.stringify({
+      requests: [
+        {
+          deleteDimension: {
+            range: {
+              sheetId,
+              dimension: 'ROWS',
+              startIndex: rowIndex,
+              endIndex: rowIndex + 1,
+            },
+          },
+        },
+      ],
+    }),
+  });
+  checkAuthStatus(delRes, 'Sheets deleteDimension');
+  return delRes.ok ? 'deleted' : 'failed';
+}
+
+export async function deleteMealViaSheetsApi(
+  accessToken: string,
+  spreadsheetId: string,
+  meal: Pick<MealEntry, 'date' | 'menu' | 'calories' | 'mealType'>
+): Promise<SheetRowDeleteResult> {
+  return deleteMatchingRowViaSheetsApi(accessToken, spreadsheetId, SHEET_NAMES.nutrition, (rows) =>
+    findMatchingNutritionRowIndex(rows, meal)
+  );
+}
+
+export async function deleteMedicalRecordViaSheetsApi(
+  accessToken: string,
+  spreadsheetId: string,
+  tabName: string,
+  recordId: string
+): Promise<SheetRowDeleteResult> {
+  return deleteMatchingRowViaSheetsApi(accessToken, spreadsheetId, tabName, (rows) =>
+    findMatchingIdRowIndex(rows, recordId)
+  );
+}
+
+export async function flushPendingSheetDeletesViaSheetsApi(
+  accessToken: string,
+  spreadsheetId: string
+): Promise<void> {
+  if (!spreadsheetId || spreadsheetId === DEFAULT_SPREADSHEET_ID) return;
+  const current = loadPendingSheetDeletes();
+  if (current.length === 0) return;
+
+  const remaining: PendingSheetDelete[] = [];
+  for (const item of current) {
+    let left = Math.max(1, item.count);
+    while (left > 0) {
+      let res: SheetRowDeleteResult = 'failed';
+      try {
+        res =
+          item.tabName === SHEET_NAMES.nutrition
+            ? await deleteMealViaSheetsApi(accessToken, spreadsheetId, {
+                date: item.dateIso || '',
+                menu: item.menu || '',
+                calories: item.calories || 0,
+                mealType: item.mealType || '',
+              })
+            : await deleteMedicalRecordViaSheetsApi(accessToken, spreadsheetId, item.tabName, item.recordId || '');
+      } catch (err) {
+        if (err instanceof GoogleAuthExpiredError) throw err;
+        res = 'failed';
+      }
+      if (res === 'failed') break;
+      left -= 1;
+    }
+    if (left > 0) {
+      remaining.push({ ...item, count: left });
+    }
+  }
+  savePendingSheetDeletes(remaining);
+}

@@ -86,7 +86,17 @@ import {
 } from './services/googleDriveAuth';
 import {
   appendMealViaSheetsApi,
+  buildMealDeleteKey,
+  buildMedicalDeleteKey,
+  consumePendingSheetDelete,
+  deleteMealViaSheetsApi,
+  deleteMedicalRecordViaSheetsApi,
+  enqueuePendingSheetDelete,
+  filterPendingDeletedById,
+  filterPendingDeletedMeals,
+  flushPendingSheetDeletesViaSheetsApi,
   GoogleAuthExpiredError,
+  normalizeDateForMatch,
   syncHealthHubViaDirectDrive,
 } from './services/googleSheetsDirectSync';
 import {
@@ -351,10 +361,34 @@ export function App() {
           const parsedIce = parseIceProfileData(tables.iceRes.rows, tables.iceRes.cols);
           const storedMed = loadStoredMedicalState();
 
+          const nextNutrition = filterPendingDeletedMeals(
+            parseNutritionData(tables.nutRes.rows, tables.nutRes.cols)
+          );
+          const nextVisits = filterPendingDeletedById(
+            parsedVisits.length > 0 ? parsedVisits : storedMed.medicalVisits,
+            SHEET_NAMES.medicalVisits,
+            (v) => v.visitId
+          );
+          const nextMeds = filterPendingDeletedById(
+            parsedMeds.length > 0 ? parsedMeds : storedMed.medications,
+            SHEET_NAMES.medications,
+            (m) => m.medId
+          );
+          const nextVax = filterPendingDeletedById(
+            parsedVax.length > 0 ? parsedVax : storedMed.vaccines.filter((v) => !v.vaccineId.includes('DEMO')),
+            SHEET_NAMES.vaccines,
+            (vx) => vx.vaccineId
+          );
+          const nextLabs = filterPendingDeletedById(
+            parsedLabs.length > 0 ? parsedLabs : storedMed.labResults,
+            SHEET_NAMES.labResults,
+            (l) => l.labId
+          );
+
           const nextTelemetry: AllTelemetryState = {
             dashboardData: tables.dashRes.rows,
             nutritionHeaders: tables.nutRes.cols,
-            nutritionData: parseNutritionData(tables.nutRes.rows, tables.nutRes.cols),
+            nutritionData: nextNutrition,
             workoutData: parseWorkoutData(tables.wkRes.rows),
             bodycompData: parseBodycompData(tables.bodyRes.rows),
             sleepData: parseSleepData(tables.sleepRes.rows),
@@ -363,10 +397,10 @@ export function App() {
               tables.weeklyPlanRes?.rows ?? [],
               tables.weeklyPlanRes?.cols ?? []
             ),
-            medicalVisits: parsedVisits.length > 0 ? parsedVisits : storedMed.medicalVisits,
-            medications: parsedMeds.length > 0 ? parsedMeds : storedMed.medications,
-            vaccines: parsedVax.length > 0 ? parsedVax : storedMed.vaccines.filter((v) => !v.vaccineId.includes('DEMO')),
-            labResults: parsedLabs.length > 0 ? parsedLabs : storedMed.labResults,
+            medicalVisits: nextVisits,
+            medications: nextMeds,
+            vaccines: nextVax,
+            labResults: nextLabs,
             iceProfile: parsedIce || sanitizeStoredIceProfile(storedMed.iceProfile),
             activeYear: yearForState,
           };
@@ -391,6 +425,9 @@ export function App() {
 
         if (token) {
           try {
+            if (targetSheetId && targetSheetId !== DEFAULT_SPREADSHEET_ID) {
+              await flushPendingSheetDeletesViaSheetsApi(token, targetSheetId);
+            }
             const driveRes = await syncHealthHubViaDirectDrive({
               accessToken: token,
               spreadsheetId: targetSheetId,
@@ -741,6 +778,7 @@ export function App() {
       return;
     }
 
+    consumePendingSheetDelete(SHEET_NAMES.nutrition, buildMealDeleteKey(meal));
     setTelemetry((prev) => ({
       ...prev,
       nutritionData: [meal, ...prev.nutritionData],
@@ -821,6 +859,79 @@ export function App() {
       showToast('บันทึกมื้ออาหารในหน้าจอแล้ว (ตั้งค่า GAS Web App URL เพื่อส่งเข้าชีต)', 'info');
     }
   };
+
+  const handleDeleteMeal = useCallback(
+    async (meal: MealEntry) => {
+      const targetKey = buildMealDeleteKey(meal);
+      setTelemetry((prev) => {
+        const idx = prev.nutritionData.findIndex(
+          (m) => buildMealDeleteKey(m) === targetKey && (m.mealType || '') === (meal.mealType || '')
+        );
+        const fallbackIdx =
+          idx >= 0 ? idx : prev.nutritionData.findIndex((m) => buildMealDeleteKey(m) === targetKey);
+        if (fallbackIdx < 0) return prev;
+        return {
+          ...prev,
+          nutritionData: prev.nutritionData.filter((_, i) => i !== fallbackIdx),
+        };
+      });
+
+      const token = getActiveGoogleAccessToken();
+      if (token && spreadsheetId && spreadsheetId !== DEFAULT_SPREADSHEET_ID) {
+        try {
+          const res = await deleteMealViaSheetsApi(token, spreadsheetId, meal);
+          if (res !== 'failed') {
+            showToast('ลบมื้ออาหารออกจากเครื่องและ Google Sheets แล้ว', 'success');
+            return;
+          }
+        } catch (err) {
+          if (err instanceof GoogleAuthExpiredError) {
+            clearStoredGoogleAuth();
+            setGoogleAuth(getStoredGoogleAuthState());
+          }
+        }
+      }
+
+      enqueuePendingSheetDelete({
+        tabName: SHEET_NAMES.nutrition,
+        key: targetKey,
+        dateIso: normalizeDateForMatch(meal.date),
+        mealType: meal.mealType || '',
+        menu: meal.menu,
+        calories: Math.round(Number(meal.calories) || 0),
+      });
+      showToast('ลบในเครื่องแล้ว (จะลบใน Google Sheets อัตโนมัติเมื่อซิงค์)', 'info');
+    },
+    [spreadsheetId, showToast]
+  );
+
+  const handleDeleteMedicalRow = useCallback(
+    async (tabName: string, recordId: string, labelTh: string) => {
+      const key = buildMedicalDeleteKey(tabName, recordId);
+      const token = getActiveGoogleAccessToken();
+      if (token && spreadsheetId && spreadsheetId !== DEFAULT_SPREADSHEET_ID) {
+        try {
+          const res = await deleteMedicalRecordViaSheetsApi(token, spreadsheetId, tabName, recordId);
+          if (res !== 'failed') {
+            showToast(`ลบ${labelTh}ออกจากเครื่องและ Google Sheets แล้ว`, 'success');
+            return;
+          }
+        } catch (err) {
+          if (err instanceof GoogleAuthExpiredError) {
+            clearStoredGoogleAuth();
+            setGoogleAuth(getStoredGoogleAuthState());
+          }
+        }
+      }
+      enqueuePendingSheetDelete({
+        tabName,
+        key,
+        recordId,
+      });
+      showToast(`ลบ${labelTh}ในเครื่องแล้ว (จะลบใน Google Sheets เมื่อซิงค์)`, 'info');
+    },
+    [spreadsheetId, showToast]
+  );
 
   const activeMeals = useMemo(
     () =>
@@ -1192,6 +1303,7 @@ export function App() {
             scope={nutritionScope}
             onChangeScope={setNutritionScope}
             onOpenAddMeal={() => setIsAddMealOpen(true)}
+            onDeleteMeal={(meal) => void handleDeleteMeal(meal)}
           />
         )}
         {activeView === 'workout' && (
@@ -1234,60 +1346,64 @@ export function App() {
                 `บันทึกพบแพทย์: ${visit.hospital}`
               )
             }
-            onDeleteVisit={(visitId) =>
+            onDeleteVisit={(visitId) => {
               updateMedicalTelemetry(
                 (prev) => ({
                   ...prev,
                   medicalVisits: (prev.medicalVisits || []).filter((v) => v.visitId !== visitId),
                 }),
-                'ลบประวัติพบแพทย์แล้ว'
-              )
-            }
+                'กำลังลบประวัติพบแพทย์...'
+              );
+              void handleDeleteMedicalRow(SHEET_NAMES.medicalVisits, visitId, 'ประวัติพบแพทย์');
+            }}
             onAddMedication={(med) =>
               updateMedicalTelemetry(
                 (prev) => ({ ...prev, medications: [med, ...(prev.medications || [])] }),
                 `เพิ่มยา: ${med.name}`
               )
             }
-            onDeleteMedication={(medId) =>
+            onDeleteMedication={(medId) => {
               updateMedicalTelemetry(
                 (prev) => ({
                   ...prev,
                   medications: (prev.medications || []).filter((m) => m.medId !== medId),
                 }),
-                'ลบรายการยาแล้ว'
-              )
-            }
+                'กำลังลบรายการยา...'
+              );
+              void handleDeleteMedicalRow(SHEET_NAMES.medications, medId, 'รายการยา');
+            }}
             onAddVaccine={(vaccine) =>
               updateMedicalTelemetry(
                 (prev) => ({ ...prev, vaccines: [vaccine, ...(prev.vaccines || [])] }),
                 `บันทึกวัคซีน: ${vaccine.name}`
               )
             }
-            onDeleteVaccine={(vaccineId) =>
+            onDeleteVaccine={(vaccineId) => {
               updateMedicalTelemetry(
                 (prev) => ({
                   ...prev,
                   vaccines: (prev.vaccines || []).filter((vx) => vx.vaccineId !== vaccineId),
                 }),
-                'ลบรายการวัคซีนแล้ว'
-              )
-            }
+                'กำลังลบรายการวัคซีน...'
+              );
+              void handleDeleteMedicalRow(SHEET_NAMES.vaccines, vaccineId, 'รายการวัคซีน');
+            }}
             onAddLabResult={(lab) =>
               updateMedicalTelemetry(
                 (prev) => ({ ...prev, labResults: [lab, ...(prev.labResults || [])] }),
                 `บันทึกผลแล็บ: ${lab.metricName}`
               )
             }
-            onDeleteLabResult={(labId) =>
+            onDeleteLabResult={(labId) => {
               updateMedicalTelemetry(
                 (prev) => ({
                   ...prev,
                   labResults: (prev.labResults || []).filter((l) => l.labId !== labId),
                 }),
-                'ลบผลแล็บแล้ว'
-              )
-            }
+                'กำลังลบผลแล็บ...'
+              );
+              void handleDeleteMedicalRow(SHEET_NAMES.labResults, labId, 'ผลแล็บ');
+            }}
             onSaveIceProfile={(iceProfile) =>
               updateMedicalTelemetry(
                 (prev) => ({ ...prev, iceProfile }),

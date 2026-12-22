@@ -18,6 +18,9 @@ interface MedicalDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMedicalVisits(visits: List<MedicalVisitEntity>)
 
+    @Query("SELECT * FROM medical_visits WHERE id = :id LIMIT 1")
+    suspend fun getMedicalVisitById(id: Long): MedicalVisitEntity?
+
     @Query("DELETE FROM medical_visits WHERE id = :id")
     suspend fun deleteMedicalVisitById(id: Long)
 
@@ -34,6 +37,9 @@ interface MedicalDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMedications(meds: List<MedicationEntity>)
 
+    @Query("SELECT * FROM medications WHERE id = :id LIMIT 1")
+    suspend fun getMedicationById(id: Long): MedicationEntity?
+
     @Query("DELETE FROM medications WHERE id = :id")
     suspend fun deleteMedicationById(id: Long)
 
@@ -49,6 +55,9 @@ interface MedicalDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertVaccines(vaccines: List<VaccineEntity>)
+
+    @Query("SELECT * FROM vaccines WHERE id = :id LIMIT 1")
+    suspend fun getVaccineById(id: Long): VaccineEntity?
 
     @Query("DELETE FROM vaccines WHERE id = :id")
     suspend fun deleteVaccineById(id: Long)
@@ -68,6 +77,9 @@ interface MedicalDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLabResults(labs: List<LabResultEntity>)
+
+    @Query("SELECT * FROM lab_results WHERE id = :id LIMIT 1")
+    suspend fun getLabResultById(id: Long): LabResultEntity?
 
     @Query("DELETE FROM lab_results WHERE id = :id")
     suspend fun deleteLabResultById(id: Long)

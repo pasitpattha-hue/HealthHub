@@ -1,5 +1,5 @@
-import { FlaskConical, Plus } from 'lucide-react';
-import type { AllTelemetryState, NutritionScope, PeriodContext } from '../../types/health';
+import { FlaskConical, Plus, Trash2 } from 'lucide-react';
+import type { AllTelemetryState, MealEntry, NutritionScope, PeriodContext } from '../../types/health';
 import { PROTEIN_TARGET_G } from '../../utils/constants';
 import { formatMacroNum } from '../../utils/format';
 import { computePeriodAggregate, groupMicronutrients } from '../../utils/telemetry';
@@ -10,6 +10,7 @@ interface NutritionViewProps {
   scope: NutritionScope;
   onChangeScope: (scope: NutritionScope) => void;
   onOpenAddMeal: () => void;
+  onDeleteMeal?: (meal: MealEntry) => void;
 }
 
 export function NutritionView({
@@ -18,6 +19,7 @@ export function NutritionView({
   scope,
   onChangeScope,
   onOpenAddMeal,
+  onDeleteMeal,
 }: NutritionViewProps) {
   const agg = computePeriodAggregate(ctx.dates, telemetry);
   const isMulti = ctx.mode !== 'day';
@@ -161,12 +163,13 @@ export function NutritionView({
                 <th className="p-3.5">น้ำตาล / ใยอาหาร</th>
                 <th className="p-3.5">โซเดียม</th>
                 <th className="p-3.5">หมายเหตุ</th>
+                {onDeleteMeal && <th className="p-3.5 text-center w-12">ลบ</th>}
               </tr>
             </thead>
             <tbody>
               {displayMeals.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="p-8 text-center text-slate-500">
+                  <td colSpan={onDeleteMeal ? 11 : 10} className="p-8 text-center text-slate-500">
                     ไม่มีข้อมูลมื้ออาหารในช่วง {ctx.title}
                   </td>
                 </tr>
@@ -198,6 +201,19 @@ export function NutritionView({
                       <td className="p-3.5 text-slate-400 max-w-xs truncate" title={m.note}>
                         {m.note || '-'}
                       </td>
+                      {onDeleteMeal && (
+                        <td className="p-2 text-center whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => onDeleteMeal(m)}
+                            aria-label={`ลบมื้อ ${m.menu}`}
+                            title="ลบมื้ออาหาร"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                   {scope !== 'all' && (
@@ -216,6 +232,7 @@ export function NutritionView({
                       <td className="p-3.5 text-emerald-300 font-mono">
                         {isMulti ? `เฉลี่ย ${agg.avgCalIn} kcal/วัน` : '100% ตรงยอด'}
                       </td>
+                      {onDeleteMeal && <td className="p-2" />}
                     </tr>
                   )}
                 </>

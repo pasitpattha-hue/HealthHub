@@ -45,13 +45,13 @@ val GotoincDockInactive: Color
 val GotoincDockBorder: Color
     get() = if (AppThemeController.isLight) Color(0xFF2C2C31) else Color(0xFFE5E7EB)
 
-// Bento Pastel Surfaces (Light pastel tiles / Dark tinted tiles)
+// Bento Pastel Surfaces (Unified Mintday Palette — Light pastel / Dark tinted glass)
 val GotoincPastelCalories: Color
-    get() = if (AppThemeController.isLight) Color(0xFFEFFAEF) else Color(0xFF19231D)
+    get() = if (AppThemeController.isLight) Color(0xFFCBF0D2) else Color(0xFF13362A)
 val GotoincPastelProtein: Color
-    get() = if (AppThemeController.isLight) Color(0xFFFFF3EB) else Color(0xFF261C17)
+    get() = if (AppThemeController.isLight) Color(0xFFFFE7D1) else Color(0xFF2A1D17)
 val GotoincPastelWater: Color
-    get() = if (AppThemeController.isLight) Color(0xFFF0F2FE) else Color(0xFF1C1B29)
+    get() = if (AppThemeController.isLight) Color(0xFFDCEEFF) else Color(0xFF102438)
 
 val GotoincSparkBlueTop: Color
     get() = if (AppThemeController.isLight) Color(0xFFEDF5FF) else Color(0xFF182232)
@@ -68,20 +68,20 @@ val GotoincSparkPinkTop: Color
 val GotoincSparkPinkBottom: Color
     get() = if (AppThemeController.isLight) Color(0xFFFADCEB) else Color(0xFF382131)
 
-// Unified Matte Canvas & Surfaces (Reactive across Dark & Light)
+// Unified Matte Canvas & Surfaces (Reactive across Dark & Light — Mintday Bento Parity)
 val ObsidianDeep: Color
-    get() = if (AppThemeController.isLight) Color(0xFFF7F8FA) else Color(0xFF121214)
+    get() = if (AppThemeController.isLight) Color(0xFFF5F8F6) else Color(0xFF09100E)
 val ObsidianNavy: Color
-    get() = if (AppThemeController.isLight) Color(0xFFFFFFFF) else Color(0xFF18181B)
+    get() = if (AppThemeController.isLight) Color(0xFFFFFFFF) else Color(0xFF121C19)
 val ObsidianCard: Color
-    get() = if (AppThemeController.isLight) Color(0xFFFFFFFF) else Color(0xFF1C1C1F)
+    get() = if (AppThemeController.isLight) Color(0xFFFFFFFF) else Color(0xFF121C19)
 
 val CrystalGlassSurface: Color
-    get() = if (AppThemeController.isLight) Color(0xFFFFFFFF) else Color(0xFF1C1C1F)
+    get() = if (AppThemeController.isLight) Color(0xFFFFFFFF) else Color(0xFF121C19)
 val CrystalGlassElevated: Color
-    get() = if (AppThemeController.isLight) Color(0xFFF1F3F8) else Color(0xFF252529)
+    get() = if (AppThemeController.isLight) Color(0xFFEDF3EF) else Color(0xFF172420)
 val CrystalGlassWell: Color
-    get() = if (AppThemeController.isLight) Color(0xFFF4F5F9) else Color(0xFF161619)
+    get() = if (AppThemeController.isLight) Color(0xFFECF2EE) else Color(0xFF0D1613)
 val CrystalGlassDock: Color
     get() = GotoincDockSurface
 val CrystalSheenLight: Color
@@ -91,7 +91,7 @@ val CrystalSheenIce: Color
 
 // Crisp Hairline Borders
 val SpecularBorder: Color
-    get() = if (AppThemeController.isLight) Color(0xFFE6E8EF) else Color(0xFF2C2C31)
+    get() = if (AppThemeController.isLight) Color(0xFFDCE7E0) else Color(0xFF23332C)
 val SpecularHighlight: Color
     get() = if (AppThemeController.isLight) Color(0x0D000000) else Color(0x1FFFFFFF)
 val CrystalRimTop: Color
@@ -141,7 +141,7 @@ val CausticVioletGlow: Color
 
 // High-Contrast Typography Hierarchy
 val TextPrimary: Color
-    get() = if (AppThemeController.isLight) Color(0xFF141416) else Color(0xFFFFFFFF)
+    get() = if (AppThemeController.isLight) Color(0xFF10231C) else Color(0xFFECFDF5)
 val TextSecondary: Color
     get() = if (AppThemeController.isLight) Color(0xFF686B75) else Color(0xFF9A9AA2)
 val TextTertiary: Color

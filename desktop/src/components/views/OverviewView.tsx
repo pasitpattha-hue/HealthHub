@@ -1,3 +1,4 @@
+import { motion } from 'motion/react';
 import {
   Activity,
   ArrowRight,
@@ -30,6 +31,7 @@ import { NEAT_KCAL, PROTEIN_TARGET_G } from '../../utils/constants';
 import { formatMacroNum, toIsoDate } from '../../utils/format';
 import { computePeriodAggregate, computeSingleDayEnergy, getActiveBmr } from '../../utils/telemetry';
 import { CRYSTAL_AXIS_TICK, CRYSTAL_GRID_STROKE, CRYSTAL_TOOLTIP_STYLE } from '../chartTheme';
+import { AnimatedNumber, BENTO_SPRING, SegmentedProgressBar } from '../motion/MotionPrimitives';
 
 interface OverviewViewProps {
   ctx: PeriodContext;
@@ -139,7 +141,7 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => (onOpenAddMeal ? onOpenAddMeal() : onSwitchWorkspace('nutrition'))}
-          className="min-h-11 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold shadow-xs flex items-center justify-center gap-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+          className="min-h-11 px-3.5 py-2.5 rounded-2xl bg-[var(--cta-primary-bg)] hover:bg-[var(--cta-primary-hover)] text-[var(--cta-primary-text)] text-xs sm:text-sm font-bold shadow-sm flex items-center justify-center gap-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
         >
           <Plus className="w-4 h-4 shrink-0" />
           <span className="truncate">+ บันทึกมื้ออาหาร</span>
@@ -148,7 +150,7 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => onSwitchWorkspace('workout')}
-          className="min-h-11 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm font-semibold shadow-2xs flex items-center justify-center gap-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+          className="bento-card-surface min-h-11 px-3.5 py-2.5 rounded-2xl hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold shadow-2xs flex items-center justify-center gap-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
         >
           <Footprints className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span className="truncate">ซิงค์กราฟวิ่ง (.fit/.tcx)</span>
@@ -158,7 +160,7 @@ export function OverviewView({
           type="button"
           disabled={isSyncing}
           onClick={() => onSyncDrive?.()}
-          className="min-h-11 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm font-semibold shadow-2xs flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+          className="bento-card-surface min-h-11 px-3.5 py-2.5 rounded-2xl hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold shadow-2xs flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
         >
           {isSyncing ? (
             <RefreshCw className="w-4 h-4 text-emerald-600 dark:text-emerald-400 animate-spin shrink-0" />
@@ -171,7 +173,7 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => (onOpenIceCard ? onOpenIceCard() : onSwitchWorkspace('medical'))}
-          className="min-h-11 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-rose-50/60 dark:hover:bg-rose-950/30 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm font-semibold shadow-2xs flex items-center justify-center gap-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+          className="bento-card-surface min-h-11 px-3.5 py-2.5 rounded-2xl hover:bg-rose-50/60 dark:hover:bg-rose-950/30 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold shadow-2xs flex items-center justify-center gap-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
         >
           <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
           <span className="truncate">บัตรฉุกเฉิน ICE</span>
@@ -199,27 +201,37 @@ export function OverviewView({
         </span>
       </div>
 
-      {/* PRIMARY DUAL-HERO: (1) Net Calories & Remaining TDEE Budget + (2) Protein Target Progress */}
+      {/* PRIMARY DUAL-HERO: (1) Mint Net Calories & Remaining TDEE Budget + (2) Peach Protein Target */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Hero 1: Net Calories / Remaining Budget */}
-        <div className="lg:col-span-7 crystal-card rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4 border-emerald-200/80 dark:border-emerald-800/60">
+        {/* Hero 1: Mint Bento Net Calories / Remaining Budget */}
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={BENTO_SPRING}
+          className="bento-mint lg:col-span-7 rounded-[28px] p-5 sm:p-6 flex flex-col justify-between gap-4 shadow-sm"
+        >
           <div className="flex items-start justify-between gap-3 flex-wrap">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <span className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+                <span className="w-8 h-8 rounded-xl bg-[var(--bento-mint-pill)] flex items-center justify-center text-[var(--bento-mint-text)]">
                   <Scale className="w-4 h-4" />
                 </span>
-                <span className="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                <span className="text-xs font-bold uppercase tracking-wide text-[var(--bento-mint-muted)]">
                   สมดุลแคลอรี่ &amp; งบคงเหลือ (Intake vs TDEE)
                 </span>
               </div>
               <div className="flex items-baseline gap-2 flex-wrap pt-1 tabular-nums">
-                <span className={netTone.valClass}>
-                  {remainingBudget >= 0
-                    ? `เหลือ ${remainingBudget.toLocaleString()}`
-                    : `เกิน +${Math.abs(remainingBudget).toLocaleString()}`}
+                <span className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--bento-mint-text)]">
+                  <AnimatedNumber
+                    value={Math.abs(remainingBudget)}
+                    format={(n) =>
+                      remainingBudget >= 0
+                        ? `เหลือ ${Math.round(n).toLocaleString()}`
+                        : `เกิน +${Math.round(n).toLocaleString()}`
+                    }
+                  />
                 </span>
-                <span className="text-sm font-semibold text-slate-500 dark:text-slate-400">
+                <span className="text-sm font-semibold text-[var(--bento-mint-muted)]">
                   kcal (สุทธิ {(netBalance > 0 ? '+' : '') + netBalance.toLocaleString()} kcal)
                 </span>
               </div>
@@ -229,21 +241,23 @@ export function OverviewView({
 
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs tabular-nums">
-              <span className="font-semibold text-slate-700 dark:text-slate-200">
+              <span className="font-semibold text-[var(--bento-mint-text)]">
                 รับเข้า (Cal In): <strong className="font-bold">{agg.calIn.toLocaleString()}</strong> kcal
                 {isMulti ? ` (เฉลี่ย ${agg.avgCalIn.toLocaleString()}/วัน)` : ''}
               </span>
-              <span className="font-semibold text-slate-600 dark:text-slate-300">
+              <span className="font-semibold text-[var(--bento-mint-muted)]">
                 เผาผลาญ TDEE: <strong className="font-bold">{agg.calOut.toLocaleString()}</strong> kcal ({intakeRatioPct}%)
               </span>
             </div>
-            <div className="w-full h-3 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all duration-500 ${netTone.barClass}`}
-                style={{ width: `${intakeRatioPct}%` }}
+            <div className="w-full h-3 rounded-full bg-black/10 dark:bg-white/15 overflow-hidden">
+              <motion.div
+                initial={{ width: 0 }}
+                animate={{ width: `${intakeRatioPct}%` }}
+                transition={BENTO_SPRING}
+                className={`h-full rounded-full ${netTone.barClass}`}
               />
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            <p className="text-[11px] text-[var(--bento-mint-muted)] tabular-nums">
               {isMulti
                 ? `TDEE รวม ${agg.daysCount} วัน = BMR ${bmr} (${bmrSource}) × ${agg.daysCount} + NEAT + TEF ${agg.tef.toLocaleString()} + Active ${agg.activeBurn.toLocaleString()} kcal`
                 : `TDEE วันนี้ = BMR ${bmr} (${bmrSource}) + NEAT ${NEAT_KCAL} + TEF ${agg.tef} + Active ${agg.activeBurn.toLocaleString()} kcal (${singleWorkoutTitle.slice(0, 28)})`}
@@ -251,82 +265,89 @@ export function OverviewView({
           </div>
 
           {/* Quiet Demoted Secondary Macros & Micronutrients */}
-          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 flex-wrap text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+          <div className="pt-3 border-t border-black/10 dark:border-white/15 flex items-center justify-between gap-2 flex-wrap text-[11px] text-[var(--bento-mint-muted)] tabular-nums">
             <span>
               {isMulti
                 ? `สารอาหารรองเฉลี่ย/วัน: คาร์บ ${agg.avgCarbs}g • ไขมัน ${agg.avgFat}g • น้ำตาล ${agg.avgSugar}g • ไฟเบอร์ ${agg.avgFiber}g • โซเดียม ${agg.avgSodium.toLocaleString()} mg`
                 : `สารอาหารรองวันนี้: คาร์บ ${agg.carbs}g • ไขมัน ${agg.fat}g • น้ำตาล ${agg.sugar}g • ไฟเบอร์ ${agg.fiber}g • โซเดียม ${agg.sodium.toLocaleString()} mg`}
             </span>
           </div>
-        </div>
+        </motion.div>
 
-        {/* Hero 2: Protein Target Progress */}
-        <div className="lg:col-span-5 crystal-card rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4 border-emerald-200/80 dark:border-emerald-800/60">
+        {/* Hero 2: Peach Bento Protein Target Progress */}
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ ...BENTO_SPRING, delay: 0.05 }}
+          className="bento-peach lg:col-span-5 rounded-[28px] p-5 sm:p-6 flex flex-col justify-between gap-4 shadow-sm"
+        >
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+              <span className="w-8 h-8 rounded-xl bg-[var(--bento-peach-pill)] flex items-center justify-center text-[var(--bento-peach-text)]">
                 <ShieldCheck className="w-4 h-4" />
               </span>
               <div>
-                <h2 className="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                <h2 className="text-xs font-bold uppercase tracking-wide text-[var(--bento-peach-text)]">
                   เป้าหมายโปรตีนหลัก ({PROTEIN_TARGET_G} g/วัน)
                 </h2>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">รักษามวลกล้ามเนื้อและอัตราเผาผลาญ</p>
+                <p className="text-[11px] text-[var(--bento-peach-muted)]">รักษามวลกล้ามเนื้อและอัตราเผาผลาญ</p>
               </div>
             </div>
-            <span className="text-xs font-bold px-2.5 py-0.5 rounded-full tabular-nums bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+            <span className="text-xs font-bold px-2.5 py-0.5 rounded-full tabular-nums bg-[var(--bento-peach-pill)] text-[var(--bento-peach-text)]">
               {proteinPct}%
             </span>
           </div>
 
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             <div className="flex items-baseline gap-2 tabular-nums">
-              <span className="text-3xl sm:text-4xl font-extrabold tracking-tight text-emerald-600 dark:text-emerald-400">
-                {displayProtein}
+              <span className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--bento-peach-text)]">
+                <AnimatedNumber value={displayProtein} format={(n) => `${Math.round(n)}`} />
               </span>
-              <span className="text-sm font-semibold text-slate-500 dark:text-slate-400">
+              <span className="text-sm font-semibold text-[var(--bento-peach-muted)]">
                 / {PROTEIN_TARGET_G} g{isMulti ? ' (เฉลี่ย/วัน)' : ''}
               </span>
             </div>
 
-            <div className="w-full h-3 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500 transition-all duration-500"
-                style={{ width: `${proteinPct}%` }}
-              />
-            </div>
+            <SegmentedProgressBar
+              percentage={proteinPct}
+              segments={10}
+              activeColorClass="bg-orange-600 dark:bg-orange-400"
+              trackColorClass="bg-black/10 dark:bg-white/15"
+              heightClass="h-3"
+              ariaLabel={`ความคืบหน้าโปรตีน ${proteinPct}%`}
+            />
 
             <p className="text-xs font-medium tabular-nums">
               {isMulti ? (
-                <span className="text-slate-700 dark:text-slate-200">
+                <span className="text-[var(--bento-peach-text)]">
                   ถึงเป้า {agg.proteinGoalDays}/{agg.daysCount} วัน &bull; โปรตีนรวม {agg.protein.toLocaleString()} g
                 </span>
               ) : isProteinMet ? (
-                <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                <span className="text-emerald-700 dark:text-emerald-300 font-semibold">
                   ครบเป้าหมายโปรตีน {PROTEIN_TARGET_G} g แล้ว
                 </span>
               ) : (
-                <span className="text-slate-700 dark:text-slate-200">
-                  ขาดโปรตีนอีก <strong className="text-emerald-600 dark:text-emerald-400">{proteinGap} g</strong> เพื่อให้ครบเป้าหมายวันนี้
+                <span className="text-[var(--bento-peach-text)]">
+                  ขาดโปรตีนอีก <strong className="font-extrabold">{proteinGap} g</strong> เพื่อให้ครบเป้าหมายวันนี้
                 </span>
               )}
             </p>
           </div>
 
-          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-            <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+          <div className="pt-3 border-t border-black/10 dark:border-white/15 flex items-center justify-between">
+            <span className="text-[11px] text-[var(--bento-peach-muted)] tabular-nums">
               บันทึกแล้ว {agg.mealsCount} มื้อ
             </span>
             <button
               type="button"
               onClick={() => onSwitchWorkspace('nutrition')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer rounded-lg px-1.5 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+              className="inline-flex items-center gap-1 text-xs font-bold text-[var(--bento-peach-text)] hover:underline cursor-pointer rounded-lg px-1.5 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
             >
               <span>ดูรายละเอียดมื้ออาหาร</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
-        </div>
+        </motion.div>
       </div>
 
       {/* Supporting Cross-Domain Telemetry Strip (Keyboard-Accessible Buttons) */}

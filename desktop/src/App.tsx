@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   BedDouble,
   Cloud,
@@ -18,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { ToastContainer } from './components/ToastContainer';
+import { AnimatedNumber, BENTO_SPRING } from './components/motion/MotionPrimitives';
 import { AddMealModal } from './components/modals/AddMealModal';
 import { SettingsModal } from './components/modals/SettingsModal';
 import { BodycompView } from './components/views/BodycompView';
@@ -1009,14 +1011,15 @@ export function App() {
   const mobileNavItems = [navItems[0], navItems[1], navItems[2], navItems[3], navItems[6]];
 
   return (
-    <div className="min-h-screen overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col md:flex-row transition-colors">
+    <MotionConfig reducedMotion="user">
+    <div className="min-h-screen overflow-x-clip bg-[var(--surface-canvas)] text-slate-900 dark:text-slate-100 flex flex-col md:flex-row transition-colors duration-200">
       <ToastContainer toasts={toasts} />
 
-      {/* Money Expense Unified PC Left Sidebar */}
-      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 z-30">
-        <div className="p-5 border-b border-slate-100 dark:border-slate-800">
+      {/* Unified Mintday Bento PC Left Sidebar */}
+      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-[var(--surface-card)] border-r border-[var(--surface-border)] z-30">
+        <div className="p-5 border-b border-[var(--surface-border)]">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold shadow-sm">
+            <div className="w-9 h-9 rounded-2xl bg-[var(--cta-primary-bg)] text-[var(--cta-primary-text)] flex items-center justify-center font-bold shadow-sm">
               <HeartPulse className="w-5 h-5" />
             </div>
             <div>
@@ -1025,14 +1028,14 @@ export function App() {
             </div>
           </div>
 
-          <div className="mt-4 p-3 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-sm">
-            <p className="text-[11px] text-emerald-100">
+          <div className="bento-mint mt-4 p-3.5 rounded-2xl shadow-xs">
+            <p className="text-[11px] font-semibold text-[var(--bento-mint-muted)]">
               พลังงาน{selectedDate ? ` (${selectedDate})` : ''}
             </p>
-            <p className="text-lg font-bold mt-0.5 tabular-nums">
-              {heroKcal.toLocaleString()} kcal
+            <p className="text-lg font-extrabold tracking-tight mt-0.5 text-[var(--bento-mint-text)]">
+              <AnimatedNumber value={heroKcal} format={(n) => `${Math.round(n).toLocaleString()} kcal`} />
             </p>
-            <div className="flex justify-between text-[11px] text-emerald-100 mt-1.5 pt-1.5 border-t border-white/15 tabular-nums">
+            <div className="flex justify-between text-[11px] text-[var(--bento-mint-muted)] mt-2 pt-2 border-t border-black/10 dark:border-white/15 tabular-nums">
               <span>โปรตีน {heroProtein} g</span>
               <span>ปี {activeYear}</span>
             </div>
@@ -1048,22 +1051,29 @@ export function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveView(item.id)}
-                className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+                className={`relative w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl text-sm font-semibold transition-colors cursor-pointer ${
                   isActive
-                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+                    ? 'text-emerald-900 dark:text-emerald-200'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
-                <span className="flex items-center gap-3 truncate">
+                {isActive && (
+                  <motion.span
+                    layoutId="hh-desktop-nav-pill"
+                    transition={BENTO_SPRING}
+                    className="absolute inset-0 rounded-2xl bg-[var(--bento-mint-from)]/80 dark:bg-emerald-950/80 border border-[var(--bento-mint-border)]"
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-3 truncate">
                   <Icon
                     className={`w-5 h-5 shrink-0 ${
-                      isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'
+                      isActive ? 'text-emerald-800 dark:text-emerald-300' : 'text-slate-400 dark:text-slate-500'
                     }`}
                   />
                   <span className="truncate">{item.label}</span>
                 </span>
                 {item.badge !== undefined && item.badge > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums">
+                  <span className="relative z-10 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-black/5 dark:bg-white/10 text-slate-700 dark:text-slate-200 tabular-nums">
                     {item.badge}
                   </span>
                 )}
@@ -1072,11 +1082,11 @@ export function App() {
           })}
         </nav>
 
-        <div className="p-3 border-t border-slate-100 dark:border-slate-800">
+        <div className="p-3 border-t border-[var(--surface-border)]">
           <button
             type="button"
             onClick={() => setIsAddMealOpen(true)}
-            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+            className="w-full min-h-11 flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-[var(--cta-primary-bg)] hover:bg-[var(--cta-primary-hover)] text-[var(--cta-primary-text)] text-sm font-bold shadow-sm transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>บันทึกมื้ออาหาร</span>
@@ -1279,7 +1289,16 @@ export function App() {
           </div>
         )}
 
-        <main className="flex-1 p-4 md:p-6 pb-24 md:pb-8 max-w-6xl w-full mx-auto space-y-5">
+        <main className="flex-1 p-4 md:p-6 pb-28 md:pb-8 max-w-6xl w-full mx-auto space-y-5">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={activeView}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            className="space-y-5"
+          >
         {activeView === 'overview' && (
           <OverviewView
             ctx={periodContext}
@@ -1412,47 +1431,59 @@ export function App() {
             }
           />
         )}
+          </motion.div>
+        </AnimatePresence>
         </main>
       </div>
 
-      {/* Mobile Floating Quick Add Meal Button */}
-      <button
-        type="button"
-        onClick={() => setIsAddMealOpen(true)}
-        aria-label="บันทึกมื้ออาหาร"
-        className="md:hidden fixed right-4 bottom-20 z-30 w-13 h-13 rounded-full bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white shadow-lg flex items-center justify-center transition-all cursor-pointer"
-      >
-        <Plus className="w-6 h-6" />
-      </button>
-
-      {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800">
-        <div className="grid grid-cols-5 h-16">
-          {mobileNavItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeView === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveView(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                  isActive
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                <Icon
-                  className={`w-5 h-5 ${
-                    isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'
+      {/* Mobile Floating Frosted Pill Dock + Integrated Quick Add Meal Button */}
+      <div className="md:hidden fixed bottom-3 inset-x-3 z-30 pointer-events-none flex items-center justify-center gap-2">
+        <nav className="pointer-events-auto flex-1 max-w-[340px] rounded-full bg-white/88 dark:bg-slate-900/88 backdrop-blur-xl border border-slate-200/80 dark:border-slate-700/70 shadow-lg shadow-slate-900/10 dark:shadow-black/45 p-1">
+          <div className="grid grid-cols-5 h-13">
+            {mobileNavItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveView(item.id)}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 rounded-full text-[10px] font-semibold transition-colors cursor-pointer ${
+                    isActive
+                      ? 'text-emerald-900 dark:text-emerald-200'
+                      : 'text-slate-500 dark:text-slate-400'
                   }`}
-                />
-                <span className="truncate max-w-full px-0.5">{item.shortLabel}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="hh-mobile-nav-pill"
+                      transition={BENTO_SPRING}
+                      className="absolute inset-0 rounded-full bg-[var(--bento-mint-from)]/90 dark:bg-emerald-900/70 border border-[var(--bento-mint-border)]"
+                    />
+                  )}
+                  <Icon
+                    className={`relative z-10 w-4.5 h-4.5 ${
+                      isActive ? 'text-emerald-900 dark:text-emerald-200' : 'text-slate-400 dark:text-slate-500'
+                    }`}
+                  />
+                  <span className="relative z-10 truncate max-w-full px-0.5 leading-tight">{item.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.92 }}
+          transition={BENTO_SPRING}
+          onClick={() => setIsAddMealOpen(true)}
+          aria-label="บันทึกมื้ออาหาร"
+          className="pointer-events-auto shrink-0 w-13 h-13 rounded-full bg-[var(--cta-primary-bg)] hover:bg-[var(--cta-primary-hover)] text-[var(--cta-primary-text)] shadow-lg shadow-slate-900/20 flex items-center justify-center cursor-pointer"
+        >
+          <Plus className="w-6 h-6" />
+        </motion.button>
+      </div>
 
       <SettingsModal
         isOpen={isSettingsOpen}
@@ -1484,6 +1515,7 @@ export function App() {
         onSubmit={(meal) => void handleSubmitMeal(meal)}
       />
     </div>
+    </MotionConfig>
   );
 }
 

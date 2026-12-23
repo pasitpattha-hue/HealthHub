@@ -445,13 +445,20 @@ export function OverviewView({
           targetDate: latestDate,
         });
 
+        const confLabelMap = {
+          high: 'แม่นยำสูง',
+          medium: 'กำลังปรับจูน',
+          low: 'ข้อมูลเบื้องต้น',
+          insufficient: 'รอข้อมูลเพิ่ม',
+        } as const;
+
         return (
           <div className="crystal-card rounded-3xl p-5 grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="crystal-well rounded-2xl p-4 space-y-3">
+            <div className="crystal-well rounded-2xl p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    Recovery Readiness Score
+                    ความพร้อมร่างกายวันนี้
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
                     {readiness.labelTh}
@@ -473,54 +480,59 @@ export function OverviewView({
               <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
                 {readiness.actionTh}
               </p>
-              <div className="grid grid-cols-2 gap-2 text-[11px]">
-                {readiness.factors.map((f) => (
-                  <div
-                    key={f.label}
-                    className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 py-2"
-                  >
-                    <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400">
-                      <span className="truncate">{f.label}</span>
-                      <span className="font-bold tabular-nums text-slate-700 dark:text-slate-200">
-                        {f.score}/{f.maxScore}
-                      </span>
-                    </div>
+              <details className="pt-1">
+                <summary className="cursor-pointer text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 select-none">
+                  ดูรายละเอียดคะแนน 4 ด้าน
+                </summary>
+                <div className="grid grid-cols-2 gap-2 text-[11px] mt-2">
+                  {readiness.factors.map((f) => (
                     <div
-                      className={`font-semibold truncate mt-0.5 ${
-                        f.tone === 'good'
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : f.tone === 'warn'
-                            ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-rose-600 dark:text-rose-400'
-                      }`}
+                      key={f.label}
+                      className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 py-2"
                     >
-                      {f.value}
+                      <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400">
+                        <span className="truncate">{f.label}</span>
+                        <span className="font-bold tabular-nums text-slate-700 dark:text-slate-200">
+                          {f.score}/{f.maxScore}
+                        </span>
+                      </div>
+                      <div
+                        className={`font-semibold truncate mt-0.5 ${
+                          f.tone === 'good'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : f.tone === 'warn'
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        {f.value}
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              </details>
             </div>
 
-            <div className="crystal-well rounded-2xl p-4 flex flex-col justify-between gap-3">
+            <div className="crystal-well rounded-2xl p-4 flex flex-col justify-between gap-2.5">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div>
                     <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                      Adaptive TDEE Calibration
+                      พลังงานที่ใช้จริงต่อวัน (TDEE)
                     </h3>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      ปรับค่าเผาผลาญจากน้ำหนักจริง &amp; แคลอรี (21 วันล่าสุด)
+                      คำนวณจากน้ำหนักจริงเทียบอาหาร 21 วันล่าสุด
                     </p>
                   </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 uppercase">
-                    {tdeeRes.confidence}
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                    {confLabelMap[tdeeRes.confidence]}
                   </span>
                 </div>
                 <div className="flex items-baseline gap-2 pt-1">
                   <span className="text-3xl font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400">
                     {tdeeRes.adaptiveTdee.toLocaleString()}
                   </span>
-                  <span className="text-xs text-slate-500 dark:text-slate-400">kcal/วัน (จริง)</span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">kcal/วัน</span>
                   {tdeeRes.deltaVsTheoretical !== 0 && (
                     <span
                       className={`text-xs font-bold tabular-nums ${
@@ -528,7 +540,7 @@ export function OverviewView({
                       }`}
                     >
                       {tdeeRes.deltaVsTheoretical > 0 ? '+' : ''}
-                      {tdeeRes.deltaVsTheoretical} vs สูตร
+                      {tdeeRes.deltaVsTheoretical} เทียบสูตร
                     </span>
                   )}
                 </div>
@@ -536,28 +548,33 @@ export function OverviewView({
                   {tdeeRes.recommendationTh}
                 </p>
               </div>
-              <div className="grid grid-cols-3 gap-2 text-[11px]">
-                <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2 text-center">
-                  <div className="text-slate-400">กินเฉลี่ย/วัน</div>
-                  <div className="font-bold tabular-nums text-slate-800 dark:text-slate-100">
-                    {tdeeRes.avgDailyIntakeKcal > 0 ? tdeeRes.avgDailyIntakeKcal.toLocaleString() : '-'}
+              <details className="pt-1">
+                <summary className="cursor-pointer text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 select-none">
+                  ดูรายละเอียดการคำนวณ
+                </summary>
+                <div className="grid grid-cols-3 gap-2 text-[11px] mt-2">
+                  <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2 text-center">
+                    <div className="text-slate-400">กินเฉลี่ย/วัน</div>
+                    <div className="font-bold tabular-nums text-slate-800 dark:text-slate-100">
+                      {tdeeRes.avgDailyIntakeKcal > 0 ? tdeeRes.avgDailyIntakeKcal.toLocaleString() : '-'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2 text-center">
+                    <div className="text-slate-400">น้ำหนักเปลี่ยน</div>
+                    <div className="font-bold tabular-nums text-slate-800 dark:text-slate-100">
+                      {tdeeRes.spanDays > 0
+                        ? `${tdeeRes.weightDeltaKg > 0 ? '+' : ''}${tdeeRes.weightDeltaKg} kg`
+                        : '-'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2 text-center">
+                    <div className="text-slate-400">ช่วงข้อมูล</div>
+                    <div className="font-bold tabular-nums text-slate-800 dark:text-slate-100">
+                      {tdeeRes.spanDays > 0 ? `${tdeeRes.spanDays} วัน` : '-'}
+                    </div>
                   </div>
                 </div>
-                <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2 text-center">
-                  <div className="text-slate-400">น้ำหนักเปลี่ยน</div>
-                  <div className="font-bold tabular-nums text-slate-800 dark:text-slate-100">
-                    {tdeeRes.spanDays > 0
-                      ? `${tdeeRes.weightDeltaKg > 0 ? '+' : ''}${tdeeRes.weightDeltaKg} kg`
-                      : '-'}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2 text-center">
-                  <div className="text-slate-400">ช่วงข้อมูล</div>
-                  <div className="font-bold tabular-nums text-slate-800 dark:text-slate-100">
-                    {tdeeRes.spanDays > 0 ? `${tdeeRes.spanDays} วัน` : '-'}
-                  </div>
-                </div>
-              </div>
+              </details>
             </div>
           </div>
         );

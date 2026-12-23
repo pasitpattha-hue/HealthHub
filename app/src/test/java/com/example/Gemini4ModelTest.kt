@@ -77,4 +77,42 @@ class Gemini4ModelTest {
         """.trimIndent()
         assertEquals("OK", GeminiService.extractResponseText(body))
     }
+
+    @Test
+    fun fallbackCandidatesAlwaysPrioritizeFastVerifiedModels() {
+        val candidates = GeminiService.buildCandidateModels("gemini-4-hydrogen", allowFallback = true)
+        assertEquals(
+            listOf(
+                "gemini-4-hydrogen",
+                "gemini-4-helium",
+                "gemini-3.5-flash-lite",
+                "gemini-helium",
+                "gemini-flash-latest"
+            ),
+            candidates
+        )
+    }
+
+    @Test
+    fun parseMealEstimatePreservesZeroCalorieBeverages() {
+        val body = """
+            {
+              "candidates": [{
+                "content": {
+                  "parts": [{
+                    "text": "{\"mealName\":\"Coca-Cola Zero Sugar\",\"mealType\":\"อาหารว่าง\",\"calories\":0,\"proteinG\":0,\"carbsG\":0,\"fatG\":0,\"sodiumMg\":35,\"sugarG\":0,\"fiberG\":0,\"portionSizeGrams\":330,\"confidenceScorePct\":98,\"detectedIngredients\":[\"น้ำอัดลมไม่มีน้ำตาล 330ml\"],\"coachRecommendation\":\"0 แคลอรี่ โซเดียม 35mg\"}"
+                  }]
+                }
+              }]
+            }
+        """.trimIndent()
+        val parsed = GeminiService().parseMealEstimateResponse(body)
+        assertEquals("Coca-Cola Zero Sugar", parsed.mealName)
+        assertEquals(0, parsed.calories)
+        assertEquals(0.0, parsed.proteinG, 0.001)
+        assertEquals(0.0, parsed.carbsG, 0.001)
+        assertEquals(0.0, parsed.fatG, 0.001)
+        assertEquals(35, parsed.sodiumMg)
+        assertEquals(0.0, parsed.sugarG, 0.001)
+    }
 }

@@ -12,11 +12,10 @@ export const GEMINI_ENV_DISABLED_KEY = 'healthhub_gemini_env_disabled_v1';
 export const DEFAULT_GEMINI_MODEL = 'gemini-4-helium';
 export const GEMINI_FALLBACK_MODELS = [
   'gemini-4-helium',
-  'gemini-4-hydrogen',
-  'gemini-4-neon',
+  'gemini-3.5-flash-lite',
+  'gemini-helium',
   'gemini-flash-latest',
   'gemini-3.8-flash',
-  'gemini-2.5-flash',
 ] as const;
 
 export interface GeminiModelOption {

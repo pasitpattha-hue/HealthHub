@@ -137,12 +137,28 @@ class GeminiService {
         private const val MODELS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
         const val DEFAULT_GEMINI_MODEL = "gemini-4-helium"
         private val FALLBACK_MODELS = listOf(
-            "gemini-flash-latest",
-            "gemini-2.5-flash",
-            "gemini-3.8-flash",
             "gemini-4-helium",
-            "gemini-4-hydrogen"
+            "gemini-3.5-flash-lite",
+            "gemini-helium",
+            "gemini-flash-latest"
         )
+        private val FAST_VERIFIED_MODELS = setOf(
+            "gemini-4-helium",
+            "gemini-3.5-flash-lite",
+            "gemini-helium"
+        )
+
+        internal fun buildCandidateModels(
+            preferredModel: String,
+            allowFallback: Boolean = true
+        ): List<String> {
+            val normalizedPreferred = normalizeModelId(preferredModel)
+            return if (allowFallback) {
+                (listOf(normalizedPreferred) + FALLBACK_MODELS).distinct()
+            } else {
+                listOf(normalizedPreferred)
+            }
+        }
         private val EXCLUDED_MODEL_REGEX = Regex(
             "(?:^|-)(?:tts|embedding|aqa|lyria|veo|imagen|robotics|computer-use|native-audio|image|nano-banana|transcribe|deep-research|antigravity|omni)(?:$|-)",
             RegexOption.IGNORE_CASE
@@ -450,9 +466,9 @@ class GeminiService {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
         .build()
 
     @Volatile
@@ -545,20 +561,14 @@ class GeminiService {
         allowFallback: Boolean = true
     ): GenerateCallResult {
         val normalizedPreferred = normalizeModelId(preferredModel)
-        val candidates = if (allowFallback) {
-            (listOf(normalizedPreferred) + FALLBACK_MODELS.filter { it != normalizedPreferred }.take(2))
-                .distinct()
-                .toMutableList()
-        } else {
-            mutableListOf(normalizedPreferred)
-        }
+        val candidates = buildCandidateModels(normalizedPreferred, allowFallback).toMutableList()
         val payload = requestJson.toString()
         var lastCode = 0
         var lastBody = ""
         var lastError: String? = null
         var liveDiscoveryTried = false
         var attempts = 0
-        val maxAttempts = if (allowFallback) 3 else 1
+        val maxAttempts = if (allowFallback) 4 else 1
         var idx = 0
 
         while (idx < candidates.size && attempts < maxAttempts) {
@@ -585,12 +595,12 @@ class GeminiService {
                     lastCode = response.code
                     lastBody = body
                     lastError = if (response.code == 429) {
-                        "โควต้าชั่วคราวเต็ม (HTTP 429) ลองเลือกโมเดลอื่นเช่น gemini-2.5-flash"
+                        "โควต้าชั่วคราวเต็ม (HTTP 429) ลองเลือกโมเดลอื่นเช่น gemini-4-helium หรือ gemini-3.5-flash-lite"
                     } else {
                         "HTTP ${response.code}"
                     }
                     Log.w(TAG, "Model $model failed with HTTP ${response.code}, trying fallback if available")
-                    if (!allowFallback || response.code !in setOf(400, 404, 429, 503)) {
+                    if (!allowFallback || response.code !in setOf(400, 404, 429, 500, 502, 503, 504)) {
                         return GenerateCallResult(
                             success = false,
                             httpCode = lastCode,
@@ -604,7 +614,7 @@ class GeminiService {
                 timedOut = e is java.net.SocketTimeoutException || e is java.io.InterruptedIOException
                 lastError = e.message ?: e::class.java.simpleName
                 Log.w(TAG, "Model $model exception: $lastError (timeout=$timedOut)")
-                if (timedOut && (!allowFallback || model != normalizedPreferred)) {
+                if (timedOut && (!allowFallback || (model in FAST_VERIFIED_MODELS && attempts >= 2))) {
                     break
                 }
             }
@@ -674,7 +684,9 @@ class GeminiService {
 
         if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
             Log.w(TAG, "GEMINI_API_KEY is not configured in secrets, using visual/text meal estimator")
-            return@withContext Result.success(estimateMealFromBitmapSignature(bitmap, cleanHint))
+            return@withContext Result.success(
+                estimateMealFromBitmapSignature(bitmap, cleanHint).copy(modelUsed = "offline-fallback")
+            )
         }
 
         try {
@@ -700,6 +712,7 @@ class GeminiService {
                 - Set `mealType` in Thai to ONE of: "มื้อเช้า", "มื้อกลางวัน", "มื้อเย็น", "อาหารว่าง", "มื้อดึก".
                 - Estimate the total portion weight in grams (portionSizeGrams).
                 - Estimate total energy in kilocalories (calories), protein in grams (proteinG), total carbohydrates in grams (carbsG), total fat in grams (fatG), sodium in milligrams (sodiumMg), sugar in grams (sugarG), and dietary fiber in grams (fiberG).
+                - If the item is water, unsweetened tea/coffee, or a zero-sugar / diet beverage (e.g. "ไม่มีน้ำตาล", "Zero Sugar"), explicitly return calories: 0, proteinG: 0, carbsG: 0, fatG: 0, sugarG: 0 (with realistic sodiumMg if applicable).
                 - Ensure macronutrient math is realistic (4 * proteinG + 4 * carbsG + 9 * fatG ≈ calories).
                 - List 3-5 ingredients with estimated weights in Thai (detectedIngredients) and itemized macro components (itemizedMacros).
                 - Provide a short, actionable nutrition coaching tip in Thai (coachRecommendation) referencing the user's daily target of >=120g protein and <=2,300mg sodium.
@@ -791,10 +804,10 @@ class GeminiService {
 
             if (!call.success) {
                 Log.e(TAG, "Meal estimation API failed with code ${call.httpCode}: ${call.body}")
-                return@withContext Result.success(
-                    estimateMealFromBitmapSignature(bitmap, cleanHint).copy(
-                        modelUsed = "offline-fallback",
-                        elapsedMs = elapsedMs
+                val detail = call.errorMessage ?: "HTTP ${call.httpCode}"
+                return@withContext Result.failure(
+                    IllegalStateException(
+                        "Gemini AI วิเคราะห์รูปไม่สำเร็จ ($detail) — ลองกดวิเคราะห์ใหม่หรือเลือกโมเดล Gemini 4 Helium / Gemini 3.5 Flash Lite"
                     )
                 )
             }
@@ -817,7 +830,11 @@ class GeminiService {
             Result.success(finalEstimate)
         } catch (e: Exception) {
             Log.e(TAG, "Error estimating meal from camera photo via Gemini API: ${e.message}", e)
-            Result.success(estimateMealFromBitmapSignature(bitmap, cleanHint))
+            Result.failure(
+                IllegalStateException(
+                    "วิเคราะห์รูปอาหารไม่สำเร็จ: ${e.message ?: e::class.java.simpleName}"
+                )
+            )
         }
     }
 
@@ -827,26 +844,26 @@ class GeminiService {
     ): Result<AiExtractedHealthData> = withContext(Dispatchers.IO) {
         if (preferredCategory == CategoryType.NUTRITION) {
             val mealEstimateResult = estimateMealFromCameraPhoto(bitmap)
-            mealEstimateResult.getOrNull()?.let { est ->
-                return@withContext Result.success(
-                    AiExtractedHealthData(
-                        category = CategoryType.NUTRITION,
-                        title = est.mealName,
-                        calories = est.calories,
-                        proteinG = est.proteinG,
-                        carbsG = est.carbsG,
-                        fatG = est.fatG,
-                        sodiumMg = est.sodiumMg,
-                        sugarG = est.sugarG,
-                        fiberG = est.fiberG,
-                        mealType = est.mealType,
-                        portionSizeGrams = est.portionSizeGrams,
-                        confidenceScorePct = est.confidenceScorePct,
-                        detectedIngredients = est.detectedIngredients,
-                        itemizedMacros = est.itemizedMacros,
-                        coachRecommendation = est.coachRecommendation,
-                        notes = "${est.coachRecommendation} (ส่วนประกอบ: ${est.detectedIngredients.joinToString(", ")})"
-                    )
+            return@withContext mealEstimateResult.map { est ->
+                AiExtractedHealthData(
+                    category = CategoryType.NUTRITION,
+                    title = est.mealName,
+                    calories = est.calories,
+                    proteinG = est.proteinG,
+                    carbsG = est.carbsG,
+                    fatG = est.fatG,
+                    sodiumMg = est.sodiumMg,
+                    sugarG = est.sugarG,
+                    fiberG = est.fiberG,
+                    mealType = est.mealType,
+                    portionSizeGrams = est.portionSizeGrams,
+                    confidenceScorePct = est.confidenceScorePct,
+                    detectedIngredients = est.detectedIngredients,
+                    itemizedMacros = est.itemizedMacros,
+                    coachRecommendation = est.coachRecommendation,
+                    notes = "${est.coachRecommendation} (ส่วนประกอบ: ${est.detectedIngredients.joinToString(", ")})",
+                    modelUsed = est.modelUsed,
+                    elapsedMs = est.elapsedMs
                 )
             }
         }
@@ -947,10 +964,10 @@ class GeminiService {
 
             if (!call.success) {
                 Log.e(TAG, "API request failed with code ${call.httpCode}: ${call.body}")
-                return@withContext Result.success(
-                    createSmartFallbackData(preferredCategory ?: CategoryType.NUTRITION, bitmap).copy(
-                        modelUsed = "offline-fallback",
-                        elapsedMs = elapsedMs
+                val detail = call.errorMessage ?: "HTTP ${call.httpCode}"
+                return@withContext Result.failure(
+                    IllegalStateException(
+                        "Gemini AI วิเคราะห์รูปไม่สำเร็จ ($detail) — ลองกดวิเคราะห์ใหม่หรือเลือกโมเดล Gemini 4 Helium / Gemini 3.5 Flash Lite"
                     )
                 )
             }
@@ -962,11 +979,13 @@ class GeminiService {
             Result.success(parsedJson)
         } catch (e: Exception) {
             Log.e(TAG, "Error calling Gemini API: ${e.message}", e)
-            Result.success(createSmartFallbackData(preferredCategory ?: CategoryType.NUTRITION, bitmap))
+            Result.failure(
+                IllegalStateException("วิเคราะห์รูปไม่สำเร็จ: ${e.message ?: e::class.java.simpleName}")
+            )
         }
     }
 
-    private fun parseMealEstimateResponse(responseBody: String): MealPhotoEstimate {
+    internal fun parseMealEstimateResponse(responseBody: String): MealPhotoEstimate {
         val text = extractResponseText(responseBody)
             ?: throw IllegalStateException("Empty Gemini response")
 
@@ -989,39 +1008,41 @@ class GeminiService {
                     FoodComponentMacro(
                         name = obj.optString("name", "ส่วนประกอบอาหาร"),
                         portionGrams = obj.optInt("portionGrams", 100),
-                        calories = obj.optInt("calories", 150),
-                        proteinG = obj.optDouble("proteinG", 12.0),
-                        carbsG = obj.optDouble("carbsG", 15.0),
-                        fatG = obj.optDouble("fatG", 4.0)
+                        calories = obj.optInt("calories", 0),
+                        proteinG = obj.optDouble("proteinG", 0.0),
+                        carbsG = obj.optDouble("carbsG", 0.0),
+                        fatG = obj.optDouble("fatG", 0.0)
                     )
                 )
             }
         }
 
-        val pG = json.optDouble("proteinG", 42.0)
-        val cG = json.optDouble("carbsG", 48.0)
-        val fG = json.optDouble("fatG", 16.0)
-        val rawCal = json.optInt("calories", 0)
-        val resolvedCalories = if (rawCal > 0) rawCal else (pG * 4.0 + cG * 4.0 + fG * 9.0).roundToInt()
+        val pG = json.optDouble("proteinG", 0.0).let { if (it.isNaN()) 0.0 else it.coerceAtLeast(0.0) }
+        val cG = json.optDouble("carbsG", 0.0).let { if (it.isNaN()) 0.0 else it.coerceAtLeast(0.0) }
+        val fG = json.optDouble("fatG", 0.0).let { if (it.isNaN()) 0.0 else it.coerceAtLeast(0.0) }
+        val macroCal = (pG * 4.0 + cG * 4.0 + fG * 9.0).roundToInt()
+        val resolvedCalories = if (json.has("calories") && !json.isNull("calories")) {
+            json.optInt("calories", macroCal).coerceAtLeast(0)
+        } else {
+            macroCal
+        }
+        val mealName = json.optString("mealName", "เมนูอาหารจากกล้อง (AI Scanned Meal)")
 
         return MealPhotoEstimate(
-            mealName = json.optString("mealName", "เมนูอาหารจากกล้อง (AI Scanned Meal)"),
+            mealName = mealName,
             mealType = json.optString("mealType", "มื้อหลัก"),
             calories = resolvedCalories,
             proteinG = pG,
             carbsG = cG,
             fatG = fG,
-            sodiumMg = json.optInt("sodiumMg", 520),
-            sugarG = json.optDouble("sugarG", 4.0),
-            fiberG = json.optDouble("fiberG", 5.0),
-            portionSizeGrams = json.optInt("portionSizeGrams", 360),
-            confidenceScorePct = json.optInt("confidenceScorePct", 94),
-            detectedIngredients = if (ingredients.isNotEmpty()) ingredients else listOf("โปรตีนหลัก 160g", "คาร์โบไฮเดรตเชิงซ้อน 140g", "ผักใบเขียว 60g"),
+            sodiumMg = json.optInt("sodiumMg", 0).coerceAtLeast(0),
+            sugarG = json.optDouble("sugarG", 0.0).let { if (it.isNaN()) 0.0 else it.coerceAtLeast(0.0) },
+            fiberG = json.optDouble("fiberG", 0.0).let { if (it.isNaN()) 0.0 else it.coerceAtLeast(0.0) },
+            portionSizeGrams = json.optInt("portionSizeGrams", 250).coerceAtLeast(1),
+            confidenceScorePct = json.optInt("confidenceScorePct", 90).coerceIn(0, 100),
+            detectedIngredients = ingredients.ifEmpty { listOf(mealName) },
             itemizedMacros = itemizedList,
-            coachRecommendation = json.optString(
-                "coachRecommendation",
-                "โปรตีนสูงและโซเดียมต่ำ ช่วยปิดช่องว่างโปรตีนให้ถึงเป้า 120g/วันได้ดีมาก"
-            )
+            coachRecommendation = json.optString("coachRecommendation", "")
         )
     }
 

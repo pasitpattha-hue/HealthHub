@@ -98,12 +98,12 @@ describe('geminiCurveCoach', () => {
   it('tries the next fallback model when the first is not found or rate limited (429)', async () => {
     const f = vi.fn().mockResolvedValueOnce(new Response('{}', { status: 404 })).mockResolvedValueOnce(gem(JSON.stringify(good)));
     const r = await requestCurveCritique(await summary(), { apiKey: 'k', fetchImpl: f as unknown as typeof fetch, online: true });
-    expect(r.critique.model).toBe('gemini-4-hydrogen');
+    expect(r.critique.model).toBe('gemini-3.5-flash-lite');
     expect(f).toHaveBeenCalledTimes(2);
 
     const f429 = vi.fn().mockResolvedValueOnce(new Response('{}', { status: 429 })).mockResolvedValueOnce(gem(JSON.stringify(good)));
     const r2 = await requestCurveCritique(await summary(), { apiKey: 'k', fetchImpl: f429 as unknown as typeof fetch, online: true });
-    expect(r2.critique.model).toBe('gemini-4-hydrogen');
+    expect(r2.critique.model).toBe('gemini-3.5-flash-lite');
     expect(r2.fallbackReason).toBeNull();
   });
 

@@ -458,17 +458,24 @@ class AiSnapDelegate(
             val result = geminiService.estimateMealFromCameraPhoto(bitmap, cleanHint)
             result.onSuccess { est ->
                 val savedNote = if (savedPath != null) " • 💾 เซฟรูปแล้ว" else ""
+                val msg = if (est.modelUsed == "offline-fallback") {
+                    "⚠️ ยังไม่ได้ตั้งค่า Gemini API Key — ค่านี้เป็นการประมาณเบื้องต้น กรุณาใส่ API Key ในตั้งค่า$savedNote"
+                } else {
+                    "✅ คำนวณแมโครสำเร็จ: ${cleanHint.ifBlank { est.mealName }} (${est.calories} kcal • P:${est.proteinG.toInt()}g C:${est.carbsG.toInt()}g F:${est.fatG.toInt()}g)${formatTimingSuffix(est.modelUsed, est.elapsedMs)}$savedNote"
+                }
                 _aiSnapForm.value = HealthTelemetryFormatter.applyMealEstimateToForm(
                     current = _aiSnapForm.value,
                     est = est,
                     overrideTitle = cleanHint.takeIf { it.isNotBlank() },
-                    statusMessage = "✅ คำนวณแมโครสำเร็จ: ${cleanHint.ifBlank { est.mealName }} (${est.calories} kcal • P:${est.proteinG.toInt()}g C:${est.carbsG.toInt()}g F:${est.fatG.toInt()}g)${formatTimingSuffix(est.modelUsed, est.elapsedMs)}$savedNote"
+                    statusMessage = msg
                 )
             }.onFailure { err ->
+                val errMsg = "⚠️ ${err.message ?: "วิเคราะห์รูปไม่สำเร็จ"}"
                 _aiSnapForm.value = _aiSnapForm.value.copy(
                     isAnalyzing = false,
-                    statusMessage = "⚠️ ไม่สามารถประเมินรูปอาหารได้: ${err.message}"
+                    statusMessage = errMsg
                 )
+                showSnackbar(errMsg)
             }
         }
     }
@@ -505,11 +512,16 @@ class AiSnapDelegate(
                 preserveUserTitle && targetTitle.isNotBlank() -> targetTitle
                 else -> est.mealName
             }
+            val msg = if (est.modelUsed == "offline-fallback") {
+                "⚠️ ยังไม่ได้ตั้งค่า Gemini API Key — ค่านี้เป็นการประมาณเบื้องต้น กรุณาใส่ API Key ในตั้งค่า"
+            } else {
+                "✅ ประมวลผลโภชนาการใหม่แล้ว: $titleToKeep (${est.calories} kcal • P:${est.proteinG.toInt()}g C:${est.carbsG.toInt()}g F:${est.fatG.toInt()}g)${formatTimingSuffix(est.modelUsed, est.elapsedMs)}"
+            }
             _aiSnapForm.value = HealthTelemetryFormatter.applyMealEstimateToForm(
                 current = _aiSnapForm.value,
                 est = est,
                 overrideTitle = titleToKeep,
-                statusMessage = "✅ ประมวลผลโภชนาการใหม่แล้ว: $titleToKeep (${est.calories} kcal • P:${est.proteinG.toInt()}g C:${est.carbsG.toInt()}g F:${est.fatG.toInt()}g)"
+                statusMessage = msg
             )
             // Keep lastAnalyzedTitle equal to the title we actually analyzed so concurrent typing stays tracked accurately
             if (currentLiveTitle != targetTitle && currentLiveTitle.isNotBlank()) {

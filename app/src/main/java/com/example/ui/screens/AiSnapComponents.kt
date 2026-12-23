@@ -302,9 +302,9 @@ internal fun AiSnapViewfinderCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = if (msg.contains("error", ignoreCase = true)) Icons.Default.Close else Icons.Default.CheckCircle,
+                            imageVector = if (isErr) Icons.Default.Close else Icons.Default.CheckCircle,
                             contentDescription = null,
-                            tint = if (msg.contains("error", ignoreCase = true)) SoftCoralRose else EmeraldMist,
+                            tint = if (isErr) SoftCoralRose else EmeraldMist,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))

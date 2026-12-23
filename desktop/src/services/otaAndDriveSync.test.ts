@@ -30,7 +30,7 @@ describe('otaService', () => {
     expect(normalizeVersionTag('v7.1.0')).toBe('7.1.0');
     expect(normalizeVersionTag(' V7.2.0-beta.1 ')).toBe('7.2.0-beta.1');
 
-    expect(isNewerVersion('7.10.2', HEALTHHUB_DESKTOP_VERSION)).toBe(true);
+    expect(isNewerVersion('7.10.3', HEALTHHUB_DESKTOP_VERSION)).toBe(true);
     expect(isNewerVersion('v7.10.0', '7.2.0')).toBe(true);
     expect(isNewerVersion('v7.1.0', '7.1.0')).toBe(false);
     expect(isNewerVersion('7.0.0', '7.1.0')).toBe(false);

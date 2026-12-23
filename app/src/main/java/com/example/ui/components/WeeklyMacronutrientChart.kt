@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -846,20 +847,25 @@ private fun SelectedDayMacroTooltip(
         // Tooltip Top Header
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = "📅 ${day.dateStr} (${day.dayLabel}) • ${day.intakeKcal} kcal",
                     color = TextPrimary,
                     fontFamily = ChillaxRoundedDisplayFamily,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = if (day.mealCount > 0) {
-                        "📸 บันทึกจาก Meal Tracker ${day.mealCount} มื้อ (${day.mealTitles.take(2).joinToString(", ")})"
+                        "บันทึกจาก Meal Tracker ${day.mealCount} มื้อ (${day.mealTitles.take(2).joinToString(", ")})"
                     } else {
                         "ข้อมูลสรุปจากชีต 2026_HealthHub • โซเดียม ${day.sodiumMg} mg"
                     },
@@ -885,7 +891,7 @@ private fun SelectedDayMacroTooltip(
                         if (day.isProteinGoalMet) EmeraldMist.copy(alpha = 0.6f) else SoftCoralRose.copy(alpha = 0.5f),
                         RoundedCornerShape(10.dp)
                     )
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -900,11 +906,13 @@ private fun SelectedDayMacroTooltip(
                         )
                     }
                     Text(
-                        text = if (day.isProteinGoalMet) "Protein +${proteinDelta}g ✓" else "ขาดโปรตีน ${-proteinDelta}g",
+                        text = if (day.isProteinGoalMet) "Protein +${proteinDelta}g" else "ขาด ${-proteinDelta}g",
                         color = if (day.isProteinGoalMet) EmeraldMist else SoftCoralRose,
                         fontFamily = ChillaxRoundedDisplayFamily,
                         fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -912,29 +920,40 @@ private fun SelectedDayMacroTooltip(
 
         // 3-Column Macronutrient Breakdown (Protein, Carbs, Fats)
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             MacroTooltipStatBox(
                 title = "PROTEIN",
                 grams = "${day.proteinG}g",
-                kcalAndPct = "${day.proteinKcal} kcal (${day.proteinCaloriePct}%)",
+                kcalText = "${day.proteinKcal} kcal",
+                pctText = "${day.proteinCaloriePct}%",
                 accentColor = CrystalIce,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
             )
             MacroTooltipStatBox(
                 title = "CARBS",
                 grams = "${day.carbsG}g",
-                kcalAndPct = "${day.carbsKcal} kcal (${day.carbsCaloriePct}%)",
+                kcalText = "${day.carbsKcal} kcal",
+                pctText = "${day.carbsCaloriePct}%",
                 accentColor = EmeraldMist,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
             )
             MacroTooltipStatBox(
                 title = "FATS",
                 grams = "${day.fatG}g",
-                kcalAndPct = "${day.fatKcal} kcal (${day.fatCaloriePct}%)",
+                kcalText = "${day.fatKcal} kcal",
+                pctText = "${day.fatCaloriePct}%",
                 accentColor = WarmChampagne,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
             )
         }
 
@@ -943,7 +962,7 @@ private fun SelectedDayMacroTooltip(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = 44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(CrystalIce.copy(alpha = 0.14f))
                     .border(1.dp, CrystalIce.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
@@ -961,11 +980,13 @@ private fun SelectedDayMacroTooltip(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "📸 ถ่ายรูปมื้ออาหารด้วยกล้อง (AI Meal Tracker) เพื่ออัปเดตกราฟสัปดาห์นี้",
+                    text = "ถ่ายรูปมื้ออาหารด้วย AI เพื่ออัปเดตกราฟ",
                     color = CrystalIce,
                     fontFamily = ChillaxRoundedDisplayFamily,
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -976,7 +997,8 @@ private fun SelectedDayMacroTooltip(
 private fun MacroTooltipStatBox(
     title: String,
     grams: String,
-    kcalAndPct: String,
+    kcalText: String,
+    pctText: String,
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
@@ -985,29 +1007,46 @@ private fun MacroTooltipStatBox(
             .clip(RoundedCornerShape(12.dp))
             .background(ClaySurfaceBottom.copy(alpha = 0.9f))
             .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
             text = title,
             color = accentColor,
             fontFamily = ChillaxRoundedDisplayFamily,
             fontSize = 9.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false
         )
         Text(
             text = grams,
             color = TextPrimary,
             fontFamily = ChillaxRoundedDisplayFamily,
             fontSize = 16.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false
         )
         Text(
-            text = kcalAndPct,
+            text = kcalText,
             color = TextSecondary,
             fontFamily = OutfitBodyFamily,
-            fontSize = 9.sp,
-            textAlign = TextAlign.Center
+            fontSize = 10.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false
+        )
+        Text(
+            text = pctText,
+            color = accentColor.copy(alpha = 0.9f),
+            fontFamily = OutfitBodyFamily,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

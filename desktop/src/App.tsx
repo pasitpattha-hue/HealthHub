@@ -78,14 +78,18 @@ import { createDemoTelemetryState } from './utils/demoSeed';
 import { executeYearlyRollover } from './utils/yearlyRollover';
 import {
   clearStoredGoogleAuth,
-  getActiveGoogleAccessToken,
+  ensureFreshGoogleAccessToken,
+  getDesktopGoogleAuthStatus,
   getStoredGoogleAuthState,
   getStoredGoogleClientId,
+  saveDesktopGoogleClientSecret,
   setStoredGoogleClientId,
   signInWithGoogleDrive,
   signOutGoogleDrive,
+  type DesktopGoogleAuthStatus,
   type GoogleDriveAuthState,
 } from './services/googleDriveAuth';
+import { PersonalOsSwitcher } from './components/PersonalOsSwitcher';
 import {
   appendMealViaSheetsApi,
   buildMealDeleteKey,
@@ -180,7 +184,15 @@ export function App() {
   const [lastSyncLabel, setLastSyncLabel] = useState<string>('กำลังเชื่อมต่อฐานข้อมูล...');
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [googleAuth, setGoogleAuth] = useState<GoogleDriveAuthState>(() => getStoredGoogleAuthState());
+  const [desktopAuthStatus, setDesktopAuthStatus] = useState<DesktopGoogleAuthStatus>({
+    hasRefreshToken: false,
+    hasClientSecret: false,
+  });
   const [isGoogleAuthBusy, setIsGoogleAuthBusy] = useState<boolean>(false);
+
+  useEffect(() => {
+    void getDesktopGoogleAuthStatus().then(setDesktopAuthStatus);
+  }, []);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     return localStorage.getItem('money-expense-theme') === 'dark' ? 'dark' : 'light';
   });
@@ -334,7 +346,10 @@ export function App() {
     ) => {
       setIsSyncing(true);
       try {
-        const token = opts?.accessToken ?? getActiveGoogleAccessToken();
+        const token = opts?.accessToken ?? (await ensureFreshGoogleAccessToken());
+        if (!opts?.accessToken && token) {
+          setGoogleAuth(getStoredGoogleAuthState());
+        }
         const resolvedYear = opts?.targetYear ?? activeYear;
         const resolvedGas = opts?.targetGasUrl ?? gasUrl;
 
@@ -559,6 +574,7 @@ export function App() {
       try {
         const nextAuth = await signInWithGoogleDrive(clientIdInput);
         setGoogleAuth(nextAuth);
+        void getDesktopGoogleAuthStatus().then(setDesktopAuthStatus);
         if (nextAuth.accessToken) {
           await syncData(spreadsheetId, {
             accessToken: nextAuth.accessToken,
@@ -576,7 +592,8 @@ export function App() {
   );
 
   const handleGoogleSyncNow = useCallback(async () => {
-    const token = getActiveGoogleAccessToken();
+    const token = await ensureFreshGoogleAccessToken();
+    setGoogleAuth(getStoredGoogleAuthState());
     if (!token) {
       await handleGoogleSignIn();
       return;
@@ -585,7 +602,8 @@ export function App() {
   }, [handleGoogleSignIn, syncData, spreadsheetId]);
 
   const handleQuickDriveSync = useCallback(async () => {
-    const token = getActiveGoogleAccessToken();
+    const token = await ensureFreshGoogleAccessToken();
+    setGoogleAuth(getStoredGoogleAuthState());
     const hasConfiguredSheet = Boolean(
       spreadsheetId && spreadsheetId.trim() !== '' && spreadsheetId.trim() !== DEFAULT_SPREADSHEET_ID
     );
@@ -595,6 +613,20 @@ export function App() {
     }
     await syncData(spreadsheetId, token ? { accessToken: token, preferDriveRestore: false } : undefined);
   }, [handleGoogleSignIn, syncData, spreadsheetId]);
+
+  const handleSaveGoogleClientSecret = useCallback(
+    async (secret: string) => {
+      const next = await saveDesktopGoogleClientSecret(secret);
+      setDesktopAuthStatus(next);
+      showToast(
+        secret.trim()
+          ? 'บันทึก Google Client Secret แบบเข้ารหัสแล้ว — เข้าสู่ระบบ Gmail เพื่อรับ Refresh Token อัตโนมัติ'
+          : 'ล้าง Google Client Secret เรียบร้อยแล้ว',
+        'info'
+      );
+    },
+    [showToast]
+  );
 
   const handleOpenIceCard = useCallback(() => {
     setMedicalInitialTab('ice');
@@ -607,6 +639,7 @@ export function App() {
     try {
       const nextAuth = await signOutGoogleDrive();
       setGoogleAuth(nextAuth);
+      void getDesktopGoogleAuthStatus().then(setDesktopAuthStatus);
       showToast('ออกจากระบบบัญชี Gmail แล้ว (ยังใช้ GViz / GAS เดิมได้)', 'info');
     } finally {
       setIsGoogleAuthBusy(false);
@@ -787,7 +820,8 @@ export function App() {
     }));
     setIsAddMealOpen(false);
 
-    const token = getActiveGoogleAccessToken();
+    const token = await ensureFreshGoogleAccessToken();
+    setGoogleAuth(getStoredGoogleAuthState());
     if (token && spreadsheetId && spreadsheetId !== DEFAULT_SPREADSHEET_ID) {
       try {
         const directOk = await appendMealViaSheetsApi(token, spreadsheetId, meal);
@@ -878,7 +912,8 @@ export function App() {
         };
       });
 
-      const token = getActiveGoogleAccessToken();
+      const token = await ensureFreshGoogleAccessToken();
+      setGoogleAuth(getStoredGoogleAuthState());
       if (token && spreadsheetId && spreadsheetId !== DEFAULT_SPREADSHEET_ID) {
         try {
           const res = await deleteMealViaSheetsApi(token, spreadsheetId, meal);
@@ -910,7 +945,8 @@ export function App() {
   const handleDeleteMedicalRow = useCallback(
     async (tabName: string, recordId: string, labelTh: string) => {
       const key = buildMedicalDeleteKey(tabName, recordId);
-      const token = getActiveGoogleAccessToken();
+      const token = await ensureFreshGoogleAccessToken();
+      setGoogleAuth(getStoredGoogleAuthState());
       if (token && spreadsheetId && spreadsheetId !== DEFAULT_SPREADSHEET_ID) {
         try {
           const res = await deleteMedicalRecordViaSheetsApi(token, spreadsheetId, tabName, recordId);
@@ -1213,6 +1249,8 @@ export function App() {
               )}
             </button>
 
+            <PersonalOsSwitcher currentApp="health_hub" />
+
             <button
               type="button"
               onClick={() => setIsSettingsOpen(true)}
@@ -1492,6 +1530,7 @@ export function App() {
         activeYear={activeYear}
         telemetry={telemetry}
         googleAuth={googleAuth}
+        desktopAuthStatus={desktopAuthStatus}
         isGoogleAuthBusy={isGoogleAuthBusy}
         isSyncing={isSyncing}
         initialOtaInfo={otaInfo}
@@ -1504,6 +1543,7 @@ export function App() {
         onGoogleSignIn={(clientId) => void handleGoogleSignIn(clientId)}
         onGoogleSyncNow={() => void handleGoogleSyncNow()}
         onGoogleSignOut={() => void handleGoogleSignOut()}
+        onSaveGoogleClientSecret={handleSaveGoogleClientSecret}
         onImportBackup={handleImportBackup}
         onYearlyRollover={handleYearlyRollover}
         onToast={showToast}

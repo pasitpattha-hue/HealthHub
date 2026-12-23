@@ -22,6 +22,7 @@ import {
 import {
   HEALTHHUB_ELECTRON_REDIRECT_URI,
   setStoredGoogleClientId,
+  type DesktopGoogleAuthStatus,
   type GoogleDriveAuthState,
 } from '../../services/googleDriveAuth';
 import {
@@ -59,6 +60,7 @@ interface SettingsModalProps {
   activeYear: number;
   telemetry: AllTelemetryState;
   googleAuth?: GoogleDriveAuthState;
+  desktopAuthStatus?: DesktopGoogleAuthStatus;
   isGoogleAuthBusy?: boolean;
   isSyncing?: boolean;
   initialOtaInfo?: DesktopOtaReleaseInfo | null;
@@ -71,6 +73,7 @@ interface SettingsModalProps {
   onGoogleSignIn?: (clientIdInput: string) => void;
   onGoogleSyncNow?: () => void;
   onGoogleSignOut?: () => void;
+  onSaveGoogleClientSecret?: (secret: string) => Promise<void> | void;
   onImportBackup: (telemetry: AllTelemetryState, label: string) => void;
   onYearlyRollover: (targetYear: number) => void;
   onToast: (message: string, type?: ToastType) => void;
@@ -83,6 +86,7 @@ export function SettingsModal({
   activeYear,
   telemetry,
   googleAuth = { isSignedIn: false, accessToken: null, expiresAt: null, user: null, clientId: '' },
+  desktopAuthStatus = { hasRefreshToken: false, hasClientSecret: false },
   isGoogleAuthBusy = false,
   isSyncing = false,
   initialOtaInfo = null,
@@ -95,6 +99,7 @@ export function SettingsModal({
   onGoogleSignIn,
   onGoogleSyncNow,
   onGoogleSignOut,
+  onSaveGoogleClientSecret,
   onImportBackup,
   onYearlyRollover,
   onToast,
@@ -107,6 +112,7 @@ export function SettingsModal({
   const [sheetInput, setSheetInput] = useState(spreadsheetId);
   const [gasInput, setGasInput] = useState(gasUrl);
   const [googleClientIdInput, setGoogleClientIdInput] = useState(googleAuth.clientId);
+  const [googleClientSecretInput, setGoogleClientSecretInput] = useState('');
   const [showAdvanced, setShowAdvanced] = useState<boolean>(() => !isConnected);
   const [checkingOta, setCheckingOta] = useState(false);
   const [otaInfo, setOtaInfo] = useState<DesktopOtaReleaseInfo | null>(initialOtaInfo);
@@ -357,6 +363,48 @@ export function SettingsModal({
                   {isGoogleAuthBusy ? 'กำลังเปิดเบราว์เซอร์เข้าสู่ระบบ Gmail...' : 'เข้าสู่ระบบด้วย Gmail & กู้คืนจาก Drive'}
                 </span>
               </button>
+            </div>
+          )}
+
+          {typeof window !== 'undefined' && window.HealthHubDesktop?.saveGoogleClientSecret && (
+            <div className="pt-2.5 border-t border-slate-200 dark:border-slate-700/70 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                  ต่ออายุอัตโนมัติ (PKCE Refresh Token)
+                </span>
+                <span
+                  className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                    desktopAuthStatus.hasRefreshToken
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {desktopAuthStatus.hasRefreshToken
+                    ? 'เปิดใช้งานแล้ว'
+                    : desktopAuthStatus.hasClientSecret
+                      ? 'มี Secret แล้ว (ล็อกอินใหม่เพื่อรับ Token)'
+                      : 'ยังไม่ตั้งค่า Client Secret'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="password"
+                  value={googleClientSecretInput}
+                  onChange={(e) => setGoogleClientSecretInput(e.target.value)}
+                  placeholder="Google Client Secret (เข้ารหัสด้วย DPAPI ในเครื่อง)"
+                  className="crystal-input rounded-xl px-3 py-1.5 text-xs flex-1 font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    void onSaveGoogleClientSecret?.(googleClientSecretInput);
+                    setGoogleClientSecretInput('');
+                  }}
+                  className="crystal-btn-ghost rounded-xl px-3 py-1.5 text-xs font-semibold shrink-0 cursor-pointer"
+                >
+                  บันทึก
+                </button>
+              </div>
             </div>
           )}
         </div>

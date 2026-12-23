@@ -364,6 +364,7 @@ object HealthTelemetryFormatter {
         return current.copy(
             isAnalyzing = false,
             category = CategoryType.NUTRITION,
+            entryDate = est.dateIso,
             title = resolvedTitle,
             lastAnalyzedTitle = resolvedTitle,
             calories = est.calories.toString(),
@@ -388,40 +389,66 @@ object HealthTelemetryFormatter {
     fun applyHealthImageToForm(
         current: AiSnapFormState,
         data: AiExtractedHealthData
-    ): AiSnapFormState = current.copy(
-        isAnalyzing = false,
-        category = data.category,
-        title = data.title,
-        lastAnalyzedTitle = data.title,
-        calories = data.calories.toString(),
-        protein = data.proteinG.toString(),
-        carbs = data.carbsG.toString(),
-        fat = data.fatG.toString(),
-        sodium = data.sodiumMg.toString(),
-        sugar = data.sugarG.toString(),
-        mealType = data.mealType,
-        portionGrams = data.portionSizeGrams.toString(),
-        confidencePct = data.confidenceScorePct,
-        detectedIngredients = data.detectedIngredients,
-        coachRecommendation = data.coachRecommendation,
-        workoutType = data.workoutType,
-        distanceKm = data.distanceKm.toString(),
-        durationMin = data.durationMin.toString(),
-        activeBurnKcal = data.activeBurnKcal.toString(),
-        avgHr = data.avgHr.toString(),
-        elevationDPlus = data.elevationDPlus.toString(),
-        sourceDevice = data.sourceDevice,
-        weightKg = data.weightKg.toString(),
-        bodyFatPct = data.bodyFatPct.toString(),
-        smmKg = data.smmKg.toString(),
-        waterPct = data.waterPct.toString(),
-        aptCm = data.aptCm.toString(),
-        sleepDurationHours = data.sleepDurationHours.toString(),
-        sleepScore = data.sleepScore.toString(),
-        sleepHrvMs = data.avgSleepHrvMs.toString(),
-        notes = data.notes,
-        statusMessage = "✅ Extracted via Gemini 3.5 Flash (${data.category.displayName})"
-    )
+    ): AiSnapFormState {
+        fun fmtNum(v: Double): String = if (v > 0.0) v.toString() else ""
+        fun fmtInt(v: Int): String = if (v > 0) v.toString() else ""
+        val calc = if (data.category == CategoryType.NUTRITION) {
+            GeminiService.calculateMacronutrientMetrics(
+                proteinG = data.proteinG,
+                carbsG = data.carbsG,
+                fatG = data.fatG,
+                fiberG = data.fiberG,
+                sodiumMg = data.sodiumMg,
+                declaredCalories = data.calories
+            )
+        } else null
+        val modelLabel = if (data.modelUsed.isNotBlank()) GeminiService.resolveModelLabel(data.modelUsed) else "Gemini AI"
+        return current.copy(
+            isAnalyzing = false,
+            category = data.category,
+            entryDate = data.dateIso,
+            title = data.title,
+            lastAnalyzedTitle = data.title,
+            calories = data.calories.toString(),
+            protein = data.proteinG.toString(),
+            carbs = data.carbsG.toString(),
+            fat = data.fatG.toString(),
+            sodium = data.sodiumMg.toString(),
+            sugar = data.sugarG.toString(),
+            fiber = data.fiberG.toString(),
+            mealType = data.mealType,
+            portionGrams = data.portionSizeGrams.toString(),
+            confidencePct = data.confidenceScorePct,
+            macroQualityGrade = calc?.macroQualityGrade ?: current.macroQualityGrade,
+            detectedIngredients = data.detectedIngredients,
+            itemizedMacros = if (data.category == CategoryType.NUTRITION) data.itemizedMacros else emptyList(),
+            coachRecommendation = data.coachRecommendation,
+            workoutType = data.workoutType,
+            distanceKm = fmtNum(data.distanceKm),
+            durationMin = fmtInt(data.durationMin),
+            activeBurnKcal = fmtInt(data.activeBurnKcal),
+            avgHr = fmtInt(data.avgHr),
+            elevationDPlus = fmtInt(data.elevationDPlus),
+            cadence = fmtInt(data.cadence),
+            gctMs = fmtInt(data.gctMs),
+            sourceDevice = if (data.category == CategoryType.BODYCOMP) {
+                data.sourceDevice.ifBlank { "Smart Scale" }
+            } else data.sourceDevice,
+            weightKg = fmtNum(data.weightKg),
+            bodyFatPct = fmtNum(data.bodyFatPct),
+            smmKg = fmtNum(data.smmKg),
+            waterPct = fmtNum(data.waterPct),
+            aptCm = fmtNum(data.aptCm),
+            visceralFat = fmtInt(data.visceralFat),
+            sleepDurationHours = fmtNum(data.sleepDurationHours),
+            sleepScore = fmtInt(data.sleepScore),
+            deepSleepPct = fmtInt(data.deepSleepPct),
+            avgSleepHr = fmtInt(data.avgSleepHr),
+            sleepHrvMs = fmtInt(data.avgSleepHrvMs),
+            notes = data.notes,
+            statusMessage = "✅ แยกหมวดเป็น ${data.category.displayName} ด้วย $modelLabel"
+        )
+    }
 
     fun recalculateAiFormMacros(current: AiSnapFormState): AiSnapFormState {
         val calc = GeminiService.calculateMacronutrientMetrics(

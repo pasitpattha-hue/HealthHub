@@ -904,7 +904,7 @@ class ExampleRobolectricTest {
         assertEquals(androidx.compose.ui.graphics.Color(0xFFEDF3EF), com.example.ui.theme.CrystalGlassElevated)
         assertEquals(androidx.compose.ui.graphics.Color(0xFFDCE7E0), com.example.ui.theme.SpecularBorder)
         assertEquals(androidx.compose.ui.graphics.Color(0xFF10231C), com.example.ui.theme.TextPrimary)
-        assertEquals(androidx.compose.ui.graphics.Color(0xFF686B75), com.example.ui.theme.TextSecondary)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF525660), com.example.ui.theme.TextSecondary)
 
         vm.setAppThemeMode(com.example.ui.theme.AppThemeMode.DARK)
         assertEquals(androidx.compose.ui.graphics.Color(0xFF0D1613), com.example.ui.theme.CrystalGlassWell)

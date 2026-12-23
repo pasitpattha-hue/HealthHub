@@ -207,7 +207,7 @@ class GoogleAppsScriptService {
             cells[7] = bodyComp.visceralFat
             cells[11] = bodyComp.waterPct
             cells[24] = bodyComp.aptCm
-            cells[37] = "Synced from HealthHub Android"
+            cells[37] = "-"
             return cells
         }
 
@@ -220,25 +220,26 @@ class GoogleAppsScriptService {
         }
 
         fun buildSleepSheetRow(sleep: SleepEntity): List<Any> {
-            val totalMins = (sleep.durationHours * 60).toInt()
-            val durStr = "${totalMins / 60}h ${totalMins % 60}m"
+            val totalMins = (sleep.durationHours * 60.0).roundToInt()
+            val durStr = if (totalMins > 0) "${totalMins / 60}h ${totalMins % 60}m" else "-"
+            val displayDate = DateNormalizer.normalizeToDisplayDate(sleep.date).ifBlank { sleep.date }
             return listOf(
-                sleep.date,
+                displayDate,
                 "-",
                 "-",
                 durStr,
-                sleep.sleepScore,
-                "${sleep.deepSleepPct}%",
+                if (sleep.sleepScore > 0) sleep.sleepScore else "-",
+                if (sleep.deepSleepPct > 0) "${sleep.deepSleepPct}%" else "-",
                 "-",
                 "-",
-                0,
                 "-",
                 "-",
-                sleep.avgHr,
-                sleep.avgHrvMs,
+                "-",
+                if (sleep.avgHr > 0) sleep.avgHr else "-",
+                if (sleep.avgHrvMs > 0) sleep.avgHrvMs else "-",
                 "-",
                 "-",
-                "Synced from HealthHub Android",
+                "-",
             )
         }
 

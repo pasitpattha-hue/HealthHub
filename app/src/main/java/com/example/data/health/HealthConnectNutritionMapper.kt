@@ -2,9 +2,17 @@ package com.example.data.health
 
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
+import androidx.health.connect.client.records.BodyFatRecord
+import androidx.health.connect.client.records.BodyWaterMassRecord
+import androidx.health.connect.client.records.DistanceRecord
+import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.HeartRateRecord
+import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
 import androidx.health.connect.client.records.HydrationRecord
+import androidx.health.connect.client.records.LeanBodyMassRecord
 import androidx.health.connect.client.records.MealType
 import androidx.health.connect.client.records.NutritionRecord
+import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.Metadata
@@ -46,7 +54,20 @@ object HealthConnectNutritionMapper {
         HealthPermission.getReadPermission(HydrationRecord::class)
     )
 
-    val ECOSYSTEM_PERMISSIONS: Set<String> = ALL_SYNC_PERMISSIONS + WEIGHT_PERMISSIONS + HYDRATION_PERMISSIONS
+    val WATCH_TELEMETRY_READ_PERMISSIONS: Set<String> = setOf(
+        HealthPermission.getReadPermission(SleepSessionRecord::class),
+        HealthPermission.getReadPermission(ExerciseSessionRecord::class),
+        HealthPermission.getReadPermission(DistanceRecord::class),
+        HealthPermission.getReadPermission(HeartRateRecord::class),
+        HealthPermission.getReadPermission(HeartRateVariabilityRmssdRecord::class),
+        HealthPermission.getReadPermission(WeightRecord::class),
+        HealthPermission.getReadPermission(BodyFatRecord::class),
+        HealthPermission.getReadPermission(LeanBodyMassRecord::class),
+        HealthPermission.getReadPermission(BodyWaterMassRecord::class)
+    )
+
+    val ECOSYSTEM_PERMISSIONS: Set<String> =
+        ALL_SYNC_PERMISSIONS + WEIGHT_PERMISSIONS + HYDRATION_PERMISSIONS + WATCH_TELEMETRY_READ_PERMISSIONS
 
     fun normalizeMealName(name: String): String =
         name.trim().lowercase().replace(Regex("\\s+"), " ")

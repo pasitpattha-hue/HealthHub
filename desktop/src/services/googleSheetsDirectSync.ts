@@ -442,7 +442,7 @@ export async function pullHealthHubTabsViaSheetsApi(
   const batchRes = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
       spreadsheetId
-    )}/values:batchGet?${rangesQuery}&valueRenderOption=FORMATTED_VALUE`,
+    )}/values:batchGet?${rangesQuery}&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
   );
   checkAuthStatus(batchRes, 'Sheets batchGet');
@@ -516,7 +516,7 @@ export async function appendMealViaSheetsApi(
   const appendRes = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}/values/${encodeURIComponent(
       `'${tabName}'!A1`
-    )}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+    )}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
     {
       method: 'POST',
       headers: {

@@ -244,6 +244,7 @@ class HealthHubViewModel @JvmOverloads constructor(
     val pendingHuaweiAuthIntent: StateFlow<Intent?> = healthSyncDelegate.pendingHuaweiAuthIntent
     val googleHealthSyncStatus: StateFlow<String> = healthSyncDelegate.googleHealthSyncStatus
     val isGoogleHealthSyncing: StateFlow<Boolean> = healthSyncDelegate.isGoogleHealthSyncing
+    val isPullingWatchTelemetry: StateFlow<Boolean> = healthSyncDelegate.isPullingWatchTelemetry
     val lastGoogleHealthSyncTime: StateFlow<String?> = healthSyncDelegate.lastGoogleHealthSyncTime
     val autoSyncGoogleHealth: StateFlow<Boolean> = healthSyncDelegate.autoSyncGoogleHealth
     val nutritionSyncDestination: StateFlow<NutritionSyncDestination> = healthSyncDelegate.nutritionSyncDestination
@@ -735,6 +736,8 @@ class HealthHubViewModel @JvmOverloads constructor(
         healthSyncDelegate.syncAllHistoryToHealthConnect(replaceExisting, silent)
     fun readDailyCaloricExpenditureFromHealthConnect(date: String? = null) =
         healthSyncDelegate.readDailyCaloricExpenditureFromHealthConnect(date)
+    fun pullWatchTelemetryFromHealthConnect(daysBack: Long = 7L) =
+        healthSyncDelegate.pullWatchTelemetryFromHealthConnect(daysBack)
     fun syncIntakeCaloriesToGoogleHealth(date: String? = null) =
         healthSyncDelegate.syncIntakeCaloriesToGoogleHealth(date)
 
@@ -829,6 +832,10 @@ class HealthHubViewModel @JvmOverloads constructor(
     )
     fun onSharedImageReceived(bitmap: Bitmap, mealHint: String = "") =
         aiSnapDelegate.onSharedImageReceived(bitmap, mealHint)
+    fun onSharedImagesReceived(bitmaps: List<Bitmap>, hint: String = "") =
+        aiSnapDelegate.onSharedImagesReceived(bitmaps, hint)
+    fun setMergeStrategy(strategy: com.example.domain.ReconciliationMergeStrategy) =
+        aiSnapDelegate.setMergeStrategy(strategy)
     fun captureMealPhotoAndEstimateWithGemini(bitmap: Bitmap, mealHint: String = "") =
         aiSnapDelegate.captureMealPhotoAndEstimateWithGemini(bitmap, mealHint)
     fun reanalyzeNutritionFromTitle(preserveUserTitle: Boolean = true) =
@@ -860,12 +867,20 @@ class HealthHubViewModel @JvmOverloads constructor(
         aptCm: String? = null,
         sleepDurationHours: String? = null,
         sleepScore: String? = null,
-        sleepHrvMs: String? = null
+        sleepHrvMs: String? = null,
+        entryDate: String? = null,
+        deepSleepPct: String? = null,
+        avgSleepHr: String? = null,
+        waterPct: String? = null,
+        visceralFat: String? = null,
+        cadence: String? = null,
+        gctMs: String? = null
     ) = aiSnapDelegate.updateAiFormField(
         title, calories, protein, carbs, fat, sodium,
         workoutType, distanceKm, durationMin, activeBurnKcal, avgHr, elevationDPlus,
         sourceDevice, weightKg, bodyFatPct, smmKg, aptCm,
-        sleepDurationHours, sleepScore, sleepHrvMs
+        sleepDurationHours, sleepScore, sleepHrvMs,
+        entryDate, deepSleepPct, avgSleepHr, waterPct, visceralFat, cadence, gctMs
     )
 
     fun analyzeImage() = aiSnapDelegate.analyzeImage()

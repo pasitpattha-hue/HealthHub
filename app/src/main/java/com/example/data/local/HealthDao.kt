@@ -106,6 +106,12 @@ interface WorkoutDao {
     @Query("SELECT * FROM workouts WHERE date = :date ORDER BY id DESC")
     fun getWorkoutsForDate(date: String): Flow<List<WorkoutEntity>>
 
+    @Query("SELECT * FROM workouts WHERE date = :date ORDER BY id DESC")
+    suspend fun getWorkoutsForDateOnce(date: String): List<WorkoutEntity>
+
+    @Query("SELECT * FROM workouts ORDER BY date DESC, id DESC")
+    suspend fun getAllWorkoutsOnce(): List<WorkoutEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertWorkout(workout: WorkoutEntity): Long
 
@@ -114,6 +120,18 @@ interface WorkoutDao {
 
     @Query("DELETE FROM workouts")
     suspend fun deleteAllWorkouts()
+
+    @Query("DELETE FROM workouts WHERE isSynced = 1")
+    suspend fun deleteSyncedWorkouts()
+
+    @Query("SELECT * FROM workouts WHERE isSynced = 0")
+    suspend fun getUnsyncedWorkouts(): List<WorkoutEntity>
+
+    @Query("UPDATE workouts SET isSynced = 1 WHERE id = :id")
+    suspend fun markWorkoutSynced(id: Long)
+
+    @Query("DELETE FROM workouts WHERE id = :id")
+    suspend fun deleteWorkoutById(id: Long)
 }
 
 /**
@@ -124,6 +142,12 @@ interface HealthDao {
     @Query("SELECT * FROM body_comp ORDER BY date DESC, id DESC")
     fun getAllBodyComp(): Flow<List<BodyCompEntity>>
 
+    @Query("SELECT * FROM body_comp WHERE date = :date ORDER BY id DESC")
+    suspend fun getBodyCompForDateOnce(date: String): List<BodyCompEntity>
+
+    @Query("SELECT * FROM body_comp ORDER BY date DESC, id DESC")
+    suspend fun getAllBodyCompOnce(): List<BodyCompEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBodyComp(entity: BodyCompEntity): Long
 
@@ -133,8 +157,26 @@ interface HealthDao {
     @Query("DELETE FROM body_comp")
     suspend fun deleteAllBodyComp()
 
+    @Query("DELETE FROM body_comp WHERE isSynced = 1")
+    suspend fun deleteSyncedBodyComp()
+
+    @Query("SELECT * FROM body_comp WHERE isSynced = 0")
+    suspend fun getUnsyncedBodyComp(): List<BodyCompEntity>
+
+    @Query("UPDATE body_comp SET isSynced = 1 WHERE id = :id")
+    suspend fun markBodyCompSynced(id: Long)
+
+    @Query("DELETE FROM body_comp WHERE id = :id")
+    suspend fun deleteBodyCompById(id: Long)
+
     @Query("SELECT * FROM sleep_records ORDER BY date DESC, id DESC")
     fun getAllSleep(): Flow<List<SleepEntity>>
+
+    @Query("SELECT * FROM sleep_records WHERE date = :date ORDER BY id DESC LIMIT 1")
+    suspend fun getSleepForDateOnce(date: String): SleepEntity?
+
+    @Query("SELECT * FROM sleep_records ORDER BY date DESC, id DESC")
+    suspend fun getAllSleepOnce(): List<SleepEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSleep(entity: SleepEntity): Long
@@ -144,6 +186,18 @@ interface HealthDao {
 
     @Query("DELETE FROM sleep_records")
     suspend fun deleteAllSleep()
+
+    @Query("DELETE FROM sleep_records WHERE isSynced = 1")
+    suspend fun deleteSyncedSleep()
+
+    @Query("SELECT * FROM sleep_records WHERE isSynced = 0")
+    suspend fun getUnsyncedSleep(): List<SleepEntity>
+
+    @Query("UPDATE sleep_records SET isSynced = 1 WHERE id = :id")
+    suspend fun markSleepSynced(id: Long)
+
+    @Query("DELETE FROM sleep_records WHERE id = :id")
+    suspend fun deleteSleepById(id: Long)
 
     @Query("SELECT value FROM settings WHERE `key` = :key LIMIT 1")
     suspend fun getSetting(key: String): String?

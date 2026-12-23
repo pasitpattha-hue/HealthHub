@@ -2,8 +2,6 @@ package com.example
 
 import android.app.Application
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -28,7 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 data class SharedImagePayload(
     val id: Long = System.nanoTime(),
-    val uri: Uri,
+    val uris: List<Uri>,
     val hint: String = ""
 )
 
@@ -80,46 +78,40 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun extractSharedImagePayload(intent: Intent?): SharedImagePayload? {
-        if (intent?.action != Intent.ACTION_SEND) return null
+        val action = intent?.action ?: return null
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return null
         val mime = intent.type.orEmpty()
-        if (!mime.startsWith("image/")) return null
+        if (mime.isNotBlank() && !mime.startsWith("image/") && mime != "*/*") return null
 
-        val streamUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        val uris: List<Uri> = if (action == Intent.ACTION_SEND_MULTIPLE) {
+            val extraList = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+            val clipUris = intent.clipData?.let { cd ->
+                (0 until cd.itemCount).mapNotNull { cd.getItemAt(it).uri }
+            }.orEmpty()
+            (extraList.orEmpty().filterNotNull().ifEmpty { clipUris }).distinct().take(10)
         } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            val streamUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            val resolvedUri = streamUri ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+                ?: return null
+            listOf(resolvedUri)
         }
-        val resolvedUri = streamUri ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
-            ?: return null
+        if (uris.isEmpty()) return null
 
         val hintText = intent.getStringExtra(Intent.EXTRA_TEXT)
             ?.takeIf { it.isNotBlank() && !it.startsWith("http") }
             ?: intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
 
-        return SharedImagePayload(uri = resolvedUri, hint = hintText.trim())
-    }
-}
-
-private fun decodeScaledBitmapFromContentUri(context: android.content.Context, uri: Uri, maxDim: Int = 1024): Bitmap? {
-    return try {
-        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, boundsOpts)
-        }
-        var sampleSize = 1
-        val maxSide = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
-        if (maxSide > maxDim) {
-            while ((maxSide / sampleSize) > maxDim) {
-                sampleSize *= 2
-            }
-        }
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, decodeOpts)
-        }
-    } catch (_: Exception) {
-        null
+        return SharedImagePayload(uris = uris, hint = hintText.trim())
     }
 }
 
@@ -137,12 +129,14 @@ fun HealthHubApp(
     val context = LocalContext.current
     LaunchedEffect(sharedImagePayload?.id) {
         val payload = sharedImagePayload ?: return@LaunchedEffect
-        val bmp = decodeScaledBitmapFromContentUri(context, payload.uri)
+        val bitmaps = payload.uris.mapNotNull {
+            com.example.util.ImageDecodeUtil.decodeScaledBitmap(context, it, maxDim = 1024)
+        }
         onConsumedSharedImage()
-        if (bmp != null) {
+        if (bitmaps.isNotEmpty()) {
             viewModel.selectTodayForDirectCapture()
             viewModel.selectTab(MainScreenTab.AI_LOGGER.index)
-            viewModel.onSharedImageReceived(bmp, payload.hint)
+            viewModel.onSharedImagesReceived(bitmaps, payload.hint)
         } else {
             viewModel.showSnackbar("⚠️ ไม่สามารถอ่านไฟล์รูปภาพที่ส่งเข้ามาได้")
         }

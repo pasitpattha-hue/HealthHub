@@ -237,6 +237,7 @@ fun MainScreen(
     val snackbarMessage by viewModel.snackbarMessage.collectAsState()
     val waterIntakeMl by viewModel.waterIntakeMl.collectAsState()
     val isGoogleHealthSyncing by viewModel.isGoogleHealthSyncing.collectAsState()
+    val isPullingWatchTelemetry by viewModel.isPullingWatchTelemetry.collectAsState()
     val googleHealthSyncStatus by viewModel.googleHealthSyncStatus.collectAsState()
     val lastGoogleHealthSyncTime by viewModel.lastGoogleHealthSyncTime.collectAsState()
     val autoSyncGoogleHealth by viewModel.autoSyncGoogleHealth.collectAsState()
@@ -568,6 +569,20 @@ fun MainScreen(
                             onReanalyzeTitle = { viewModel.reanalyzeNutritionFromTitle() },
                             onRecalculateMacros = { viewModel.recalculateCaloriesFromMacros() },
                             onCategoryChanged = { viewModel.setAiCategory(it) },
+                            isPullingWatchTelemetry = isPullingWatchTelemetry,
+                            onPullWatchTelemetry = { viewModel.pullWatchTelemetryFromHealthConnect() },
+                            onSelectMergeStrategy = { viewModel.setMergeStrategy(it) },
+                            onExtraFieldChanged = { patch ->
+                                viewModel.updateAiFormField(
+                                    entryDate = patch.entryDate,
+                                    deepSleepPct = patch.deepSleepPct,
+                                    avgSleepHr = patch.avgSleepHr,
+                                    waterPct = patch.waterPct,
+                                    visceralFat = patch.visceralFat,
+                                    cadence = patch.cadence,
+                                    gctMs = patch.gctMs
+                                )
+                            },
                             onFieldChanged = { title, cal, p, c, f, na, wType, dist, dur, act, hr, elev, src, w, bf, smm, apt, sDur, sScore, sHrv ->
                                 viewModel.updateAiFormField(
                                     title = title,

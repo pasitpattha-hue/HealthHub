@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoGraph
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudSync
@@ -44,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -145,8 +147,10 @@ fun NutritionScreen(
     var periodMode by remember { mutableStateOf(TelemetryPeriodMode.DAILY) }
     var selectedMealFilter by remember { mutableStateOf(GotoincMealFilter.ALL) }
     var showNutrientMatrix by remember { mutableStateOf(false) }
-    var showHealthSyncCard by remember(expandHealthSyncInitial, hasHealthConnectPermission, isHealthConnectAvailable) {
-        mutableStateOf(expandHealthSyncInitial || (isHealthConnectAvailable && !hasHealthConnectPermission))
+    val shouldAutoExpandSync = expandHealthSyncInitial || (isHealthConnectAvailable && !hasHealthConnectPermission)
+    var showHealthSyncCard by remember { mutableStateOf(shouldAutoExpandSync) }
+    LaunchedEffect(shouldAutoExpandSync) {
+        if (shouldAutoExpandSync) showHealthSyncCard = true
     }
 
     val weeklyPeriods = remember(dailySummaries, allMeals) {
@@ -279,7 +283,7 @@ fun NutritionScreen(
                                 onClick = onOpenSettings,
                                 tint = CrystalIce,
                                 accentBorder = CrystalIce.copy(alpha = 0.45f),
-                                sizeDp = 34.dp,
+                                sizeDp = 40.dp,
                                 testTag = "open_settings_button"
                             )
                         }
@@ -302,7 +306,7 @@ fun NutritionScreen(
                             Text(
                                 text = tr(
                                     "ดึงจอลงเพื่อซิงค์จาก 2026_HealthHub",
-                                    "Pull down to sync from 2026_HealthHub"
+                                    "Pull down to sync latest data"
                                 ),
                                 color = TextSecondary,
                                 fontFamily = OutfitBodyFamily,
@@ -312,6 +316,7 @@ fun NutritionScreen(
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
+                                .testTag("nutrition_header_add_meal_button")
                                 .clip(CircleShape)
                                 .background(GotoincOrange.copy(alpha = 0.12f))
                                 .border(1.25.dp, GotoincOrange, CircleShape)
@@ -343,14 +348,14 @@ fun NutritionScreen(
                 )
             }
 
-            // Compact 1-Row Capture Strip (Camera AI + AI Scanner + Custom Meal)
+            // Roomy 2-Button Capture Strip (Custom meal add stays on top header '+' button)
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     CrystalButton(
-                        text = tr("ถ่ายรูป", "Camera"),
+                        text = tr("ถ่ายรูปเร็ว", "Quick Snap"),
                         icon = Icons.Default.CameraAlt,
                         isPrimary = true,
                         onClick = {
@@ -368,20 +373,12 @@ fun NutritionScreen(
                         testTag = "nutrition_camera_snap_button"
                     )
                     CrystalButton(
-                        text = tr("AI สแกน", "AI Scan"),
+                        text = tr("สแกนละเอียด / หลายรูป", "Full / Batch Scan"),
                         icon = Icons.Default.AutoAwesome,
                         isPrimary = false,
                         onClick = onOpenAiMealScanner,
                         modifier = Modifier.weight(1f),
                         testTag = "nutrition_open_ai_snap_button"
-                    )
-                    CrystalButton(
-                        text = tr("+ กรอกเอง", "+ Custom"),
-                        icon = Icons.Default.Add,
-                        isPrimary = false,
-                        onClick = { showAddMealDialog = true },
-                        modifier = Modifier.weight(1f),
-                        testTag = "nutrition_open_custom_meal_dialog_button"
                     )
                 }
             }
@@ -568,9 +565,9 @@ fun NutritionScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             CrystalSectionHeader(
-                                title = tr("สารอาหารเชิงลึก (มาโคร & โซเดียม)", "Deep Nutrient Matrix"),
+                                title = tr("ดูสารอาหารแบบละเอียด", "Detailed Nutrients"),
                                 subtitle = tr(activePeriodSummary.periodTitleTh, activePeriodSummary.periodTitleEn),
-                                icon = Icons.Default.Restaurant,
+                                icon = Icons.Default.AutoGraph,
                                 accentColor = EmeraldMist,
                                 modifier = Modifier.weight(1f)
                             )
@@ -603,9 +600,14 @@ fun NutritionScreen(
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         val connLabel = when {
-                            !isHealthConnectAvailable -> tr("ไม่พบ HC", "HC Missing")
+                            !isHealthConnectAvailable -> tr("ยังไม่พบ Health Connect", "No Health Connect")
                             hasHealthConnectPermission -> tr("เชื่อมต่อแล้ว", "Connected")
                             else -> tr("รอขอสิทธิ์", "Needs Auth")
+                        }
+                        val connColor = when {
+                            !isHealthConnectAvailable -> WarmChampagne
+                            hasHealthConnectPermission -> EmeraldMist
+                            else -> CrystalIceLight
                         }
                         Row(
                             modifier = Modifier
@@ -617,10 +619,13 @@ fun NutritionScreen(
                         ) {
                             CrystalSectionHeader(
                                 title = tr("ซิงค์ Health Connect & Huawei", "Health Connect & Huawei Sync"),
-                                subtitle = if (autoSyncGoogleHealth) "Auto 15m • $connLabel" else connLabel,
+                                subtitle = if (autoSyncGoogleHealth) tr("ซิงค์อัตโนมัติทุก 15 นาที • $connLabel", "Auto every 15m • $connLabel") else connLabel,
                                 icon = Icons.Default.Favorite,
                                 accentColor = EmeraldMist,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f),
+                                trailing = {
+                                    CrystalPill(text = connLabel, accentColor = connColor)
+                                }
                             )
                             Icon(
                                 imageVector = if (showHealthSyncCard) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
@@ -700,36 +705,6 @@ private fun GoogleHealthSyncCard(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-            val connectionLabel = when {
-                !isHealthConnectAvailable -> tr("ไม่พบ HC", "HC Missing")
-                hasHealthConnectPermission -> tr("เชื่อมต่อแล้ว", "Connected")
-                else -> tr("รอขอสิทธิ์", "Needs Auth")
-            }
-            val connectionColor = when {
-                !isHealthConnectAvailable -> WarmChampagne
-                hasHealthConnectPermission -> EmeraldMist
-                else -> CrystalIceLight
-            }
-
-            CrystalSectionHeader(
-                title = tr("ซิงค์ Health Connect สองทาง", "Health Connect Sync"),
-                subtitle = if (autoSyncEnabled) "Google Health SDK • Auto 15m" else "Google Health SDK",
-                icon = Icons.Default.Favorite,
-                accentColor = EmeraldMist,
-                trailing = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        CrystalPill(
-                            text = connectionLabel,
-                            accentColor = connectionColor
-                        )
-                        CrystalPill(
-                            text = if (autoSyncEnabled) tr("อัตโนมัติ: เปิด", "Auto: ON") else tr("กำหนดเอง", "Manual"),
-                            accentColor = if (autoSyncEnabled) EmeraldMist else TextSecondary
-                        )
-                    }
-                }
-            )
-
             // Side-by-side Crystal Surface Wells: Push vs Read
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -846,7 +821,7 @@ private fun GoogleHealthSyncCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 46.dp)
+                        .defaultMinSize(minHeight = 48.dp)
                         .testTag("sync_google_health_button")
                         .clip(RoundedCornerShape(14.dp))
                         .background(Brush.linearGradient(listOf(CrystalIceLight, CrystalIce, CrystalIceDark)))
@@ -897,7 +872,7 @@ private fun GoogleHealthSyncCard(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .defaultMinSize(minHeight = 42.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                             .testTag("read_health_connect_expenditure_button")
                             .clip(RoundedCornerShape(12.dp))
                             .background(CrystalGlassElevated)
@@ -918,7 +893,7 @@ private fun GoogleHealthSyncCard(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .defaultMinSize(minHeight = 42.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                             .testTag("toggle_google_health_autosync")
                             .clip(RoundedCornerShape(12.dp))
                             .background(CrystalGlassElevated)
@@ -965,7 +940,7 @@ private fun GoogleHealthSyncCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         val options = listOf(
-                            NutritionSyncDestination.HEALTH_CONNECT_ONLY to tr("HC (แนะนำ)", "HC (Rec.)"),
+                            NutritionSyncDestination.HEALTH_CONNECT_ONLY to tr("Health Connect", "Health Connect"),
                             NutritionSyncDestination.HUAWEI_ONLY to tr("Huawei เท่านั้น", "Huawei Only"),
                             NutritionSyncDestination.OFF to tr("ปิดส่งอาหาร", "Off")
                         )
@@ -974,7 +949,7 @@ private fun GoogleHealthSyncCard(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .defaultMinSize(minHeight = 40.dp)
+                                    .defaultMinSize(minHeight = 48.dp)
                                     .testTag("nutrition_dest_${dest.wire}")
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(if (selected) EmeraldMist.copy(alpha = 0.18f) else CrystalGlassElevated)
@@ -1009,7 +984,7 @@ private fun GoogleHealthSyncCard(
                         fontSize = 10.sp
                     )
                     CrystalButton(
-                        text = tr("ล้างอาหารซ้ำใน HC", "Clean Duplicate Meals in HC"),
+                        text = tr("ล้างรายการอาหารที่ซ้ำกัน", "Clean Duplicate Meals"),
                         icon = Icons.Default.Sync,
                         onClick = onCleanupDuplicateMeals,
                         enabled = !isSyncing,
@@ -1021,9 +996,9 @@ private fun GoogleHealthSyncCard(
 
                 val huaweiReady = huaweiHealthStatus.isAuthorized
                 val huaweiActionText = when {
-                    isHuaweiHealthSyncing -> tr("Huawei HMS: กำลังซิงค์...", "Huawei HMS: Syncing...")
+                    isHuaweiHealthSyncing -> tr("กำลังซิงค์ Huawei Health...", "Syncing Huawei Health...")
                     huaweiReady -> tr("ซิงค์อาหารเข้า Huawei Health", "Sync Meals to Huawei Health")
-                    else -> tr("เชื่อมต่อ Huawei Health (HMS)", "Connect Huawei Health (HMS)")
+                    else -> tr("เชื่อมต่อ Huawei Health", "Connect Huawei Health")
                 }
                 CrystalButton(
                     text = huaweiActionText,

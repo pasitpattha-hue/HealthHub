@@ -20,6 +20,7 @@ import com.example.data.local.MealEntity
 import com.example.data.model.DailySummary
 import com.example.data.repository.HealthHubRepository
 import com.example.domain.HealthTelemetryFormatter
+import com.example.domain.WatchTelemetryReconciler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,6 +65,9 @@ class HealthConnectSyncDelegate(
 
     private val _isGoogleHealthSyncing = MutableStateFlow(false)
     val isGoogleHealthSyncing: StateFlow<Boolean> = _isGoogleHealthSyncing.asStateFlow()
+
+    private val _isPullingWatchTelemetry = MutableStateFlow(false)
+    val isPullingWatchTelemetry: StateFlow<Boolean> = _isPullingWatchTelemetry.asStateFlow()
 
     private val _lastGoogleHealthSyncTime = MutableStateFlow<String?>("23/10/2026, 20:15")
     val lastGoogleHealthSyncTime: StateFlow<String?> = _lastGoogleHealthSyncTime.asStateFlow()
@@ -505,6 +509,42 @@ class HealthConnectSyncDelegate(
             }
         } finally {
             _isGoogleHealthSyncing.value = false
+        }
+    }
+
+    fun pullWatchTelemetryFromHealthConnect(daysBack: Long = 7L) {
+        if (_isPullingWatchTelemetry.value) return
+        scope.launch {
+            if (!googleHealthSyncManager.isHealthConnectAvailable(application)) {
+                val msg = "⚠️ อุปกรณ์นี้ยังไม่รองรับ Google Health Connect"
+                _googleHealthSyncStatus.value = msg
+                showSnackbar(msg)
+                return@launch
+            }
+            if (!googleHealthSyncManager.hasAnyWatchReadPermission(application)) {
+                requestHealthConnectPermissions(onGranted = { pullWatchTelemetryFromHealthConnect(daysBack) })
+                showSnackbar("🔐 กรุณาอนุญาตสิทธิ์อ่านข้อมูลการนอน / ร่างกาย / ออกกำลังกาย จาก Health Connect")
+                return@launch
+            }
+            _isPullingWatchTelemetry.value = true
+            _googleHealthSyncStatus.value = "กำลังดึงข้อมูลนาฬิกา (นอน / ร่างกาย / ออกกำลังกาย) จาก Health Connect..."
+            try {
+                val pulled = googleHealthSyncManager.pullWatchTelemetryFromHealthConnect(application, daysBack)
+                val counts = repository.reconcileAndPersistHealthConnectWatchPull(pulled, gasWebhookUrlProvider())
+                val summary = if (counts.totalUpdated > 0) {
+                    "✅ ดึงและอัปเดตข้อมูลนาฬิกาแล้ว: นอน ${counts.sleepUpdated} • ร่างกาย ${counts.bodyUpdated} • ออกกำลังกาย ${counts.workoutUpdated} รายการ"
+                } else {
+                    pulled.summaryMessage.ifBlank { "ข้อมูลนาฬิกาเป็นปัจจุบันแล้ว (ไม่มีรายการใหม่ในช่วง $daysBack วัน)" }
+                }
+                _googleHealthSyncStatus.value = summary
+                showSnackbar(summary)
+            } catch (e: Exception) {
+                val msg = "❌ ดึงข้อมูลนาฬิกาไม่สำเร็จ: ${e.message ?: e::class.java.simpleName}"
+                _googleHealthSyncStatus.value = msg
+                showSnackbar(msg)
+            } finally {
+                _isPullingWatchTelemetry.value = false
+            }
         }
     }
 

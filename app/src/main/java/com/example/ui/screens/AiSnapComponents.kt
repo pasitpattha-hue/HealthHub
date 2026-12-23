@@ -18,9 +18,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,16 +54,19 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CategoryType
 import com.example.data.remote.GeminiService
+import com.example.domain.ReconciliationMergeStrategy
+import com.example.domain.ReconciliationStatus
+import com.example.domain.TelemetryReconciliationReport
 import com.example.ui.components.CrystalButton
 import com.example.ui.components.CrystalCard
+import com.example.ui.components.CrystalPill
 import com.example.ui.theme.ChillaxRoundedDisplayFamily
-import com.example.ui.theme.ClaySurfaceBottom
-import com.example.ui.theme.ClaySurfaceTop
 import com.example.ui.theme.CrystalDivider
 import com.example.ui.theme.CrystalGlassElevated
 import com.example.ui.theme.CrystalGlassWell
@@ -98,6 +103,141 @@ typealias AiSnapFieldChangeCallback = (
     sleepHrvMs: String?
 ) -> Unit
 
+data class AiSnapExtraPatch(
+    val entryDate: String? = null,
+    val deepSleepPct: String? = null,
+    val avgSleepHr: String? = null,
+    val waterPct: String? = null,
+    val visceralFat: String? = null,
+    val cadence: String? = null,
+    val gctMs: String? = null
+)
+
+@Composable
+internal fun TelemetryReconciliationCard(
+    report: TelemetryReconciliationReport,
+    selectedStrategy: ReconciliationMergeStrategy,
+    onSelectStrategy: (ReconciliationMergeStrategy) -> Unit
+) {
+    val accentColor = when (report.status) {
+        ReconciliationStatus.MATCH -> EmeraldMist
+        ReconciliationStatus.CONFLICT -> WarmChampagne
+        ReconciliationStatus.NEW_ONLY -> CrystalIce
+    }
+    val statusBadge = when (report.status) {
+        ReconciliationStatus.MATCH -> tr("ตรงกัน", "Match")
+        ReconciliationStatus.CONFLICT -> tr("ต่างกัน", "Conflict")
+        ReconciliationStatus.NEW_ONLY -> tr("รายการใหม่", "New")
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("telemetry_reconciliation_card")
+            .clip(RoundedCornerShape(14.dp))
+            .background(accentColor.copy(alpha = 0.10f))
+            .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = tr("เทียบกับข้อมูลเดิม (${report.sourceLabelTh})", "Compare: ${report.sourceLabelTh}"),
+                color = TextPrimary,
+                fontFamily = ChillaxRoundedDisplayFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                modifier = Modifier.weight(1f).padding(end = 6.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            CrystalPill(text = statusBadge, accentColor = accentColor)
+        }
+
+        Text(
+            text = report.summaryTh,
+            color = TextSecondary,
+            fontSize = 11.sp,
+            lineHeight = 15.sp
+        )
+
+        if (report.diffs.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(CrystalGlassWell)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                report.diffs.forEach { diff ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = diff.labelTh,
+                            color = TextSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        Text(
+                            text = "${diff.existingDisplay} → ${diff.incomingDisplay}",
+                            color = if (diff.isConflict) WarmChampagne else EmeraldMist,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        if (report.status != ReconciliationStatus.NEW_ONLY) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ReconciliationMergeStrategy.entries.forEach { strategy ->
+                    val isSelected = strategy == selectedStrategy
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isSelected) accentColor.copy(alpha = 0.22f) else CrystalGlassElevated)
+                            .border(
+                                1.dp,
+                                if (isSelected) accentColor else SpecularBorder,
+                                RoundedCornerShape(12.dp)
+                            )
+                            .clickable { onSelectStrategy(strategy) }
+                            .padding(horizontal = 6.dp, vertical = 8.dp)
+                            .testTag("merge_strategy_${strategy.name.lowercase()}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = tr(strategy.labelTh, strategy.labelEn),
+                            color = if (isSelected) TextPrimary else TextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun AiSnapViewfinderCard(
     formState: AiSnapFormState,
@@ -131,7 +271,11 @@ internal fun AiSnapViewfinderCard(
                             .background(if (bmp != null) EmeraldMist else WarmChampagne)
                     )
                     Text(
-                        text = if (bmp != null) "LIVE TELEMETRY TARGET LOADED" else "TARGET VIEWFINDER (STANDBY)",
+                        text = if (bmp != null) {
+                            tr("โหลดรูปเรียบร้อย พร้อมวิเคราะห์", "Photo ready to analyze")
+                        } else {
+                            tr("พร้อมถ่ายหรือเลือกรูป", "Ready for a photo")
+                        },
                         color = if (bmp != null) EmeraldMist else TextSecondary,
                         fontFamily = ChillaxRoundedDisplayFamily,
                         fontWeight = FontWeight.Bold,
@@ -142,27 +286,23 @@ internal fun AiSnapViewfinderCard(
                 }
 
                 if (bmp != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    IconButton(
+                        onClick = onClearImage,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("clear_image_button")
                     ) {
-                        Text(
-                            text = "${bmp.width}×${bmp.height}",
-                            color = TextSecondary,
-                            fontSize = 10.sp
-                        )
-                        IconButton(
-                            onClick = onClearImage,
+                        Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(CrystalGlassElevated)
-                                .border(1.dp, SpecularBorder, CircleShape)
-                                .testTag("clear_image_button")
+                                .border(1.dp, SpecularBorder, CircleShape),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
-                                contentDescription = "Clear Target Image",
+                                contentDescription = tr("ลบรูปภาพ", "Clear Target Image"),
                                 tint = TextPrimary,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -203,7 +343,7 @@ internal fun AiSnapViewfinderCard(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color(0x380284C7))
+                                .background(CrystalIce.copy(alpha = 0.20f))
                         )
                         Box(
                             modifier = Modifier
@@ -247,14 +387,14 @@ internal fun AiSnapViewfinderCard(
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = tr("พร้อมถ่ายภาพหรือโหลดตัวอย่างวิเคราะห์", "Ready to Capture or Load Telemetry"),
+                            text = tr("ถ่ายรูปหรือเลือกรูปเพื่อเริ่มวิเคราะห์", "Ready to snap or pick a photo"),
                             color = TextPrimary,
                             fontFamily = ChillaxRoundedDisplayFamily,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp
                         )
                         Text(
-                            text = tr("ใช้กล้อง AI ด้านบน หรือเลือกตัวอย่างเมนูเพื่อทดสอบ", "Use Camera Snap or tap any preset above"),
+                            text = tr("กดถ่ายรูป เลือกรูปจากอัลบั้ม หรือแตะปุ่มด้านล่างเพื่อลองตัวอย่าง", "Tap Camera, Gallery, or try a sample below"),
                             color = TextSecondary,
                             fontSize = 11.sp
                         )
@@ -292,13 +432,13 @@ internal fun AiSnapViewfinderCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (isErr) Color(0x25F43F5E) else Color(0x2510B981))
+                            .background((if (isErr) SoftCoralRose else EmeraldMist).copy(alpha = 0.12f))
                             .border(
                                 1.dp,
-                                if (isErr) SoftCoralRose.copy(alpha = 0.4f) else EmeraldMist.copy(alpha = 0.4f),
+                                if (isErr) SoftCoralRose.copy(alpha = 0.45f) else EmeraldMist.copy(alpha = 0.45f),
                                 RoundedCornerShape(12.dp)
                             )
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -330,35 +470,42 @@ internal fun CategoryChip(
     testTag: String
 ) {
     val bgBrush = if (isSelected) {
-        Brush.verticalGradient(listOf(Color(0xFF38BDF8).copy(alpha = 0.35f), Color(0xFF0284C7).copy(alpha = 0.18f)))
+        Brush.verticalGradient(listOf(CrystalIce.copy(alpha = 0.20f), CrystalIce.copy(alpha = 0.10f)))
     } else {
-        Brush.verticalGradient(listOf(ClaySurfaceTop.copy(alpha = 0.6f), ClaySurfaceBottom.copy(alpha = 0.5f)))
+        Brush.verticalGradient(listOf(CrystalGlassElevated, CrystalGlassWell))
     }
 
     Box(
         modifier = modifier
             .testTag(testTag)
-            .height(44.dp)
-            .shadow(if (isSelected) 8.dp else 2.dp, RoundedCornerShape(18.dp), spotColor = CrystalIce.copy(alpha = 0.3f))
-            .clip(RoundedCornerShape(18.dp))
+            .heightIn(min = 48.dp)
+            .shadow(if (isSelected) 6.dp else 1.dp, RoundedCornerShape(14.dp), spotColor = CrystalIce.copy(alpha = 0.25f))
+            .clip(RoundedCornerShape(14.dp))
             .background(bgBrush)
-            .border(1.5.dp, if (isSelected) CrystalIce else SpecularBorder, RoundedCornerShape(18.dp))
+            .border(1.5.dp, if (isSelected) CrystalIce else SpecularBorder, RoundedCornerShape(14.dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(color = CrystalIce),
                 onClick = onClick
             )
-            .padding(horizontal = 6.dp),
+            .padding(horizontal = 4.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = "${category.iconEmoji} ${category.displayName}",
-            color = if (isSelected) CrystalIce else TextSecondary,
-            fontFamily = ChillaxRoundedDisplayFamily,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-            fontSize = 11.sp,
-            maxLines = 1
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(text = category.iconEmoji, fontSize = 14.sp)
+            Text(
+                text = category.displayName,
+                color = if (isSelected) CrystalIce else TextSecondary,
+                fontFamily = ChillaxRoundedDisplayFamily,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -369,18 +516,19 @@ internal fun TelemetryField(
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     testTag: String,
+    keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Default,
     onImeAction: (() -> Unit)? = null
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text(label, color = TextSecondary, fontSize = 11.sp) },
+        label = { Text(label, color = TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         modifier = modifier
             .fillMaxWidth()
             .testTag(testTag),
         singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = imeAction),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
         keyboardActions = KeyboardActions(
             onDone = { onImeAction?.invoke() },
             onSearch = { onImeAction?.invoke() },

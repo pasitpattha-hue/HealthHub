@@ -71,6 +71,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
 import com.example.ui.theme.WarmChampagne
+import com.example.ui.theme.tr
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -124,7 +125,7 @@ data class DayMacronutrientBreakdown(
         get() = ((carbsKcal * 100.0) / totalMacroKcal).roundToInt()
 
     val fatCaloriePct: Int
-        get() = (100 - proteinCaloriePct - carbsCaloriePct).coerceIn(0, 100)
+        get() = if (proteinKcal + carbsKcal + fatKcal <= 0) 0 else (100 - proteinCaloriePct - carbsCaloriePct).coerceIn(0, 100)
 
     val isProteinGoalMet: Boolean
         get() = proteinG >= HealthConstants.TARGET_PROTEIN_G
@@ -194,7 +195,6 @@ fun buildWeeklyMacronutrientData(
         val cameraCount = dayMeals.count { meal ->
             meal.mealType.contains("AI", ignoreCase = true) ||
                 meal.note.contains("Gemini", ignoreCase = true) ||
-                meal.note.contains("프로ตีน", ignoreCase = true) ||
                 meal.note.contains("โปรตีน", ignoreCase = true) ||
                 meal.name.isNotBlank()
         }
@@ -289,17 +289,17 @@ fun WeeklyMacronutrientChart(
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "RECHARTS MACRO ANALYTICS • 7-DAY TRACKER",
+                            text = tr("วิเคราะห์สารอาหาร 7 วัน", "7-DAY MACRO ANALYTICS"),
                             color = EmeraldMist,
                             fontFamily = ChillaxRoundedDisplayFamily,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.1.sp
+                            letterSpacing = 0.8.sp
                         )
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "สัดส่วนสารอาหารรายสัปดาห์ (P / C / F)",
+                        text = tr("สารอาหาร 7 วันที่ผ่านมา", "Weekly Macros"),
                         color = TextPrimary,
                         fontFamily = ChillaxRoundedDisplayFamily,
                         fontSize = 18.sp,
@@ -311,7 +311,7 @@ fun WeeklyMacronutrientChart(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
-                        .background(CrystalIceDark.copy(alpha = 0.28f))
+                        .background(CrystalIce.copy(alpha = 0.14f))
                         .border(1.dp, CrystalIce.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
@@ -441,8 +441,8 @@ fun WeeklyMacronutrientChart(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     WeeklyAvgMacroCell(
-                        label = "AVG PROTEIN",
-                        value = "${avgProteinG}g/d",
+                        label = tr("เฉลี่ย Protein", "Avg Protein"),
+                        value = "${avgProteinG} g/วัน",
                         subValue = "${avgProteinG * 4} kcal",
                         color = CrystalIce
                     )
@@ -453,8 +453,8 @@ fun WeeklyMacronutrientChart(
                             .background(SpecularBorder.copy(alpha = 0.25f))
                     )
                     WeeklyAvgMacroCell(
-                        label = "AVG CARBS",
-                        value = "${avgCarbsG}g/d",
+                        label = tr("เฉลี่ย Carbs", "Avg Carbs"),
+                        value = "${avgCarbsG} g/วัน",
                         subValue = "${avgCarbsG * 4} kcal",
                         color = EmeraldMist
                     )
@@ -465,8 +465,8 @@ fun WeeklyMacronutrientChart(
                             .background(SpecularBorder.copy(alpha = 0.25f))
                     )
                     WeeklyAvgMacroCell(
-                        label = "AVG FATS",
-                        value = "${avgFatG}g/d",
+                        label = tr("เฉลี่ย Fat", "Avg Fat"),
+                        value = "${avgFatG} g/วัน",
                         subValue = "${avgFatG * 9} kcal",
                         color = WarmChampagne
                     )
@@ -782,29 +782,37 @@ private fun MacroDayColumnItem(
                         val barW = (w * 0.62f).coerceAtLeast(10f)
                         val leftX = (w - barW) / 2f
 
-                        val pH = h * (day.proteinCaloriePct / 100f)
-                        val cH = h * (day.carbsCaloriePct / 100f)
-                        val fH = (h - pH - cH).coerceAtLeast(0f)
+                        if (day.proteinKcal + day.carbsKcal + day.fatKcal > 0) {
+                            val pH = (h * (day.proteinCaloriePct / 100f)).coerceAtMost(h)
+                            val cH = (h * (day.carbsCaloriePct / 100f)).coerceAtMost((h - pH).coerceAtLeast(0f))
+                            val fH = (h * (day.fatCaloriePct / 100f)).coerceAtMost((h - pH - cH).coerceAtLeast(0f))
 
-                        val pTop = h - pH
-                        drawRoundRect(
-                            color = CrystalIce,
-                            topLeft = Offset(leftX, pTop),
-                            size = Size(barW, pH),
-                            cornerRadius = CornerRadius(4f, 4f)
-                        )
-                        val cTop = pTop - cH
-                        drawRect(
-                            color = EmeraldMist,
-                            topLeft = Offset(leftX, cTop),
-                            size = Size(barW, cH)
-                        )
-                        drawRoundRect(
-                            color = WarmChampagne,
-                            topLeft = Offset(leftX, 0f),
-                            size = Size(barW, fH),
-                            cornerRadius = CornerRadius(4f, 4f)
-                        )
+                            val pTop = h - pH
+                            if (pH > 0f) {
+                                drawRoundRect(
+                                    color = CrystalIce,
+                                    topLeft = Offset(leftX, pTop),
+                                    size = Size(barW, pH),
+                                    cornerRadius = CornerRadius(4f, 4f)
+                                )
+                            }
+                            val cTop = pTop - cH
+                            if (cH > 0f) {
+                                drawRect(
+                                    color = EmeraldMist,
+                                    topLeft = Offset(leftX, cTop),
+                                    size = Size(barW, cH)
+                                )
+                            }
+                            if (fH > 0f) {
+                                drawRoundRect(
+                                    color = WarmChampagne,
+                                    topLeft = Offset(leftX, (cTop - fH).coerceAtLeast(0f)),
+                                    size = Size(barW, fH),
+                                    cornerRadius = CornerRadius(4f, 4f)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -865,9 +873,9 @@ private fun SelectedDayMacroTooltip(
                 )
                 Text(
                     text = if (day.mealCount > 0) {
-                        "บันทึกจาก Meal Tracker ${day.mealCount} มื้อ (${day.mealTitles.take(2).joinToString(", ")})"
+                        tr("บันทึกแล้ว ${day.mealCount} มื้อ (${day.mealTitles.take(2).joinToString(", ")})", "Logged ${day.mealCount} meal(s)")
                     } else {
-                        "ข้อมูลสรุปจากชีต 2026_HealthHub • โซเดียม ${day.sodiumMg} mg"
+                        tr("ข้อมูลสรุปประจำวัน • โซเดียม ${day.sodiumMg} mg", "Daily summary • Sodium ${day.sodiumMg} mg")
                     },
                     color = TextSecondary,
                     fontFamily = OutfitBodyFamily,
@@ -883,8 +891,8 @@ private fun SelectedDayMacroTooltip(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .background(
-                        if (day.isProteinGoalMet) EmeraldMistDark.copy(alpha = 0.35f)
-                        else SoftCoralRose.copy(alpha = 0.2f)
+                        if (day.isProteinGoalMet) EmeraldMist.copy(alpha = 0.16f)
+                        else SoftCoralRose.copy(alpha = 0.16f)
                     )
                     .border(
                         1.dp,
@@ -906,7 +914,7 @@ private fun SelectedDayMacroTooltip(
                         )
                     }
                     Text(
-                        text = if (day.isProteinGoalMet) "Protein +${proteinDelta}g" else "ขาด ${-proteinDelta}g",
+                        text = if (day.isProteinGoalMet) tr("เกินเป้า +${proteinDelta}g", "Goal +${proteinDelta}g") else tr("ขาด ${-proteinDelta}g", "Need ${-proteinDelta}g"),
                         color = if (day.isProteinGoalMet) EmeraldMist else SoftCoralRose,
                         fontFamily = ChillaxRoundedDisplayFamily,
                         fontSize = 10.sp,
@@ -926,7 +934,7 @@ private fun SelectedDayMacroTooltip(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             MacroTooltipStatBox(
-                title = "PROTEIN",
+                title = "Protein",
                 grams = "${day.proteinG}g",
                 kcalText = "${day.proteinKcal} kcal",
                 pctText = "${day.proteinCaloriePct}%",
@@ -936,7 +944,7 @@ private fun SelectedDayMacroTooltip(
                     .fillMaxHeight()
             )
             MacroTooltipStatBox(
-                title = "CARBS",
+                title = "Carbs",
                 grams = "${day.carbsG}g",
                 kcalText = "${day.carbsKcal} kcal",
                 pctText = "${day.carbsCaloriePct}%",
@@ -946,7 +954,7 @@ private fun SelectedDayMacroTooltip(
                     .fillMaxHeight()
             )
             MacroTooltipStatBox(
-                title = "FATS",
+                title = "Fat",
                 grams = "${day.fatG}g",
                 kcalText = "${day.fatKcal} kcal",
                 pctText = "${day.fatCaloriePct}%",
@@ -962,7 +970,7 @@ private fun SelectedDayMacroTooltip(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 44.dp)
+                    .defaultMinSize(minHeight = 48.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(CrystalIce.copy(alpha = 0.14f))
                     .border(1.dp, CrystalIce.copy(alpha = 0.4f), RoundedCornerShape(12.dp))

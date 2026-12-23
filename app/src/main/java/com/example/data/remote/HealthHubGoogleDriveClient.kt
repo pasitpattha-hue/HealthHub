@@ -493,7 +493,7 @@ object HealthHubGoogleDriveClient {
         val rangesQuery = targetTabs.joinToString("&") { tab ->
             "ranges=${URLEncoder.encode("'$tab'", "UTF-8")}"
         }
-        val batchUrl = "https://sheets.googleapis.com/v4/spreadsheets/${URLEncoder.encode(spreadsheetId, "UTF-8")}/values:batchGet?$rangesQuery&valueRenderOption=FORMATTED_VALUE"
+        val batchUrl = "https://sheets.googleapis.com/v4/spreadsheets/${URLEncoder.encode(spreadsheetId, "UTF-8")}/values:batchGet?$rangesQuery&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING"
         val batchReq = Request.Builder()
             .url(batchUrl)
             .header("Authorization", "Bearer $accessToken")
@@ -593,7 +593,7 @@ object HealthHubGoogleDriveClient {
         }.toString()
 
         val encodedRange = URLEncoder.encode("'$tabName'!A1", "UTF-8")
-        val appendUrl = "https://sheets.googleapis.com/v4/spreadsheets/$encodedId/values/$encodedRange:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS"
+        val appendUrl = "https://sheets.googleapis.com/v4/spreadsheets/$encodedId/values/$encodedRange:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS"
         val appendReq = Request.Builder()
             .url(appendUrl)
             .header("Authorization", "Bearer $accessToken")
@@ -651,6 +651,170 @@ object HealthHubGoogleDriveClient {
             }
         }
         return -1
+    }
+
+    internal fun findMatchingSleepRowIndex(
+        rows: List<List<String>>,
+        dateIso: String,
+    ): Int {
+        val target = DateNormalizer.normalizeToIsoDate(dateIso).ifBlank { dateIso.trim() }
+        if (target.isBlank()) return -1
+        for (i in rows.lastIndex downTo 1) {
+            val cellDate = DateNormalizer.normalizeToIsoDate(rows[i].getOrNull(0).orEmpty())
+            if (cellDate == target) return i
+        }
+        return -1
+    }
+
+    internal fun findMatchingBodyCompRowIndex(
+        rows: List<List<String>>,
+        dateIso: String,
+        sourceDevice: String,
+    ): Int {
+        val target = DateNormalizer.normalizeToIsoDate(dateIso).ifBlank { dateIso.trim() }
+        if (target.isBlank()) return -1
+        val normSrc = sourceDevice.trim().lowercase()
+        var fallbackIdx = -1
+        for (i in rows.lastIndex downTo 1) {
+            val cellDate = DateNormalizer.normalizeToIsoDate(rows[i].getOrNull(0).orEmpty())
+            if (cellDate != target) continue
+            val rowSrc = rows[i].getOrNull(1)?.trim()?.lowercase().orEmpty()
+            if (normSrc.isNotBlank() && rowSrc == normSrc) return i
+            if (fallbackIdx < 0) fallbackIdx = i
+        }
+        return fallbackIdx
+    }
+
+    internal fun parseDurationMinutesCell(raw: String): Int {
+        val clean = raw.trim().lowercase()
+        if (clean.isBlank() || clean == "-") return 0
+        if (clean.contains(':')) {
+            val parts = clean.split(':')
+            return when (parts.size) {
+                3 -> {
+                    val h = parts[0].toIntOrNull() ?: 0
+                    val min = parts[1].toIntOrNull() ?: 0
+                    val sec = parts[2].toIntOrNull() ?: 0
+                    h * 60 + min + if (sec >= 30) 1 else 0
+                }
+                2 -> {
+                    val min = parts[0].toIntOrNull() ?: 0
+                    val sec = parts[1].toIntOrNull() ?: 0
+                    min + if (sec >= 30) 1 else 0
+                }
+                else -> 0
+            }
+        }
+        val hMatch = Regex("""(\d+(?:\.\d+)?)\s*h""").find(clean)?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: 0.0
+        val mMatch = Regex("""(\d+(?:\.\d+)?)\s*m""").find(clean)?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: 0.0
+        if (hMatch > 0.0 || mMatch > 0.0) return kotlin.math.round(hMatch * 60.0 + mMatch).toInt()
+        return clean.replace(",", "").toDoubleOrNull()?.toInt()?.coerceAtLeast(0) ?: 0
+    }
+
+    internal fun findMatchingWorkoutRowIndex(
+        rows: List<List<String>>,
+        dateIso: String,
+        type: String,
+        distanceKm: Double,
+        durationMin: Int,
+    ): Int {
+        val target = DateNormalizer.normalizeToIsoDate(dateIso).ifBlank { dateIso.trim() }
+        if (target.isBlank()) return -1
+        for (i in rows.lastIndex downTo 1) {
+            val row = rows[i]
+            val cellDate = DateNormalizer.normalizeToIsoDate(row.getOrNull(0).orEmpty())
+            if (cellDate != target) continue
+            val rowType = row.getOrNull(1)?.trim().orEmpty()
+            val rowDist = row.getOrNull(2)?.replace(",", "")?.trim()?.toDoubleOrNull() ?: 0.0
+            val rowDur = parseDurationMinutesCell(row.getOrNull(3).orEmpty())
+            val typeMatch = com.example.domain.WatchTelemetryReconciler.areWorkoutTypesCompatible(rowType, type)
+            val metricsClose = com.example.domain.WatchTelemetryReconciler.areWorkoutMetricsClose(rowDist, rowDur, distanceKm, durationMin)
+            if (typeMatch && metricsClose) return i
+        }
+        return -1
+    }
+
+    internal fun mergeSheetRowCells(existingRow: List<String>, incomingRow: List<Any>): List<Any> {
+        val maxCols = maxOf(existingRow.size, incomingRow.size)
+        return List(maxCols) { idx ->
+            val inc = incomingRow.getOrNull(idx)
+            val incStr = inc?.toString()?.trim().orEmpty()
+            val extStr = existingRow.getOrNull(idx)?.trim().orEmpty()
+            val isIncPlaceholder = inc == null || incStr.isBlank() || incStr == "-" || incStr == "0" || incStr == "0.0" || incStr == "0%"
+            if (isIncPlaceholder && extStr.isNotBlank() && extStr != "-") {
+                extStr
+            } else {
+                inc ?: "-"
+            }
+        }
+    }
+
+    suspend fun upsertRowByMatchViaSheetsApi(
+        accessToken: String,
+        spreadsheetId: String,
+        tabName: String,
+        rowValues: List<Any>,
+        rowMatcher: (List<List<String>>) -> Int,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (rowValues.isEmpty()) return@withContext true
+        val encodedId = URLEncoder.encode(spreadsheetId, "UTF-8")
+
+        val metaUrl = "https://sheets.googleapis.com/v4/spreadsheets/$encodedId?fields=sheets.properties.title"
+        val metaReq = Request.Builder()
+            .url(metaUrl)
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        val tabExists = httpClient.newCall(metaReq).execute().use { res ->
+            checkAuthOrThrow(res.code, "Sheets metadata (upsert)")
+            if (!res.isSuccessful) return@use false
+            val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("sheets") ?: JSONArray()
+            (0 until arr.length()).any {
+                arr.optJSONObject(it)?.optJSONObject("properties")?.optString("title", "")?.trim() == tabName
+            }
+        }
+        if (!tabExists) {
+            return@withContext appendOrUpsertRowsViaSheetsApi(accessToken, spreadsheetId, tabName, listOf(rowValues))
+        }
+
+        val valuesUrl = "https://sheets.googleapis.com/v4/spreadsheets/$encodedId/values/${URLEncoder.encode("'$tabName'", "UTF-8")}?valueRenderOption=FORMATTED_VALUE"
+        val valuesReq = Request.Builder()
+            .url(valuesUrl)
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        val rows = httpClient.newCall(valuesReq).execute().use { res ->
+            checkAuthOrThrow(res.code, "Sheets read (upsert)")
+            if (!res.isSuccessful) return@use null
+            val valuesArr = JSONObject(res.body?.string().orEmpty()).optJSONArray("values") ?: JSONArray()
+            List(valuesArr.length()) { rIdx ->
+                val rowArr = valuesArr.optJSONArray(rIdx) ?: JSONArray()
+                List(rowArr.length()) { cIdx -> rowArr.opt(cIdx)?.toString().orEmpty() }
+            }
+        } ?: return@withContext false
+
+        val rowIndex = rowMatcher(rows)
+        if (rowIndex < 1) {
+            return@withContext appendOrUpsertRowsViaSheetsApi(accessToken, spreadsheetId, tabName, listOf(rowValues))
+        }
+
+        val mergedRow = mergeSheetRowCells(rows[rowIndex], rowValues)
+        val rowNum1Based = rowIndex + 1
+        val range = URLEncoder.encode("'$tabName'!A$rowNum1Based", "UTF-8")
+        val rowArr = JSONArray().apply { mergedRow.forEach { put(it) } }
+        val body = JSONObject()
+            .put("majorDimension", "ROWS")
+            .put("values", JSONArray().put(rowArr))
+            .toString()
+        val putReq = Request.Builder()
+            .url("https://sheets.googleapis.com/v4/spreadsheets/$encodedId/values/$range?valueInputOption=RAW")
+            .header("Authorization", "Bearer $accessToken")
+            .put(body.toRequestBody(jsonMediaType))
+            .build()
+        httpClient.newCall(putReq).execute().use { res ->
+            checkAuthOrThrow(res.code, "Sheets update row")
+            res.isSuccessful
+        }
     }
 
     suspend fun deleteMatchingRowViaSheetsApi(

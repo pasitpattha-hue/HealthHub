@@ -117,19 +117,26 @@ val ClayHighlightIce: Color
 val CrystalIce: Color get() = GotoincOrange
 val CrystalIceLight: Color get() = GotoincOrangeLight
 val CrystalIceDark: Color get() = GotoincOrangeDark
+val CrystalIceText: Color
+    get() = if (AppThemeController.isLight) Color(0xFFC2410C) else Color(0xFFFF8552)
 val EmeraldMist: Color
-    get() = if (AppThemeController.isLight) Color(0xFF16A34A) else Color(0xFF4ADE80)
+    get() = if (AppThemeController.isLight) Color(0xFF15803D) else Color(0xFF4ADE80)
 val EmeraldMistDark: Color get() = Color(0xFF15803D)
 val WarmChampagne: Color
-    get() = if (AppThemeController.isLight) Color(0xFFD97706) else Color(0xFFF5A623)
+    get() = if (AppThemeController.isLight) Color(0xFFB45309) else Color(0xFFF5A623)
 val SoftCoralRose: Color
-    get() = if (AppThemeController.isLight) Color(0xFFE11D48) else Color(0xFFF43F5E)
+    get() = if (AppThemeController.isLight) Color(0xFFBE123C) else Color(0xFFF43F5E)
 val CrystalViolet: Color
     get() = if (AppThemeController.isLight) Color(0xFF5B4EFF) else Color(0xFF7C6BFF)
 val CrystalTeal: Color
     get() = if (AppThemeController.isLight) Color(0xFF0D9488) else Color(0xFF2DD4BF)
 val ClayLavender: Color get() = CrystalViolet
 val ClayPeach: Color get() = GotoincOrangeLight
+
+// Canonical Macro Tokens (shared across AI Snap & Weekly Macro Chart)
+val MacroProtein: Color get() = CrystalIce
+val MacroCarbs: Color get() = EmeraldMist
+val MacroFat: Color get() = WarmChampagne
 
 // Subtle Matte Ambient Glows
 val CausticSapphireGlow: Color
@@ -139,11 +146,11 @@ val CausticEmeraldGlow: Color
 val CausticVioletGlow: Color
     get() = if (AppThemeController.isLight) Color(0x087C6BFF) else Color(0x067C6BFF)
 
-// High-Contrast Typography Hierarchy
+// High-Contrast Typography Hierarchy (WCAG AA compliant in both Light & Dark)
 val TextPrimary: Color
     get() = if (AppThemeController.isLight) Color(0xFF10231C) else Color(0xFFECFDF5)
 val TextSecondary: Color
-    get() = if (AppThemeController.isLight) Color(0xFF686B75) else Color(0xFF9A9AA2)
+    get() = if (AppThemeController.isLight) Color(0xFF525660) else Color(0xFFA2ACA7)
 val TextTertiary: Color
-    get() = if (AppThemeController.isLight) Color(0xFF9497A1) else Color(0xFF6E6E77)
+    get() = if (AppThemeController.isLight) Color(0xFF5E6470) else Color(0xFF8A928E)
 val TextOnCrystal: Color = Color(0xFFFFFFFF)

@@ -44,6 +44,34 @@ class HealthConnectSyncWorker(
                 return Result.success()
             }
 
+            // Refresh local DB from Google Sheet FIRST so richer cross-device records are in Room before HC enrichment
+            try {
+                val sheetId = repository.getSpreadsheetId()
+                val gasUrl = repository.getGasWebhookUrl(HealthConstants.DEFAULT_GAS_URL)
+                repository.syncFromGoogleSheet(sheetId, gasUrl)
+            } catch (e: Exception) {
+                Log.w(TAG, "Background sheet refresh skipped: ${e.message}")
+            }
+
+            // Best-effort incremental watch telemetry pull (independent of nutrition push destination/write perm)
+            if (syncManager.isHealthConnectAvailable(applicationContext)) {
+                try {
+                    if (syncManager.hasAnyWatchReadPermission(applicationContext)) {
+                        val pulled = syncManager.pullWatchTelemetryFromHealthConnect(applicationContext, daysBack = 3L)
+                        val gasUrl = repository.getGasWebhookUrl(HealthConstants.DEFAULT_GAS_URL)
+                        val counts = repository.reconcileAndPersistHealthConnectWatchPull(pulled, gasUrl)
+                        if (counts.totalUpdated > 0) {
+                            Log.i(
+                                TAG,
+                                "Background watch pull updated sleep=${counts.sleepUpdated}, body=${counts.bodyUpdated}, workout=${counts.workoutUpdated}"
+                            )
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Background watch telemetry pull skipped: ${e.message}")
+                }
+            }
+
             val destination = NutritionSyncDestination.fromWire(repository.getSetting(SETTING_NUTRITION_DEST))
             if (destination == NutritionSyncDestination.OFF) {
                 return Result.success()
@@ -60,15 +88,6 @@ class HealthConnectSyncWorker(
 
             if (!hcReady && !huaweiStatus.isAuthorized) {
                 return Result.success()
-            }
-
-            // Refresh local DB from Google Sheet when online; continue with local DB if offline
-            try {
-                val sheetId = repository.getSpreadsheetId()
-                val gasUrl = repository.getGasWebhookUrl(HealthConstants.DEFAULT_GAS_URL)
-                repository.syncFromGoogleSheet(sheetId, gasUrl)
-            } catch (e: Exception) {
-                Log.w(TAG, "Background sheet refresh skipped: ${e.message}")
             }
 
             val allMeals = repository.getAllMeals().first()

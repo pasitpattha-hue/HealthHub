@@ -3,7 +3,6 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -24,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,6 +41,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
@@ -56,7 +58,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
+import com.example.util.ImageDecodeUtil
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +81,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.data.model.CategoryType
 import com.example.data.remote.GeminiService
+import com.example.domain.ReconciliationMergeStrategy
 import com.example.ui.components.CrystalButton
 import com.example.ui.components.CrystalCard
 import com.example.ui.components.CrystalIconButton
@@ -121,48 +128,34 @@ fun AiSnapScreen(
     onRecalculateMacros: () -> Unit = {},
     onCategoryChanged: (CategoryType) -> Unit,
     onFieldChanged: AiSnapFieldChangeCallback,
+    onExtraFieldChanged: (AiSnapExtraPatch) -> Unit = {},
+    isPullingWatchTelemetry: Boolean = false,
+    onPullWatchTelemetry: () -> Unit = {},
+    onSelectMergeStrategy: (ReconciliationMergeStrategy) -> Unit = {},
     onSaveAndSync: () -> Unit
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val coroutineScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     var permissionDeniedNotice by remember { mutableStateOf<String?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraUriStr by rememberSaveable { mutableStateOf<String?>(null) }
     var modelMenuExpanded by remember { mutableStateOf(false) }
-
-    fun decodeScaledBitmapFromUri(uri: Uri, maxDim: Int = 1024): Bitmap? {
-        return try {
-            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it, null, boundsOpts)
-            }
-            var sampleSize = 1
-            val maxSide = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
-            if (maxSide > maxDim) {
-                while ((maxSide / sampleSize) > maxDim) {
-                    sampleSize *= 2
-                }
-            }
-            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            context.contentResolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it, null, decodeOpts)
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
+    val shouldAutoExpandMore = formState.multiScanMode || formState.scanQueue.isNotEmpty()
+    var showMoreOptions by remember { mutableStateOf(shouldAutoExpandMore) }
+    LaunchedEffect(shouldAutoExpandMore) { if (shouldAutoExpandMore) showMoreOptions = true }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        val uri = pendingCameraUri
+        val uri = pendingCameraUriStr?.let { Uri.parse(it) }
+        pendingCameraUriStr = null
         if (success && uri != null) {
-            val bmp = decodeScaledBitmapFromUri(uri)
-            if (bmp != null) {
-                if (!formState.multiScanMode) {
-                    onCategoryChanged(CategoryType.NUTRITION)
+            coroutineScope.launch {
+                val bmp = ImageDecodeUtil.decodeScaledBitmap(context, uri, maxDim = 1024)
+                if (bmp != null) {
+                    onImageSelected(bmp)
                 }
-                onImageSelected(bmp)
             }
         }
     }
@@ -182,7 +175,7 @@ fun AiSnapScreen(
                 "${context.packageName}.fileprovider",
                 photoFile
             )
-            pendingCameraUri = uri
+            pendingCameraUriStr = uri.toString()
             takePictureLauncher.launch(uri)
         } catch (_: Exception) {
             permissionDeniedNotice = cameraLaunchErrorMsg
@@ -217,14 +210,13 @@ fun AiSnapScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            val bmp = decodeScaledBitmapFromUri(uri)
-            if (bmp != null) {
-                if (!formState.multiScanMode) {
-                    onCategoryChanged(CategoryType.NUTRITION)
+            coroutineScope.launch {
+                val bmp = ImageDecodeUtil.decodeScaledBitmap(context, uri, maxDim = 1024)
+                if (bmp != null) {
+                    onImageSelected(bmp)
+                } else {
+                    onImageSelected(SampleTelemetryGenerators.generateSample(formState.category))
                 }
-                onImageSelected(bmp)
-            } else {
-                onImageSelected(SampleTelemetryGenerators.generateSample(formState.category))
             }
         }
     }
@@ -233,9 +225,11 @@ fun AiSnapScreen(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
-            val decoded = uris.mapNotNull { decodeScaledBitmapFromUri(it) }
-            if (decoded.isNotEmpty()) {
-                onMultipleImagesSelected(decoded)
+            coroutineScope.launch {
+                val decoded = uris.mapNotNull { ImageDecodeUtil.decodeScaledBitmap(context, it, maxDim = 1024) }
+                if (decoded.isNotEmpty()) {
+                    onMultipleImagesSelected(decoded)
+                }
             }
         }
     }
@@ -299,12 +293,12 @@ fun AiSnapScreen(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "GEMINI AI VISION LOGGER",
+                        text = tr("ตัวช่วยบันทึกสุขภาพ", "HEALTH SNAP"),
                         color = CrystalIce,
                         fontFamily = ChillaxRoundedDisplayFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp,
-                        letterSpacing = 1.2.sp,
+                        fontSize = 11.sp,
+                        letterSpacing = 0.8.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -340,185 +334,55 @@ fun AiSnapScreen(
                         onClick = onOpenSettings,
                         tint = CrystalIce,
                         accentBorder = CrystalIce.copy(alpha = 0.45f),
-                        sizeDp = 34.dp,
+                        sizeDp = 40.dp,
                         testTag = "open_settings_button"
                     )
                 }
             }
         }
 
-        // 2. Classification Domain at Top
+        // 2. Classification Domain at Top + 1-tap Health Connect watch pull
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CategoryType.entries.forEach { cat ->
-                    CategoryChip(
-                        category = cat,
-                        isSelected = formState.category == cat,
-                        onClick = { onCategoryChanged(cat) },
-                        modifier = Modifier.weight(1f),
-                        testTag = "cat_btn_${cat.name.lowercase()}"
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CategoryType.entries.forEach { cat ->
+                        CategoryChip(
+                            category = cat,
+                            isSelected = formState.category == cat,
+                            onClick = { onCategoryChanged(cat) },
+                            modifier = Modifier.weight(1f),
+                            testTag = "cat_btn_${cat.name.lowercase()}"
+                        )
+                    }
                 }
+                CrystalButton(
+                    text = if (isPullingWatchTelemetry) {
+                        tr("กำลังดึงข้อมูลจากนาฬิกา...", "Syncing watch data...")
+                    } else {
+                        tr("ดึงข้อมูลล่าสุดจากนาฬิกา", "Sync Latest Watch Data")
+                    },
+                    icon = if (isPullingWatchTelemetry) null else Icons.Default.Refresh,
+                    isPrimary = false,
+                    enabled = !isPullingWatchTelemetry,
+                    onClick = onPullWatchTelemetry,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "pull_watch_telemetry_button"
+                )
             }
         }
 
-        // 3. Model Quick Switch + Batch/Save Controls + Camera / Gallery / Multi-pick + Viewfinder
+        // 3. Viewfinder + Primary Camera / Gallery + Collapsible More Options (Model / Batch / Save)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(CrystalGlassElevated)
-                                .border(1.dp, CrystalIce.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                                .clickable { modelMenuExpanded = true }
-                                .padding(horizontal = 10.dp, vertical = 7.dp)
-                                .testTag("scanner_model_selector"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = null,
-                                tint = EmeraldMist,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = modelLabel,
-                                color = TextPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = modelMenuExpanded,
-                            onDismissRequest = { modelMenuExpanded = false },
-                            modifier = Modifier.heightIn(max = 300.dp)
-                        ) {
-                            modelOptions.forEach { opt ->
-                                val selected = opt.id == activeGeminiModel
-                                DropdownMenuItem(
-                                    text = {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = opt.label,
-                                                    color = if (selected) EmeraldMist else TextPrimary,
-                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                    fontSize = 12.sp
-                                                )
-                                                Text(
-                                                    text = opt.id,
-                                                    color = TextSecondary,
-                                                    fontSize = 10.sp
-                                                )
-                                            }
-                                            if (selected) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.CheckCircle,
-                                                    contentDescription = null,
-                                                    tint = EmeraldMist,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            }
-                                        }
-                                    },
-                                    onClick = {
-                                        modelMenuExpanded = false
-                                        onSelectGeminiModel(opt.id)
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    // Multi-scan mode toggle
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (formState.multiScanMode) CrystalIce.copy(alpha = 0.22f) else CrystalGlassWell
-                            )
-                            .border(
-                                1.dp,
-                                if (formState.multiScanMode) CrystalIce else SpecularBorder,
-                                RoundedCornerShape(12.dp)
-                            )
-                            .clickable { onToggleMultiScanMode(!formState.multiScanMode) }
-                            .padding(horizontal = 9.dp, vertical = 7.dp)
-                            .testTag("toggle_multi_scan_mode"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Collections,
-                            contentDescription = null,
-                            tint = if (formState.multiScanMode) CrystalIce else TextSecondary,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = tr("คิวหลายรูป", "Batch"),
-                            color = if (formState.multiScanMode) CrystalIce else TextSecondary,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-
-                    // Save photo to device gallery toggle
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (formState.savePhotosToDevice) EmeraldMist.copy(alpha = 0.18f) else CrystalGlassWell
-                            )
-                            .border(
-                                1.dp,
-                                if (formState.savePhotosToDevice) EmeraldMist else SpecularBorder,
-                                RoundedCornerShape(12.dp)
-                            )
-                            .clickable { onToggleSavePhotosToDevice(!formState.savePhotosToDevice) }
-                            .padding(horizontal = 9.dp, vertical = 7.dp)
-                            .testTag("toggle_save_photos_device"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Save,
-                            contentDescription = null,
-                            tint = if (formState.savePhotosToDevice) EmeraldMist else TextSecondary,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = tr("เซฟรูป", "Save"),
-                            color = if (formState.savePhotosToDevice) EmeraldMist else TextSecondary,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-                }
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     CrystalButton(
-                        text = tr("📸 ถ่ายรูป", "Camera Snap"),
+                        text = tr("ถ่ายรูป", "Camera Snap"),
                         icon = Icons.Default.CameraAlt,
                         onClick = { openFoodCamera() },
                         modifier = Modifier.weight(1f),
@@ -536,18 +400,199 @@ fun AiSnapScreen(
                     )
                 }
 
-                CrystalButton(
-                    text = tr("📚 เลือกหลายรูปพร้อมกัน (สูงสุด 10 รูป • เข้าคิวประมวลผล)", "📚 Pick Multiple Photos (Up to 10 • Batch Queue)"),
-                    icon = Icons.Filled.Collections,
-                    isPrimary = false,
-                    onClick = {
-                        multiPhotoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                // Progressive disclosure: hide advanced model picker / batch mode / save toggle behind 1 calm pill
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(CrystalGlassWell)
+                        .border(1.dp, SpecularBorder, RoundedCornerShape(12.dp))
+                        .clickable { showMoreOptions = !showMoreOptions }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("ai_snap_more_options_toggle"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = tr("ตัวเลือกเพิ่มเติม (เลือกหลายรูป / โมเดล AI)", "More options (Batch / AI model)"),
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = if (showMoreOptions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                androidx.compose.animation.AnimatedVisibility(visible = showMoreOptions) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(CrystalGlassElevated)
+                                        .border(1.dp, CrystalIce.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                        .clickable { modelMenuExpanded = true }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                        .testTag("scanner_model_selector"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = EmeraldMist,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = modelLabel,
+                                        color = TextPrimary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = modelMenuExpanded,
+                                    onDismissRequest = { modelMenuExpanded = false },
+                                    modifier = Modifier.heightIn(max = 300.dp)
+                                ) {
+                                    modelOptions.forEach { opt ->
+                                        val selected = opt.id == activeGeminiModel
+                                        DropdownMenuItem(
+                                            text = {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = opt.label,
+                                                            color = if (selected) EmeraldMist else TextPrimary,
+                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                            fontSize = 12.sp
+                                                        )
+                                                        Text(
+                                                            text = opt.id,
+                                                            color = TextSecondary,
+                                                            fontSize = 11.sp
+                                                        )
+                                                    }
+                                                    if (selected) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.CheckCircle,
+                                                            contentDescription = null,
+                                                            tint = EmeraldMist,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            onClick = {
+                                                modelMenuExpanded = false
+                                                onSelectGeminiModel(opt.id)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (formState.multiScanMode) CrystalIce.copy(alpha = 0.22f) else CrystalGlassWell
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (formState.multiScanMode) CrystalIce else SpecularBorder,
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { onToggleMultiScanMode(!formState.multiScanMode) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    .testTag("toggle_multi_scan_mode"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Collections,
+                                    contentDescription = null,
+                                    tint = if (formState.multiScanMode) CrystalIce else TextSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = tr("สแกนหลายรูป", "Batch"),
+                                    color = if (formState.multiScanMode) CrystalIce else TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (formState.savePhotosToDevice) EmeraldMist.copy(alpha = 0.18f) else CrystalGlassWell
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (formState.savePhotosToDevice) EmeraldMist else SpecularBorder,
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { onToggleSavePhotosToDevice(!formState.savePhotosToDevice) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    .testTag("toggle_save_photos_device"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Save,
+                                    contentDescription = null,
+                                    tint = if (formState.savePhotosToDevice) EmeraldMist else TextSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = tr("บันทึกรูป", "Save"),
+                                    color = if (formState.savePhotosToDevice) EmeraldMist else TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        CrystalButton(
+                            text = tr("เลือกหลายรูป (สูงสุด 10)", "Batch Pick (Max 10)"),
+                            icon = Icons.Filled.Collections,
+                            isPrimary = false,
+                            onClick = {
+                                multiPhotoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "multi_photo_picker_button"
                         )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    testTag = "multi_photo_picker_button"
-                )
+                    }
+                }
 
                 if (permissionDeniedNotice != null) {
                     Text(text = "⚠️ $permissionDeniedNotice", color = SoftCoralRose, fontSize = 11.sp)
@@ -558,6 +603,7 @@ fun AiSnapScreen(
                     ScanQueueCard(
                         queue = formState.scanQueue,
                         activeQueueItemId = formState.activeQueueItemId,
+                        isSavingQueue = formState.isSavingQueue,
                         onSelectItem = onSelectQueueItem,
                         onRetryItem = onRetryQueueItem,
                         onRemoveItem = onRemoveQueueItem,
@@ -584,24 +630,36 @@ fun AiSnapScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = tr("ตรวจสอบ & แก้ไขก่อนบันทึก", "REVIEW & EDIT BEFORE SAVING"),
+                                color = CrystalIce,
+                                fontFamily = ChillaxRoundedDisplayFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                letterSpacing = 0.5.sp
+                            )
+                            if (formState.autoClassified) {
+                                CrystalPill(
+                                    text = tr("✨ AI แยกหมวดอัตโนมัติ", "✨ Auto-Classified"),
+                                    accentColor = EmeraldMist
+                                )
+                            }
+                        }
                         Text(
-                            text = tr("ตรวจสอบ & แก้ไขก่อนบันทึก", "REVIEW & EDIT BEFORE SAVING"),
-                            color = CrystalIce,
-                            fontFamily = ChillaxRoundedDisplayFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            letterSpacing = 0.5.sp
-                        )
-                        Text(
-                            text = tr("แก้ชื่อ/แคลอรี่ได้ก่อนกดบันทึก", "Edit values prior to saving"),
+                            text = tr("แก้ชื่อ/วันที่/ค่าตัวเลขได้ก่อนกดบันทึก", "Edit title, date, or values prior to saving"),
                             color = TextSecondary,
                             fontSize = 10.sp
                         )
                     }
 
                     TelemetryField(
-                        label = tr("ชื่ออาหาร / รายการ (แก้ชื่อเพื่อประมวลผลโภชนาการใหม่)", "Entry Title / Meal Name (Edit to re-evaluate macros)"),
+                        label = tr("ชื่อเมนู / รายการ", "Meal or Entry Name"),
                         value = formState.title,
                         onValueChange = {
                             onFieldChanged(it, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null)
@@ -614,21 +672,27 @@ fun AiSnapScreen(
                         }
                     )
 
+                    TelemetryField(
+                        label = tr("วันที่ (เช่น 2026-12-23)", "Date (YYYY-MM-DD)"),
+                        value = formState.entryDate,
+                        onValueChange = { onExtraFieldChanged(AiSnapExtraPatch(entryDate = it)) },
+                        testTag = "ai_entry_date_input"
+                    )
+
+                    if (formState.reconciliation != null && formState.category != CategoryType.NUTRITION) {
+                        TelemetryReconciliationCard(
+                            report = formState.reconciliation,
+                            selectedStrategy = formState.mergeStrategy,
+                            onSelectStrategy = onSelectMergeStrategy
+                        )
+                    }
+
                     if (formState.category == CategoryType.NUTRITION && (formState.title.isNotBlank() || formState.imageBitmap != null)) {
                         CrystalButton(
-                            text = when {
-                                formState.isAnalyzing -> tr(
-                                    "⏳ กำลังประมวลผลโภชนาการใหม่ตามชื่อเมนู...",
-                                    "⏳ Re-evaluating nutrition from title..."
-                                )
-                                formState.hasUnprocessedTitleChange -> tr(
-                                    "✨ ประมวลผลโภชนาการใหม่ตามชื่อ '${formState.title.take(24)}'",
-                                    "✨ Re-calculate Nutrition for '${formState.title.take(24)}'"
-                                )
-                                else -> tr(
-                                    "🔄 ประมวลผลโภชนาการใหม่จากชื่อเมนูด้วย AI",
-                                    "🔄 Re-evaluate Nutrition from Title with AI"
-                                )
+                            text = if (formState.isAnalyzing) {
+                                tr("กำลังคำนวณโภชนาการ...", "Re-evaluating nutrition...")
+                            } else {
+                                tr("ให้ AI คำนวณใหม่จากชื่อเมนู", "Re-calculate from name")
                             },
                             icon = if (formState.isAnalyzing) null else Icons.Default.AutoAwesome,
                             enabled = !formState.isAnalyzing,
@@ -643,21 +707,22 @@ fun AiSnapScreen(
                     }
 
                     when (formState.category) {
-                        CategoryType.NUTRITION -> NutritionFormSection(formState, onRecalculateMacros, onFieldChanged)
-                        CategoryType.WORKOUT -> WorkoutFormSection(formState, onFieldChanged)
-                        CategoryType.BODYCOMP -> BodyCompFormSection(formState, onFieldChanged)
-                        CategoryType.SLEEP -> SleepFormSection(formState, onFieldChanged)
+                        CategoryType.NUTRITION -> NutritionFormSection(formState, onRecalculateMacros, onFieldChanged, activeGeminiModel)
+                        CategoryType.WORKOUT -> WorkoutFormSection(formState, onFieldChanged, onExtraFieldChanged)
+                        CategoryType.BODYCOMP -> BodyCompFormSection(formState, onFieldChanged, onExtraFieldChanged)
+                        CategoryType.SLEEP -> SleepFormSection(formState, onFieldChanged, onExtraFieldChanged)
                     }
 
                     Spacer(modifier = Modifier.height(4.dp))
 
                     CrystalButton(
                         text = if (formState.category == CategoryType.NUTRITION) {
-                            tr("✅ ยืนยัน & บันทึกมื้ออาหาร", "✅ Confirm & Save Meal")
+                            tr("ยืนยัน & บันทึกมื้ออาหาร", "Confirm & Save Meal")
                         } else {
-                            tr("💾 บันทึกข้อมูล & ซิงค์", "💾 Save to Room DB & Sync")
+                            tr("บันทึกข้อมูล & ซิงค์", "Save & Sync")
                         },
                         icon = Icons.Default.CloudUpload,
+                        enabled = !formState.isSavingQueue,
                         onClick = onSaveAndSync,
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "save_and_sync_button"
@@ -672,6 +737,7 @@ fun AiSnapScreen(
 private fun ScanQueueCard(
     queue: List<ScanQueueItem>,
     activeQueueItemId: String?,
+    isSavingQueue: Boolean = false,
     onSelectItem: (String) -> Unit,
     onRetryItem: (String) -> Unit,
     onRemoveItem: (String) -> Unit,
@@ -708,20 +774,25 @@ private fun ScanQueueCard(
                             tr("ประมวลผลเสร็จแล้ว • แตะรายการเพื่อแก้ไขหรือบันทึกทั้งหมด", "All processed • Tap to review or save all")
                         },
                         color = TextSecondary,
-                        fontSize = 10.sp
+                        fontSize = 11.sp
                     )
                 }
                 if (savedCount > 0) {
-                    Text(
-                        text = tr("ล้างที่บันทึกแล้ว", "Clear saved"),
-                        color = CrystalIce,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable(onClick = onClearSaved)
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    )
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = tr("ล้างที่บันทึกแล้ว", "Clear saved"),
+                            color = CrystalIce,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
 
@@ -820,25 +891,25 @@ private fun ScanQueueCard(
                         if (item.status == ScanItemStatus.FAILED) {
                             IconButton(
                                 onClick = { onRetryItem(item.id) },
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Refresh,
                                     contentDescription = tr("ลองใหม่", "Retry"),
                                     tint = CrystalIce,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
                         IconButton(
                             onClick = { onRemoveItem(item.id) },
-                            modifier = Modifier.size(30.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
                                 contentDescription = tr("ลบออกจากคิว", "Remove"),
                                 tint = TextSecondary,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -848,11 +919,12 @@ private fun ScanQueueCard(
             if (readyToSaveCount > 0 || pendingCount > 0) {
                 CrystalButton(
                     text = if (pendingCount > 0) {
-                        tr("⏳ รอประมวลผล & บันทึกทั้งหมด ($readyToSaveCount พร้อม)", "⏳ Wait & Save All ($readyToSaveCount ready)")
+                        tr("รอประมวลผล & บันทึก ($readyToSaveCount พร้อม)", "Wait & Save All ($readyToSaveCount ready)")
                     } else {
-                        tr("✅ บันทึกทั้งหมด ($readyToSaveCount รายการ)", "✅ Save All ($readyToSaveCount items)")
+                        tr("บันทึกทั้งหมด ($readyToSaveCount รายการ)", "Save All ($readyToSaveCount items)")
                     },
                     icon = Icons.Default.CloudUpload,
+                    enabled = !isSavingQueue,
                     onClick = onSaveAll,
                     modifier = Modifier.fillMaxWidth(),
                     testTag = "save_all_queue_button"

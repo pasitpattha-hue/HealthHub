@@ -5,9 +5,17 @@ import android.util.Log
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
+import androidx.health.connect.client.records.BodyFatRecord
+import androidx.health.connect.client.records.BodyWaterMassRecord
+import androidx.health.connect.client.records.DistanceRecord
+import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.HeartRateRecord
+import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
 import androidx.health.connect.client.records.HydrationRecord
+import androidx.health.connect.client.records.LeanBodyMassRecord
 import androidx.health.connect.client.records.MealType
 import androidx.health.connect.client.records.NutritionRecord
+import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.Metadata
@@ -17,7 +25,11 @@ import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.health.connect.client.units.Energy
 import androidx.health.connect.client.units.Mass
 import androidx.health.connect.client.units.Volume
+import com.example.data.local.BodyCompEntity
 import com.example.data.local.MealEntity
+import com.example.data.local.SleepEntity
+import com.example.data.local.WorkoutEntity
+import java.time.Duration
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
@@ -921,5 +933,309 @@ class GoogleHealthSyncManager {
             try { syncHydration(context, waterMl, dateStr) } catch (_: Exception) {}
         }
         return mealResult
+    }
+
+    data class WatchTelemetryPullResult(
+        val sleeps: List<SleepEntity> = emptyList(),
+        val bodyComps: List<BodyCompEntity> = emptyList(),
+        val workouts: List<WorkoutEntity> = emptyList(),
+        val grantedCategories: Set<String> = emptySet(),
+        val summaryMessage: String = "",
+    )
+
+    private fun mapExerciseTypeLabel(exerciseType: Int): String = when (exerciseType) {
+        ExerciseSessionRecord.EXERCISE_TYPE_RUNNING,
+        ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL -> "Running"
+        ExerciseSessionRecord.EXERCISE_TYPE_WALKING -> "Walking"
+        ExerciseSessionRecord.EXERCISE_TYPE_HIKING -> "Hiking"
+        ExerciseSessionRecord.EXERCISE_TYPE_BIKING,
+        ExerciseSessionRecord.EXERCISE_TYPE_BIKING_STATIONARY -> "Cycling"
+        ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_OPEN_WATER,
+        ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_POOL -> "Swimming"
+        ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING,
+        ExerciseSessionRecord.EXERCISE_TYPE_WEIGHTLIFTING -> "Strength Training"
+        ExerciseSessionRecord.EXERCISE_TYPE_YOGA -> "Yoga"
+        ExerciseSessionRecord.EXERCISE_TYPE_PILATES -> "Pilates"
+        ExerciseSessionRecord.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING -> "HIIT"
+        else -> "Workout"
+    }
+
+    suspend fun hasAnyWatchReadPermission(context: Context): Boolean {
+        val granted = getGrantedPermissions(context)
+        return granted.any { it in HealthConnectNutritionMapper.WATCH_TELEMETRY_READ_PERMISSIONS }
+    }
+
+    private suspend fun <T : androidx.health.connect.client.records.Record> readAllRecordsPaged(
+        client: HealthConnectClient,
+        recordType: kotlin.reflect.KClass<T>,
+        timeRangeFilter: TimeRangeFilter
+    ): List<T> {
+        val all = mutableListOf<T>()
+        var pageToken: String? = null
+        do {
+            val res = client.readRecords(
+                ReadRecordsRequest(
+                    recordType = recordType,
+                    timeRangeFilter = timeRangeFilter,
+                    pageToken = pageToken
+                )
+            )
+            all.addAll(res.records)
+            pageToken = res.pageToken
+        } while (!pageToken.isNullOrBlank())
+        return all
+    }
+
+    private fun mergeTimeIntervals(intervals: List<Pair<Instant, Instant>>): List<Pair<Instant, Instant>> {
+        if (intervals.isEmpty()) return emptyList()
+        val sorted = intervals.filter { it.second.isAfter(it.first) }.sortedBy { it.first }
+        if (sorted.isEmpty()) return emptyList()
+        val merged = mutableListOf(sorted.first())
+        for (i in 1 until sorted.size) {
+            val (s, e) = sorted[i]
+            val last = merged.last()
+            if (!s.isAfter(last.second)) {
+                merged[merged.lastIndex] = last.first to if (e.isAfter(last.second)) e else last.second
+            } else {
+                merged.add(s to e)
+            }
+        }
+        return merged
+    }
+
+    suspend fun pullWatchTelemetryFromHealthConnect(
+        context: Context,
+        daysBack: Long = 7L,
+    ): WatchTelemetryPullResult {
+        if (!isHealthConnectAvailable(context)) {
+            return WatchTelemetryPullResult(
+                summaryMessage = "⚠️ อุปกรณ์นี้ยังไม่รองรับ Health Connect"
+            )
+        }
+        return try {
+            val client = HealthConnectClient.getOrCreate(context)
+            val granted = client.permissionController.getGrantedPermissions()
+            val zoneId = ZoneId.systemDefault()
+            val now = Instant.now()
+            val start = LocalDate.now(zoneId).minusDays(daysBack.coerceAtLeast(1L)).atStartOfDay(zoneId).toInstant()
+            val range = TimeRangeFilter.between(start, now)
+
+            val canReadSleep = granted.contains(HealthPermission.getReadPermission(SleepSessionRecord::class))
+            val canReadExercise = granted.contains(HealthPermission.getReadPermission(ExerciseSessionRecord::class))
+            val canReadDistance = granted.contains(HealthPermission.getReadPermission(DistanceRecord::class))
+            val canReadHr = granted.contains(HealthPermission.getReadPermission(HeartRateRecord::class))
+            val canReadHrv = granted.contains(HealthPermission.getReadPermission(HeartRateVariabilityRmssdRecord::class))
+            val canReadActiveCal = granted.contains(HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class))
+            val canReadWeight = granted.contains(HealthPermission.getReadPermission(WeightRecord::class))
+            val canReadBodyFat = granted.contains(HealthPermission.getReadPermission(BodyFatRecord::class))
+            val canReadWaterMass = granted.contains(HealthPermission.getReadPermission(BodyWaterMassRecord::class))
+
+            val grantedCategories = linkedSetOf<String>()
+            val sleeps = mutableListOf<SleepEntity>()
+            val bodyComps = mutableListOf<BodyCompEntity>()
+            val workouts = mutableListOf<WorkoutEntity>()
+
+            if (canReadSleep) {
+                grantedCategories.add("SLEEP")
+                val sleepSessions = runCatching {
+                    readAllRecordsPaged(client, SleepSessionRecord::class, range)
+                }.getOrDefault(emptyList())
+
+                val byWakeDate = sleepSessions.groupBy { it.endTime.atZone(zoneId).toLocalDate().toString() }
+                byWakeDate.forEach { (dateIso, sessions) ->
+                    val mergedWindows = mergeTimeIntervals(sessions.map { it.startTime to it.endTime })
+                    val totalMinutes = mergedWindows.sumOf { Duration.between(it.first, it.second).toMinutes().coerceAtLeast(0L) }
+                    if (totalMinutes <= 0L) return@forEach
+                    val deepIntervals = sessions.flatMap { session ->
+                        session.stages
+                            .filter { it.stage == SleepSessionRecord.STAGE_TYPE_DEEP }
+                            .map { it.startTime to it.endTime }
+                    }
+                    val deepMinutes = mergeTimeIntervals(deepIntervals)
+                        .sumOf { Duration.between(it.first, it.second).toMinutes().coerceAtLeast(0L) }
+                    val deepPct = if (deepMinutes > 0L) ((deepMinutes * 100.0) / totalMinutes).roundToInt().coerceIn(0, 100) else 0
+
+                    val avgHr = if (canReadHr) {
+                        val hrSamples = mutableListOf<Double>()
+                        mergedWindows.forEach { (ws, we) ->
+                            runCatching {
+                                readAllRecordsPaged(client, HeartRateRecord::class, TimeRangeFilter.between(ws, we))
+                                    .flatMap { it.samples }
+                                    .map { it.beatsPerMinute.toDouble() }
+                                    .filter { it in 30.0..150.0 }
+                            }.getOrNull()?.let { hrSamples.addAll(it) }
+                        }
+                        if (hrSamples.isNotEmpty()) hrSamples.average().roundToInt() else 0
+                    } else 0
+
+                    val avgHrv = if (canReadHrv) {
+                        val hrvVals = mutableListOf<Double>()
+                        mergedWindows.forEach { (ws, we) ->
+                            runCatching {
+                                readAllRecordsPaged(client, HeartRateVariabilityRmssdRecord::class, TimeRangeFilter.between(ws, we))
+                                    .map { it.heartRateVariabilityMillis }
+                                    .filter { it in 5.0..250.0 }
+                            }.getOrNull()?.let { hrvVals.addAll(it) }
+                        }
+                        if (hrvVals.isNotEmpty()) hrvVals.average().roundToInt() else 0
+                    } else 0
+
+                    val durationHours = ((totalMinutes / 60.0) * 100.0).roundToInt() / 100.0
+                    sleeps.add(
+                        SleepEntity(
+                            date = dateIso,
+                            durationHours = durationHours,
+                            sleepScore = 0, // Score comes from Watch screenshot AI merge
+                            deepSleepPct = deepPct,
+                            avgHr = avgHr,
+                            avgHrvMs = avgHrv,
+                            isSynced = false,
+                        )
+                    )
+                }
+            }
+
+            if (canReadWeight || canReadBodyFat || canReadWaterMass) {
+                grantedCategories.add("BODYCOMP")
+                val weightByDate = mutableMapOf<String, Double>()
+                val fatByDate = mutableMapOf<String, Double>()
+                val waterMassByDate = mutableMapOf<String, Double>()
+
+                if (canReadWeight) {
+                    runCatching { readAllRecordsPaged(client, WeightRecord::class, range) }
+                        .getOrDefault(emptyList())
+                        .sortedBy { it.time }
+                        .forEach { weightByDate[it.time.atZone(zoneId).toLocalDate().toString()] = it.weight.inKilograms }
+                }
+                if (canReadBodyFat) {
+                    runCatching { readAllRecordsPaged(client, BodyFatRecord::class, range) }
+                        .getOrDefault(emptyList())
+                        .sortedBy { it.time }
+                        .forEach { fatByDate[it.time.atZone(zoneId).toLocalDate().toString()] = it.percentage.value }
+                }
+                if (canReadWaterMass) {
+                    runCatching { readAllRecordsPaged(client, BodyWaterMassRecord::class, range) }
+                        .getOrDefault(emptyList())
+                        .sortedBy { it.time }
+                        .forEach { waterMassByDate[it.time.atZone(zoneId).toLocalDate().toString()] = it.mass.inKilograms }
+                }
+
+                val allDates = (weightByDate.keys + fatByDate.keys + waterMassByDate.keys).toSortedSet()
+                allDates.forEach { dateIso ->
+                    val w = ((weightByDate[dateIso] ?: 0.0) * 10.0).roundToInt() / 10.0
+                    val bf = ((fatByDate[dateIso] ?: 0.0) * 10.0).roundToInt() / 10.0
+                    val waterMass = waterMassByDate[dateIso] ?: 0.0
+                    val waterPct = if (w > 0.0 && waterMass > 0.0) {
+                        ((waterMass / w) * 1000.0).roundToInt() / 10.0
+                    } else 0.0
+                    if (w > 0.0 || bf > 0.0 || waterPct > 0.0) {
+                        bodyComps.add(
+                            BodyCompEntity(
+                                date = dateIso,
+                                sourceDevice = "Health Connect",
+                                weightKg = w,
+                                bodyFatPct = bf,
+                                smmKg = 0.0, // Keep SMM/APT for Watch/Scale AI screenshots (don't confuse Lean Mass with SMM)
+                                waterPct = waterPct,
+                                aptCm = 0.0,
+                                visceralFat = 0,
+                                isSynced = false,
+                            )
+                        )
+                    }
+                }
+            }
+
+            if (canReadExercise) {
+                grantedCategories.add("WORKOUT")
+                val rawSessions = runCatching {
+                    readAllRecordsPaged(client, ExerciseSessionRecord::class, range)
+                }.getOrDefault(emptyList())
+
+                // Deduplicate overlapping multi-source exercise sessions (keep longest/richest)
+                val dedupedSessions = mutableListOf<ExerciseSessionRecord>()
+                rawSessions.sortedByDescending { Duration.between(it.startTime, it.endTime).toMillis() }.forEach { candidate ->
+                    val overlapsExisting = dedupedSessions.any { kept ->
+                        candidate.exerciseType == kept.exerciseType &&
+                            candidate.startTime.isBefore(kept.endTime) &&
+                            candidate.endTime.isAfter(kept.startTime)
+                    }
+                    if (!overlapsExisting) dedupedSessions.add(candidate)
+                }
+
+                dedupedSessions.sortedBy { it.startTime }.forEach { session ->
+                    val durMin = Duration.between(session.startTime, session.endTime).toMinutes().toInt().coerceAtLeast(0)
+                    val sessRange = TimeRangeFilter.between(session.startTime, session.endTime)
+                    val distKm = if (canReadDistance) {
+                        runCatching {
+                            val meters = client.aggregate(AggregateRequest(setOf(DistanceRecord.DISTANCE_TOTAL), sessRange))
+                                .get(DistanceRecord.DISTANCE_TOTAL)?.inMeters ?: 0.0
+                            ((meters / 1000.0) * 100.0).roundToInt() / 100.0
+                        }.getOrDefault(0.0)
+                    } else 0.0
+
+                    val typeLabel = mapExerciseTypeLabel(session.exerciseType)
+                    // Skip short incidental daily walks (<10 min and <1 km)
+                    if (typeLabel == "Walking" && durMin < 10 && distKm < 1.0) return@forEach
+
+                    val kcal = if (canReadActiveCal) {
+                        runCatching {
+                            client.aggregate(AggregateRequest(setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL), sessRange))
+                                .get(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL)?.inKilocalories?.roundToInt() ?: 0
+                        }.getOrDefault(0)
+                    } else 0
+
+                    val avgHr = if (canReadHr) {
+                        runCatching {
+                            val samples = readAllRecordsPaged(client, HeartRateRecord::class, sessRange)
+                                .flatMap { it.samples }.map { it.beatsPerMinute.toDouble() }
+                                .filter { it in 35.0..230.0 }
+                            if (samples.isNotEmpty()) samples.average().roundToInt() else 0
+                        }.getOrDefault(0)
+                    } else 0
+
+                    val dateIso = session.startTime.atZone(zoneId).toLocalDate().toString()
+                    val title = session.title?.trim().takeUnless { it.isNullOrBlank() } ?: "$typeLabel (Health Connect)"
+                    workouts.add(
+                        WorkoutEntity(
+                            date = dateIso,
+                            type = typeLabel,
+                            title = title,
+                            distanceKm = distKm,
+                            durationMin = durMin,
+                            activeBurnKcal = kcal,
+                            avgHr = avgHr,
+                            elevationDPlus = 0,
+                            cadence = 0,
+                            gctMs = 0,
+                            isSynced = false,
+                        )
+                    )
+                }
+            }
+
+            val summary = if (grantedCategories.isEmpty()) {
+                "🔐 ยังไม่ได้อนุญาตสิทธิ์อ่าน การนอน / สรีระ / ออกกำลังกาย ใน Health Connect"
+            } else {
+                "✅ ดึงข้อมูลนาฬิกาจาก Health Connect แล้ว: การนอน ${sleeps.size} คืน • สรีระ ${bodyComps.size} วัน • ออกกำลังกาย ${workouts.size} รายการ"
+            }
+            WatchTelemetryPullResult(
+                sleeps = sleeps,
+                bodyComps = bodyComps,
+                workouts = workouts,
+                grantedCategories = grantedCategories,
+                summaryMessage = summary,
+            )
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Watch telemetry read SecurityException: ${e.message}")
+            WatchTelemetryPullResult(
+                summaryMessage = "🔐 ต้องอนุญาตสิทธิ์อ่านข้อมูลสุขภาพใน Health Connect ก่อน"
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to pull watch telemetry from Health Connect", e)
+            WatchTelemetryPullResult(
+                summaryMessage = "⚠️ ดึงข้อมูลนาฬิกาไม่สำเร็จ: ${e.localizedMessage ?: e.javaClass.simpleName}"
+            )
+        }
     }
 }

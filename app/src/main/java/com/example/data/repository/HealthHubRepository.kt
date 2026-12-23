@@ -8,6 +8,7 @@ import com.example.data.health.PendingSheetDeletes
 import com.example.data.local.AppDatabase
 import com.example.data.local.BodyCompEntity
 import com.example.data.local.DailyLogDao
+import com.example.data.local.DailyLogEntity
 import com.example.data.local.GymExerciseEntity
 import com.example.data.local.HealthDao
 import com.example.data.local.IceProfileEntity
@@ -72,6 +73,7 @@ class HealthHubRepository(
 
     companion object {
         private val sheetSyncMutex = Mutex()
+        private val watchPullMutex = Mutex()
     }
 
     suspend fun ensureSeeded() {
@@ -432,31 +434,198 @@ class HealthHubRepository(
         return ok
     }
 
-    suspend fun syncWorkoutToGoogleSheet(webhookUrl: String, workout: WorkoutEntity): Boolean {
-        if (tryDirectSheetsAppend("🏃 WORKOUT", listOf(GoogleAppsScriptService.buildWorkoutSheetRow(workout)))) {
-            return true
+    private suspend fun tryDirectSheetsUpsert(
+        tabName: String,
+        rowValues: List<Any>,
+        rowMatcher: (List<List<String>>) -> Int,
+        accessTokenOverride: String? = null,
+    ): Boolean {
+        val token = accessTokenOverride?.takeIf { it.isNotBlank() } ?: resolveSilentGoogleAccessToken()
+            ?: return false
+        val sheetId = getSpreadsheetId()
+        if (sheetId.isBlank() || sheetId == HealthConstants.DEFAULT_SPREADSHEET_ID) return false
+        return try {
+            HealthHubGoogleDriveClient.upsertRowByMatchViaSheetsApi(
+                accessToken = token,
+                spreadsheetId = sheetId,
+                tabName = tabName,
+                rowValues = rowValues,
+                rowMatcher = rowMatcher,
+            )
+        } catch (_: GoogleAuthExpiredException) {
+            appContext?.let { HealthHubGoogleAuthManager.clearCachedAccessToken(it) }
+            false
+        } catch (_: Exception) {
+            false
         }
-        val resolvedUrl = webhookUrl.takeUnless { GoogleAppsScriptService.isPlaceholderGasUrl(it) }
-            ?: getGasWebhookUrl(HealthConstants.resolveDefaultGasUrl())
-        return gasService.syncWorkoutToSheet(resolvedUrl, workout)
+    }
+
+    suspend fun getAllWorkoutsOnce(): List<WorkoutEntity> = workoutDao.getAllWorkoutsOnce()
+
+    suspend fun getAllBodyCompOnce(): List<BodyCompEntity> = healthDao.getAllBodyCompOnce()
+
+    suspend fun getAllSleepOnce(): List<SleepEntity> = healthDao.getAllSleepOnce()
+
+    private fun neutralDailyLog(date: String): DailyLogEntity = DailyLogEntity(
+        date = date,
+        intakeKcal = 0,
+        carbsG = 0,
+        fatG = 0,
+        proteinG = 0,
+        sodiumMg = 0,
+        activeBurnKcal = 0,
+        workoutTitle = "",
+        weightKg = 0.0,
+        weightSource = "",
+        smmKg = 0.0,
+        bodyFatPct = 0.0,
+        aptCm = 0.0,
+        sleepHrvMs = 0,
+        sleepScore = 0,
+        sugarG = 0.0,
+        fiberG = 0.0,
+        isSynced = false,
+        updatedAt = System.currentTimeMillis()
+    )
+
+    data class WatchTelemetryReconcileCounts(
+        val sleepUpdated: Int = 0,
+        val bodyUpdated: Int = 0,
+        val workoutUpdated: Int = 0,
+    ) {
+        val totalUpdated: Int get() = sleepUpdated + bodyUpdated + workoutUpdated
+    }
+
+    /**
+     * Shared pull-merge-sync helper used by both foreground HealthConnectSyncDelegate and
+     * background HealthConnectSyncWorker. Updates in-memory lists in-place to avoid duplicate
+     * rows within a batch and skips unchanged records to preserve Sheets API quota.
+     */
+    suspend fun reconcileAndPersistHealthConnectWatchPull(
+        pulled: com.example.data.health.GoogleHealthSyncManager.WatchTelemetryPullResult,
+        webhookUrl: String,
+    ): WatchTelemetryReconcileCounts = watchPullMutex.withLock {
+        val existingSleeps = healthDao.getAllSleepOnce().toMutableList()
+        val existingBody = healthDao.getAllBodyCompOnce().toMutableList()
+        val existingWorkouts = workoutDao.getAllWorkoutsOnce().toMutableList()
+
+        var sleepUpdated = 0
+        for (incoming in pulled.sleeps) {
+            val match = com.example.domain.WatchTelemetryReconciler.findMatchingSleep(incoming, existingSleeps)
+            val merged = com.example.domain.WatchTelemetryReconciler.mergeHealthConnectSleep(incoming, match)
+            if (match != null && com.example.domain.WatchTelemetryReconciler.isSameSleepData(match, merged)) continue
+            val savedId = addSleepAndRecalculate(merged)
+            val saved = merged.copy(id = savedId)
+            existingSleeps.removeAll { it.id == savedId || it.date == saved.date }
+            existingSleeps.add(saved)
+            syncSleepToGoogleSheet(webhookUrl, saved)
+            sleepUpdated++
+        }
+
+        var bodyUpdated = 0
+        for (incoming in pulled.bodyComps) {
+            val match = com.example.domain.WatchTelemetryReconciler.findMatchingBodyComp(incoming, existingBody)
+            val merged = com.example.domain.WatchTelemetryReconciler.mergeHealthConnectBodyComp(incoming, match)
+            if (match != null && com.example.domain.WatchTelemetryReconciler.isSameBodyCompData(match, merged)) continue
+            val savedId = addBodyCompAndRecalculate(merged)
+            val saved = merged.copy(id = savedId)
+            existingBody.removeAll { it.id == savedId }
+            existingBody.add(saved)
+            syncBodyCompToGoogleSheet(webhookUrl, saved)
+            bodyUpdated++
+        }
+
+        var workoutUpdated = 0
+        for (incoming in pulled.workouts) {
+            val match = com.example.domain.WatchTelemetryReconciler.findMatchingWorkout(incoming, existingWorkouts)
+            val merged = com.example.domain.WatchTelemetryReconciler.mergeHealthConnectWorkout(incoming, match)
+            if (match != null && com.example.domain.WatchTelemetryReconciler.isSameWorkoutData(match, merged)) continue
+            val savedId = addWorkoutAndRecalculate(merged)
+            val saved = merged.copy(id = savedId)
+            existingWorkouts.removeAll { it.id == savedId }
+            existingWorkouts.add(saved)
+            syncWorkoutToGoogleSheet(webhookUrl, saved)
+            workoutUpdated++
+        }
+
+        return@withLock WatchTelemetryReconcileCounts(
+            sleepUpdated = sleepUpdated,
+            bodyUpdated = bodyUpdated,
+            workoutUpdated = workoutUpdated,
+        )
+    }
+
+    suspend fun syncWorkoutToGoogleSheet(webhookUrl: String, workout: WorkoutEntity): Boolean {
+        val ok = if (tryDirectSheetsUpsert(
+                tabName = "🏃 WORKOUT",
+                rowValues = GoogleAppsScriptService.buildWorkoutSheetRow(workout),
+                rowMatcher = { rows ->
+                    HealthHubGoogleDriveClient.findMatchingWorkoutRowIndex(
+                        rows = rows,
+                        dateIso = workout.date,
+                        type = workout.type,
+                        distanceKm = workout.distanceKm,
+                        durationMin = workout.durationMin,
+                    )
+                },
+            )
+        ) {
+            true
+        } else {
+            val resolvedUrl = webhookUrl.takeUnless { GoogleAppsScriptService.isPlaceholderGasUrl(it) }
+                ?: getGasWebhookUrl(HealthConstants.resolveDefaultGasUrl())
+            if (GoogleAppsScriptService.isPlaceholderGasUrl(resolvedUrl)) false
+            else gasService.syncWorkoutToSheet(resolvedUrl, workout)
+        }
+        if (ok && workout.id > 0L) workoutDao.markWorkoutSynced(workout.id)
+        return ok
     }
 
     suspend fun syncBodyCompToGoogleSheet(webhookUrl: String, bodyComp: BodyCompEntity): Boolean {
-        if (tryDirectSheetsAppend("⚖️ BODYCOMP", listOf(GoogleAppsScriptService.buildBodyCompSheetRow(bodyComp)))) {
-            return true
+        val ok = if (tryDirectSheetsUpsert(
+                tabName = "⚖️ BODYCOMP",
+                rowValues = GoogleAppsScriptService.buildBodyCompSheetRow(bodyComp),
+                rowMatcher = { rows ->
+                    HealthHubGoogleDriveClient.findMatchingBodyCompRowIndex(
+                        rows = rows,
+                        dateIso = bodyComp.date,
+                        sourceDevice = bodyComp.sourceDevice,
+                    )
+                },
+            )
+        ) {
+            true
+        } else {
+            val resolvedUrl = webhookUrl.takeUnless { GoogleAppsScriptService.isPlaceholderGasUrl(it) }
+                ?: getGasWebhookUrl(HealthConstants.resolveDefaultGasUrl())
+            if (GoogleAppsScriptService.isPlaceholderGasUrl(resolvedUrl)) false
+            else gasService.syncBodyCompToSheet(resolvedUrl, bodyComp)
         }
-        val resolvedUrl = webhookUrl.takeUnless { GoogleAppsScriptService.isPlaceholderGasUrl(it) }
-            ?: getGasWebhookUrl(HealthConstants.resolveDefaultGasUrl())
-        return gasService.syncBodyCompToSheet(resolvedUrl, bodyComp)
+        if (ok && bodyComp.id > 0L) healthDao.markBodyCompSynced(bodyComp.id)
+        return ok
     }
 
     suspend fun syncSleepToGoogleSheet(webhookUrl: String, sleep: SleepEntity): Boolean {
-        if (tryDirectSheetsAppend("😴 SLEEP", listOf(GoogleAppsScriptService.buildSleepSheetRow(sleep)))) {
-            return true
+        val ok = if (tryDirectSheetsUpsert(
+                tabName = "😴 SLEEP",
+                rowValues = GoogleAppsScriptService.buildSleepSheetRow(sleep),
+                rowMatcher = { rows ->
+                    HealthHubGoogleDriveClient.findMatchingSleepRowIndex(
+                        rows = rows,
+                        dateIso = sleep.date,
+                    )
+                },
+            )
+        ) {
+            true
+        } else {
+            val resolvedUrl = webhookUrl.takeUnless { GoogleAppsScriptService.isPlaceholderGasUrl(it) }
+                ?: getGasWebhookUrl(HealthConstants.resolveDefaultGasUrl())
+            if (GoogleAppsScriptService.isPlaceholderGasUrl(resolvedUrl)) false
+            else gasService.syncSleepToSheet(resolvedUrl, sleep)
         }
-        val resolvedUrl = webhookUrl.takeUnless { GoogleAppsScriptService.isPlaceholderGasUrl(it) }
-            ?: getGasWebhookUrl(HealthConstants.resolveDefaultGasUrl())
-        return gasService.syncSleepToSheet(resolvedUrl, sleep)
+        if (ok && sleep.id > 0L) healthDao.markSleepSynced(sleep.id)
+        return ok
     }
 
     suspend fun deleteMealAndRecalculate(id: Long, date: String) {
@@ -464,36 +633,39 @@ class HealthHubRepository(
         recalculateDailySummary(date)
     }
 
-    suspend fun addWorkoutAndRecalculate(workout: WorkoutEntity) {
-        workoutDao.insertWorkout(workout)
+    suspend fun addWorkoutAndRecalculate(workout: WorkoutEntity): Long {
+        val insertedId = workoutDao.insertWorkout(workout)
         recalculateDailySummary(workout.date)
+        return insertedId
     }
 
-    suspend fun addBodyCompAndRecalculate(bodyComp: BodyCompEntity) {
-        healthDao.insertBodyComp(bodyComp)
-        val existing = dailyLogDao.getDailyLogByDate(bodyComp.date) ?: SeedData.initialDailySummaries.first().copy(date = bodyComp.date)
+    suspend fun addBodyCompAndRecalculate(bodyComp: BodyCompEntity): Long {
+        val insertedId = healthDao.insertBodyComp(bodyComp)
+        val existing = dailyLogDao.getDailyLogByDate(bodyComp.date) ?: neutralDailyLog(bodyComp.date)
         dailyLogDao.upsertDailyLog(
             existing.copy(
-                weightKg = bodyComp.weightKg,
-                weightSource = bodyComp.sourceDevice,
-                bodyFatPct = bodyComp.bodyFatPct,
-                smmKg = bodyComp.smmKg,
-                aptCm = bodyComp.aptCm,
+                weightKg = if (bodyComp.weightKg > 0.0) bodyComp.weightKg else existing.weightKg,
+                weightSource = bodyComp.sourceDevice.ifBlank { existing.weightSource },
+                bodyFatPct = if (bodyComp.bodyFatPct > 0.0) bodyComp.bodyFatPct else existing.bodyFatPct,
+                smmKg = if (bodyComp.smmKg > 0.0) bodyComp.smmKg else existing.smmKg,
+                aptCm = if (bodyComp.aptCm > 0.0) bodyComp.aptCm else existing.aptCm,
                 updatedAt = System.currentTimeMillis()
             )
         )
+        return insertedId
     }
 
-    suspend fun addSleepAndRecalculate(sleep: SleepEntity) {
-        healthDao.insertSleep(sleep)
-        val existing = dailyLogDao.getDailyLogByDate(sleep.date) ?: SeedData.initialDailySummaries.first().copy(date = sleep.date)
+    suspend fun addSleepAndRecalculate(sleep: SleepEntity): Long {
+        val insertedId = healthDao.insertSleep(sleep)
+        val existing = dailyLogDao.getDailyLogByDate(sleep.date) ?: neutralDailyLog(sleep.date)
         dailyLogDao.upsertDailyLog(
             existing.copy(
-                sleepHrvMs = sleep.avgHrvMs,
-                sleepScore = sleep.sleepScore,
+                sleepHrvMs = if (sleep.avgHrvMs > 0) sleep.avgHrvMs else existing.sleepHrvMs,
+                sleepScore = if (sleep.sleepScore > 0) sleep.sleepScore else existing.sleepScore,
                 updatedAt = System.currentTimeMillis()
             )
         )
+        return insertedId
     }
 
     suspend fun toggleGymExercise(exercise: GymExerciseEntity) {
@@ -645,7 +817,7 @@ class HealthHubRepository(
                     // 1b-delete. Flush queued deletes BEFORE pushing or pulling so deleted rows stay gone!
                     flushPendingSheetDeletes(token, resolvedId)
 
-                    // 1c. Push pending unsynced local meals via Direct Sheets API v4
+                    // 1c. Push pending unsynced local meals & watch telemetry via Direct Sheets API v4
                     val pendingMeals = nutritionDao.getUnsyncedNutritionEntries()
                     if (pendingMeals.isNotEmpty()) {
                         val rows = pendingMeals.map { GoogleAppsScriptService.buildMealSheetRow(it) }
@@ -658,6 +830,44 @@ class HealthHubRepository(
                         if (pushed) {
                             pendingMeals.forEach { if (it.id > 0) nutritionDao.markNutritionEntrySynced(it.id) }
                         }
+                    }
+                    workoutDao.getUnsyncedWorkouts().forEach { w ->
+                        val ok = HealthHubGoogleDriveClient.upsertRowByMatchViaSheetsApi(
+                            accessToken = token,
+                            spreadsheetId = resolvedId,
+                            tabName = "🏃 WORKOUT",
+                            rowValues = GoogleAppsScriptService.buildWorkoutSheetRow(w),
+                            rowMatcher = { rows ->
+                                HealthHubGoogleDriveClient.findMatchingWorkoutRowIndex(
+                                    rows, w.date, w.type, w.distanceKm, w.durationMin
+                                )
+                            }
+                        )
+                        if (ok && w.id > 0L) workoutDao.markWorkoutSynced(w.id)
+                    }
+                    healthDao.getUnsyncedBodyComp().forEach { b ->
+                        val ok = HealthHubGoogleDriveClient.upsertRowByMatchViaSheetsApi(
+                            accessToken = token,
+                            spreadsheetId = resolvedId,
+                            tabName = "⚖️ BODYCOMP",
+                            rowValues = GoogleAppsScriptService.buildBodyCompSheetRow(b),
+                            rowMatcher = { rows ->
+                                HealthHubGoogleDriveClient.findMatchingBodyCompRowIndex(rows, b.date, b.sourceDevice)
+                            }
+                        )
+                        if (ok && b.id > 0L) healthDao.markBodyCompSynced(b.id)
+                    }
+                    healthDao.getUnsyncedSleep().forEach { s ->
+                        val ok = HealthHubGoogleDriveClient.upsertRowByMatchViaSheetsApi(
+                            accessToken = token,
+                            spreadsheetId = resolvedId,
+                            tabName = "😴 SLEEP",
+                            rowValues = GoogleAppsScriptService.buildSleepSheetRow(s),
+                            rowMatcher = { rows ->
+                                HealthHubGoogleDriveClient.findMatchingSleepRowIndex(rows, s.date)
+                            }
+                        )
+                        if (ok && s.id > 0L) healthDao.markSleepSynced(s.id)
                     }
 
                     // 1d. Pull all tabs via Sheets API v4 batchGet -> RFC-4180 CSV -> existing parsers
@@ -740,6 +950,18 @@ class HealthHubRepository(
                     nutritionDao.markNutritionEntrySynced(pending.id)
                 }
             }
+            workoutDao.getUnsyncedWorkouts().forEach { w ->
+                val pushed = gasService.syncWorkoutToSheet(resolvedGasUrl, w)
+                if (pushed && w.id > 0L) workoutDao.markWorkoutSynced(w.id)
+            }
+            healthDao.getUnsyncedBodyComp().forEach { b ->
+                val pushed = gasService.syncBodyCompToSheet(resolvedGasUrl, b)
+                if (pushed && b.id > 0L) healthDao.markBodyCompSynced(b.id)
+            }
+            healthDao.getUnsyncedSleep().forEach { s ->
+                val pushed = gasService.syncSleepToSheet(resolvedGasUrl, s)
+                if (pushed && s.id > 0L) healthDao.markSleepSynced(s.id)
+            }
         }
 
         val pullResult = gasService.pullAllFromGoogleSheet(resolvedId)
@@ -799,18 +1021,42 @@ class HealthHubRepository(
                 count += filteredNutrition.size
             }
             if (data.workouts.isNotEmpty()) {
-                workoutDao.deleteAllWorkouts()
+                workoutDao.deleteSyncedWorkouts()
                 workoutDao.insertWorkouts(data.workouts)
+                workoutDao.getUnsyncedWorkouts().forEach { local ->
+                    val matched = com.example.domain.WatchTelemetryReconciler.findMatchingWorkout(local, data.workouts)
+                    if (local.id > 0L && matched != null &&
+                        com.example.domain.WatchTelemetryReconciler.isWorkoutCoveredBy(local, matched)
+                    ) {
+                        workoutDao.deleteWorkoutById(local.id)
+                    }
+                }
                 count += data.workouts.size
             }
             if (data.bodyComps.isNotEmpty()) {
-                healthDao.deleteAllBodyComp()
+                healthDao.deleteSyncedBodyComp()
                 healthDao.insertBodyComps(data.bodyComps)
+                healthDao.getUnsyncedBodyComp().forEach { local ->
+                    val matched = com.example.domain.WatchTelemetryReconciler.findStrictMatchingBodyComp(local, data.bodyComps)
+                    if (local.id > 0L && matched != null &&
+                        com.example.domain.WatchTelemetryReconciler.isBodyCompCoveredBy(local, matched)
+                    ) {
+                        healthDao.deleteBodyCompById(local.id)
+                    }
+                }
                 count += data.bodyComps.size
             }
             if (data.sleeps.isNotEmpty()) {
-                healthDao.deleteAllSleep()
+                healthDao.deleteSyncedSleep()
                 healthDao.insertSleeps(data.sleeps)
+                healthDao.getUnsyncedSleep().forEach { local ->
+                    val matched = com.example.domain.WatchTelemetryReconciler.findMatchingSleep(local, data.sleeps)
+                    if (local.id > 0L && matched != null &&
+                        com.example.domain.WatchTelemetryReconciler.isSleepCoveredBy(local, matched)
+                    ) {
+                        healthDao.deleteSleepById(local.id)
+                    }
+                }
                 count += data.sleeps.size
             }
             if (data.gymExercises.isNotEmpty()) {
@@ -890,10 +1136,36 @@ class HealthHubRepository(
                 healthDao.setSetting(SettingEntity("active_bmr_kcal", data.activeBmrKcal.toString()))
             }
 
-            // Re-merge any remaining unsynced local meals into daily_logs
-            val remainingUnsyncedDates = nutritionDao.getUnsyncedNutritionEntries().map { it.date }.distinct()
+            // Re-merge any remaining unsynced local meals/watch records into daily_logs
+            val remainingUnsyncedDates = (
+                nutritionDao.getUnsyncedNutritionEntries().map { it.date } +
+                    workoutDao.getUnsyncedWorkouts().map { it.date }
+                ).distinct()
             for (d in remainingUnsyncedDates) {
                 recalculateDailySummary(d)
+            }
+            healthDao.getUnsyncedBodyComp().forEach { b ->
+                val existing = dailyLogDao.getDailyLogByDate(b.date) ?: neutralDailyLog(b.date)
+                dailyLogDao.upsertDailyLog(
+                    existing.copy(
+                        weightKg = if (b.weightKg > 0.0) b.weightKg else existing.weightKg,
+                        weightSource = b.sourceDevice.ifBlank { existing.weightSource },
+                        bodyFatPct = if (b.bodyFatPct > 0.0) b.bodyFatPct else existing.bodyFatPct,
+                        smmKg = if (b.smmKg > 0.0) b.smmKg else existing.smmKg,
+                        aptCm = if (b.aptCm > 0.0) b.aptCm else existing.aptCm,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            healthDao.getUnsyncedSleep().forEach { s ->
+                val existing = dailyLogDao.getDailyLogByDate(s.date) ?: neutralDailyLog(s.date)
+                dailyLogDao.upsertDailyLog(
+                    existing.copy(
+                        sleepHrvMs = if (s.avgHrvMs > 0) s.avgHrvMs else existing.sleepHrvMs,
+                        sleepScore = if (s.sleepScore > 0) s.sleepScore else existing.sleepScore,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
             }
 
             val timestamp = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
@@ -923,9 +1195,7 @@ class HealthHubRepository(
         totalBurnKcal: Int,
         isFromSystemHealthConnect: Boolean
     ) {
-        val existing = dailyLogDao.getDailyLogByDate(date)
-            ?: SeedData.initialDailySummaries.firstOrNull { it.date == date }
-            ?: SeedData.initialDailySummaries.first().copy(date = date)
+        val existing = dailyLogDao.getDailyLogByDate(date) ?: neutralDailyLog(date)
 
         val resolvedActiveBurn = if (isFromSystemHealthConnect && activeBurnKcal >= 0) {
             activeBurnKcal
@@ -944,7 +1214,7 @@ class HealthHubRepository(
     private suspend fun recalculateDailySummary(date: String) {
         val meals = nutritionDao.getNutritionEntriesForDate(date).first()
         val workouts = workoutDao.getWorkoutsForDate(date).first()
-        val existing = dailyLogDao.getDailyLogByDate(date) ?: SeedData.initialDailySummaries.first().copy(date = date)
+        val existing = dailyLogDao.getDailyLogByDate(date) ?: neutralDailyLog(date)
 
         val totalCal = meals.sumOf { it.calories }
         val totalP = meals.sumOf { it.proteinG }.roundToInt()

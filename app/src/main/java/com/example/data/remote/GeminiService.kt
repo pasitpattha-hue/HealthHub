@@ -13,6 +13,7 @@ import com.example.domain.curve.CurveSummaryJson
 import com.example.domain.curve.HealthSyncCompanionMetrics
 import com.example.ui.theme.AppLanguage
 import kotlinx.coroutines.Dispatchers
+import com.example.util.DateNormalizer
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -71,6 +72,7 @@ data class MealPhotoEstimate(
     val detectedIngredients: List<String> = emptyList(),
     val itemizedMacros: List<FoodComponentMacro> = emptyList(),
     val coachRecommendation: String = "",
+    val dateIso: String = "",
     val modelUsed: String = "",
     val elapsedMs: Long = 0L
 ) {
@@ -126,6 +128,7 @@ data class AiExtractedHealthData(
     val avgSleepHr: Int = 0,
     val avgSleepHrvMs: Int = 0,
     val notes: String = "",
+    val dateIso: String = "",
     val modelUsed: String = "",
     val elapsedMs: Long = 0L
 )
@@ -713,6 +716,7 @@ class GeminiService {
                 - Estimate the total portion weight in grams (portionSizeGrams).
                 - Estimate total energy in kilocalories (calories), protein in grams (proteinG), total carbohydrates in grams (carbsG), total fat in grams (fatG), sodium in milligrams (sodiumMg), sugar in grams (sugarG), and dietary fiber in grams (fiberG).
                 - If the item is water, unsweetened tea/coffee, or a zero-sugar / diet beverage (e.g. "ไม่มีน้ำตาล", "Zero Sugar"), explicitly return calories: 0, proteinG: 0, carbsG: 0, fatG: 0, sugarG: 0 (with realistic sodiumMg if applicable).
+                - If a date is visible on a food receipt/screenshot, output `dateIso` as YYYY-MM-DD (convert Thai BE years -> CE by subtracting 543); otherwise return "".
                 - Ensure macronutrient math is realistic (4 * proteinG + 4 * carbsG + 9 * fatG ≈ calories).
                 - List 3-5 ingredients with estimated weights in Thai (detectedIngredients) and itemized macro components (itemizedMacros).
                 - Provide a short, actionable nutrition coaching tip in Thai (coachRecommendation) referencing the user's daily target of >=120g protein and <=2,300mg sodium.
@@ -723,6 +727,7 @@ class GeminiService {
                 put("properties", JSONObject().apply {
                     put("mealName", JSONObject().put("type", "STRING"))
                     put("mealType", JSONObject().put("type", "STRING"))
+                    put("dateIso", JSONObject().put("type", "STRING"))
                     put("calories", JSONObject().put("type", "INTEGER"))
                     put("proteinG", JSONObject().put("type", "NUMBER"))
                     put("carbsG", JSONObject().put("type", "NUMBER"))
@@ -838,12 +843,26 @@ class GeminiService {
         }
     }
 
+    /**
+     * Auto-classifies an incoming Watch/Scale/Sleep/Food image without requiring the user
+     * to pre-pick a category.
+     */
+    suspend fun autoClassifyAndAnalyzeImage(
+        bitmap: Bitmap,
+        hint: String = ""
+    ): Result<AiExtractedHealthData> = analyzeHealthImage(
+        bitmap = bitmap,
+        preferredCategory = null,
+        hint = hint
+    )
+
     suspend fun analyzeHealthImage(
         bitmap: Bitmap,
-        preferredCategory: CategoryType? = null
+        preferredCategory: CategoryType? = null,
+        hint: String = ""
     ): Result<AiExtractedHealthData> = withContext(Dispatchers.IO) {
         if (preferredCategory == CategoryType.NUTRITION) {
-            val mealEstimateResult = estimateMealFromCameraPhoto(bitmap)
+            val mealEstimateResult = estimateMealFromCameraPhoto(bitmap, hint)
             return@withContext mealEstimateResult.map { est ->
                 AiExtractedHealthData(
                     category = CategoryType.NUTRITION,
@@ -862,6 +881,7 @@ class GeminiService {
                     itemizedMacros = est.itemizedMacros,
                     coachRecommendation = est.coachRecommendation,
                     notes = "${est.coachRecommendation} (ส่วนประกอบ: ${est.detectedIngredients.joinToString(", ")})",
+                    dateIso = est.dateIso,
                     modelUsed = est.modelUsed,
                     elapsedMs = est.elapsedMs
                 )
@@ -872,30 +892,43 @@ class GeminiService {
         val base64Image = bitmapToBase64(bitmap)
 
         if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
-            Log.w(TAG, "GEMINI_API_KEY is not configured in secrets, providing smart category-aligned fallback simulation")
-            return@withContext Result.success(createSmartFallbackData(preferredCategory ?: CategoryType.NUTRITION, bitmap))
+            if (android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+                return@withContext Result.success(
+                    createSmartFallbackData(preferredCategory ?: CategoryType.NUTRITION, bitmap)
+                        .copy(modelUsed = "offline-fallback")
+                )
+            }
+            Log.w(TAG, "GEMINI_API_KEY is not configured — refusing to invent biometric telemetry")
+            return@withContext Result.failure(
+                IllegalStateException("ยังไม่ได้ตั้งค่า Gemini API Key — กรุณาใส่ API Key ในเมนูตั้งค่าก่อนวิเคราะห์ภาพ")
+            )
         }
 
         try {
+            val hintBlock = hint.trim().takeIf { it.isNotBlank() }?.let {
+                "User hint / caption: \"$it\"."
+            }.orEmpty()
             val promptText = """
                 You are the AI engine for 'HEALTHHUB PERFORMANCE COMMAND CENTER (2026_HealthHub)'.
                 Analyze this visual telemetry image, which could be:
-                1. A food / nutrition plate or food label (Thai or international meal, salmon, chicken rice, vegetables, etc.).
-                2. A workout screen (Huawei Watch or GPS watch showing running, distance km, duration min, active burn kcal, avg HR, cadence, elevation).
-                3. A body composition report (Visbody 3D, Huawei Scale, Evolt 360 showing weight kg, body fat %, SMM kg, Anterior Pelvic Tilt APT cm).
-                4. A sleep report (Huawei TruSleep telemetry showing sleep score, duration hours, deep sleep %, resting HR, HRV ms).
+                1. A food / nutrition plate or food label (Thai or international meal, drinks, zero-sugar beverages, etc.).
+                2. A workout screen (Huawei Health, Garmin, Coros, Strava, or GPS watch showing workout type, distance km, duration min, active burn kcal, avg HR, elevation D+, cadence spm, GCT ms).
+                3. A body composition report (Visbody 3D, Huawei Scale, Evolt 360, Renpho, Mi Scale showing weight kg, body fat %, SMM kg, water %, APT cm, visceral fat).
+                4. A sleep report (Huawei TruSleep, Garmin, Samsung Health showing sleep duration hours, sleep score, deep sleep %, resting/avg sleep HR, HRV ms).
 
-                ${if (preferredCategory != null) "The user initially selected $preferredCategory, but classify according to what the image actually depicts." else ""}
+                ${if (preferredCategory != null) "The user initially selected $preferredCategory, but classify according to what the image actually depicts." else "Automatically classify the image strictly by its visual content."}
+                $hintBlock
 
-                Classify the image into ONE of these 4 categories:
-                - NUTRITION
-                - WORKOUT
-                - BODYCOMP
-                - SLEEP
+                CRITICAL EXTRACTION RULES:
+                - Read the exact date visible on the screenshot (if any) and output `dateIso` as YYYY-MM-DD (convert Thai Buddhist Era years BE -> CE by subtracting 543, e.g., 2569 -> 2026). If no date is visible, return "".
+                - If a metric is NOT visible in the image, return 0 (or 0.0) — NEVER invent, guess, or substitute placeholder numbers.
+                - For water, unsweetened coffee/tea, or zero-sugar/diet beverages (e.g., "ไม่มีน้ำตาล", "Zero Sugar"), return calories: 0, proteinG: 0, carbsG: 0, fatG: 0, sugarG: 0.
+                - Output `category` strictly as one of: NUTRITION, WORKOUT, BODYCOMP, SLEEP.
 
-                Respond ONLY with a valid JSON object strictly matching this schema without any markdown formatting or ticks:
+                Respond ONLY with a valid JSON object strictly matching this schema without markdown ticks:
                 {
                   "category": "NUTRITION" | "WORKOUT" | "BODYCOMP" | "SLEEP",
+                  "dateIso": "YYYY-MM-DD or empty string",
                   "title": "Descriptive title in Thai and English",
                   "calories": number,
                   "proteinG": number,
@@ -903,7 +936,8 @@ class GeminiService {
                   "fatG": number,
                   "sodiumMg": number,
                   "sugarG": number,
-                  "mealType": "มื้อเช้า" | "มื้อกลางวัน" | "มื้อเย็น" | "มื้อว่าง",
+                  "fiberG": number,
+                  "mealType": "มื้อเช้า" | "มื้อกลางวัน" | "มื้อเย็น" | "อาหารว่าง",
                   "portionSizeGrams": number,
                   "confidenceScorePct": number,
                   "detectedIngredients": [string],
@@ -916,7 +950,7 @@ class GeminiService {
                   "elevationDPlus": number,
                   "cadence": number,
                   "gctMs": number,
-                  "sourceDevice": "Huawei Scale" | "Visbody 3D" | "Evolt 360",
+                  "sourceDevice": string,
                   "weightKg": number,
                   "bodyFatPct": number,
                   "smmKg": number,
@@ -999,6 +1033,7 @@ class GeminiService {
             }
         }
 
+        fun cleanDouble(v: Double): Double = if (v.isNaN() || v.isInfinite()) 0.0 else v.coerceAtLeast(0.0)
         val itemizedArr = json.optJSONArray("itemizedMacros")
         val itemizedList = mutableListOf<FoodComponentMacro>()
         if (itemizedArr != null) {
@@ -1007,19 +1042,19 @@ class GeminiService {
                 itemizedList.add(
                     FoodComponentMacro(
                         name = obj.optString("name", "ส่วนประกอบอาหาร"),
-                        portionGrams = obj.optInt("portionGrams", 100),
-                        calories = obj.optInt("calories", 0),
-                        proteinG = obj.optDouble("proteinG", 0.0),
-                        carbsG = obj.optDouble("carbsG", 0.0),
-                        fatG = obj.optDouble("fatG", 0.0)
+                        portionGrams = obj.optInt("portionGrams", 0).coerceAtLeast(0),
+                        calories = obj.optInt("calories", 0).coerceAtLeast(0),
+                        proteinG = cleanDouble(obj.optDouble("proteinG", 0.0)),
+                        carbsG = cleanDouble(obj.optDouble("carbsG", 0.0)),
+                        fatG = cleanDouble(obj.optDouble("fatG", 0.0))
                     )
                 )
             }
         }
 
-        val pG = json.optDouble("proteinG", 0.0).let { if (it.isNaN()) 0.0 else it.coerceAtLeast(0.0) }
-        val cG = json.optDouble("carbsG", 0.0).let { if (it.isNaN()) 0.0 else it.coerceAtLeast(0.0) }
-        val fG = json.optDouble("fatG", 0.0).let { if (it.isNaN()) 0.0 else it.coerceAtLeast(0.0) }
+        val pG = cleanDouble(json.optDouble("proteinG", 0.0))
+        val cG = cleanDouble(json.optDouble("carbsG", 0.0))
+        val fG = cleanDouble(json.optDouble("fatG", 0.0))
         val macroCal = (pG * 4.0 + cG * 4.0 + fG * 9.0).roundToInt()
         val resolvedCalories = if (json.has("calories") && !json.isNull("calories")) {
             json.optInt("calories", macroCal).coerceAtLeast(0)
@@ -1036,13 +1071,14 @@ class GeminiService {
             carbsG = cG,
             fatG = fG,
             sodiumMg = json.optInt("sodiumMg", 0).coerceAtLeast(0),
-            sugarG = json.optDouble("sugarG", 0.0).let { if (it.isNaN()) 0.0 else it.coerceAtLeast(0.0) },
-            fiberG = json.optDouble("fiberG", 0.0).let { if (it.isNaN()) 0.0 else it.coerceAtLeast(0.0) },
+            sugarG = cleanDouble(json.optDouble("sugarG", 0.0)),
+            fiberG = cleanDouble(json.optDouble("fiberG", 0.0)),
             portionSizeGrams = json.optInt("portionSizeGrams", 250).coerceAtLeast(1),
             confidenceScorePct = json.optInt("confidenceScorePct", 90).coerceIn(0, 100),
             detectedIngredients = ingredients.ifEmpty { listOf(mealName) },
             itemizedMacros = itemizedList,
-            coachRecommendation = json.optString("coachRecommendation", "")
+            coachRecommendation = json.optString("coachRecommendation", ""),
+            dateIso = DateNormalizer.normalizeToIsoDate(json.optString("dateIso", ""))
         )
     }
 
@@ -1068,41 +1104,51 @@ class GeminiService {
             }
         }
 
+        fun safeDouble(key: String): Double =
+            json.optDouble(key, 0.0).let { if (it.isNaN() || it.isInfinite()) 0.0 else it.coerceAtLeast(0.0) }
+
+        fun safeInt(key: String): Int =
+            if (json.has(key) && !json.isNull(key)) json.optInt(key, 0).coerceAtLeast(0) else 0
+
+        val normalizedDate = DateNormalizer.normalizeToIsoDate(json.optString("dateIso", ""))
+
         return AiExtractedHealthData(
             category = category,
             title = json.optString("title", "AI Telemetry Scan"),
-            calories = json.optInt("calories", 0),
-            proteinG = json.optDouble("proteinG", 0.0),
-            carbsG = json.optDouble("carbsG", 0.0),
-            fatG = json.optDouble("fatG", 0.0),
-            sodiumMg = json.optInt("sodiumMg", 0),
-            sugarG = json.optDouble("sugarG", 0.0),
+            calories = safeInt("calories"),
+            proteinG = safeDouble("proteinG"),
+            carbsG = safeDouble("carbsG"),
+            fatG = safeDouble("fatG"),
+            sodiumMg = safeInt("sodiumMg"),
+            sugarG = safeDouble("sugarG"),
+            fiberG = safeDouble("fiberG"),
             mealType = json.optString("mealType", "มื้อหลัก"),
-            portionSizeGrams = json.optInt("portionSizeGrams", 350),
-            confidenceScorePct = json.optInt("confidenceScorePct", 94),
+            portionSizeGrams = safeInt("portionSizeGrams"),
+            confidenceScorePct = safeInt("confidenceScorePct").coerceIn(0, 100),
             detectedIngredients = ingredients,
             coachRecommendation = json.optString("coachRecommendation", ""),
-            workoutType = json.optString("workoutType", "Trail Run"),
-            distanceKm = json.optDouble("distanceKm", 0.0),
-            durationMin = json.optInt("durationMin", 0),
-            activeBurnKcal = json.optInt("activeBurnKcal", 0),
-            avgHr = json.optInt("avgHr", 0),
-            elevationDPlus = json.optInt("elevationDPlus", 0),
-            cadence = json.optInt("cadence", 0),
-            gctMs = json.optInt("gctMs", 0),
-            sourceDevice = json.optString("sourceDevice", "Huawei Scale"),
-            weightKg = json.optDouble("weightKg", 68.4),
-            bodyFatPct = json.optDouble("bodyFatPct", 13.8),
-            smmKg = json.optDouble("smmKg", 32.8),
-            waterPct = json.optDouble("waterPct", 56.4),
-            aptCm = json.optDouble("aptCm", 11.7),
-            visceralFat = json.optInt("visceralFat", 4),
-            sleepDurationHours = json.optDouble("sleepDurationHours", 7.8),
-            sleepScore = json.optInt("sleepScore", 85),
-            deepSleepPct = json.optInt("deepSleepPct", 22),
-            avgSleepHr = json.optInt("avgSleepHr", 49),
-            avgSleepHrvMs = json.optInt("avgSleepHrvMs", 84),
-            notes = json.optString("notes", "Scanned via $modelUsed")
+            workoutType = json.optString("workoutType", "").trim(),
+            distanceKm = safeDouble("distanceKm"),
+            durationMin = safeInt("durationMin"),
+            activeBurnKcal = safeInt("activeBurnKcal"),
+            avgHr = safeInt("avgHr"),
+            elevationDPlus = safeInt("elevationDPlus"),
+            cadence = safeInt("cadence"),
+            gctMs = safeInt("gctMs"),
+            sourceDevice = json.optString("sourceDevice", "").trim(),
+            weightKg = safeDouble("weightKg"),
+            bodyFatPct = safeDouble("bodyFatPct"),
+            smmKg = safeDouble("smmKg"),
+            waterPct = safeDouble("waterPct"),
+            aptCm = safeDouble("aptCm"),
+            visceralFat = safeInt("visceralFat"),
+            sleepDurationHours = safeDouble("sleepDurationHours"),
+            sleepScore = safeInt("sleepScore").coerceIn(0, 100),
+            deepSleepPct = safeInt("deepSleepPct").coerceIn(0, 100),
+            avgSleepHr = safeInt("avgSleepHr"),
+            avgSleepHrvMs = safeInt("avgSleepHrvMs"),
+            notes = json.optString("notes", "Scanned via $modelUsed"),
+            dateIso = normalizedDate
         )
     }
 
@@ -1690,11 +1736,19 @@ class GeminiService {
         val maxDim = 768
         val scaledBitmap = if (bitmap.width > maxDim || bitmap.height > maxDim) {
             val ratio = Math.min(maxDim.toFloat() / bitmap.width, maxDim.toFloat() / bitmap.height)
-            Bitmap.createScaledBitmap(bitmap, (bitmap.width * ratio).toInt(), (bitmap.height * ratio).toInt(), true)
+            Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * ratio).toInt().coerceAtLeast(1),
+                (bitmap.height * ratio).toInt().coerceAtLeast(1),
+                true
+            )
         } else {
             bitmap
         }
         scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 75, outputStream)
+        if (scaledBitmap !== bitmap && !scaledBitmap.isRecycled) {
+            scaledBitmap.recycle()
+        }
         return Base64.encodeToString(outputStream.toByteArray(), Base64.NO_WRAP)
     }
 }

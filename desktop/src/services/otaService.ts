@@ -1,4 +1,4 @@
-export const HEALTHHUB_DESKTOP_VERSION = '7.9.0';
+export const HEALTHHUB_DESKTOP_VERSION = '7.10.0';
 export const HEALTHHUB_GITHUB_RELEASES_API =
   'https://api.github.com/repos/pasitpattha-hue/HealthHub/releases/latest';
 export const HEALTHHUB_GITHUB_RELEASES_URL =

@@ -30,6 +30,7 @@ import type { AllTelemetryState, PeriodContext, WorkspaceView } from '../../type
 import { NEAT_KCAL, PROTEIN_TARGET_G } from '../../utils/constants';
 import { formatMacroNum, toIsoDate } from '../../utils/format';
 import { computePeriodAggregate, computeSingleDayEnergy, getActiveBmr } from '../../utils/telemetry';
+import { calculateAdaptiveTdee, calculateRecoveryReadiness } from '../../utils/bioPerformance';
 import { CRYSTAL_AXIS_TICK, CRYSTAL_GRID_STROKE, CRYSTAL_TOOLTIP_STYLE } from '../chartTheme';
 import { AnimatedNumber, BENTO_SPRING, SegmentedProgressBar } from '../motion/MotionPrimitives';
 
@@ -425,6 +426,142 @@ export function OverviewView({
           </div>
         </button>
       </div>
+
+      {/* Bio-Performance Lab: Recovery Readiness & Adaptive TDEE */}
+      {(() => {
+        const latestDate = selectedDate || new Date().toISOString().slice(0, 10);
+        const fallbackTdee =
+          agg.daysCount > 0 && agg.calOut > 0 ? Math.round(agg.calOut / agg.daysCount) : 2100;
+        const tdeeRes = calculateAdaptiveTdee({
+          nutritionData: telemetry.nutritionData,
+          bodycompData: telemetry.bodycompData,
+          fallbackTdee,
+        });
+        const readiness = calculateRecoveryReadiness({
+          sleepData: telemetry.sleepData,
+          workoutData: telemetry.workoutData,
+          nutritionData: telemetry.nutritionData,
+          bodycompData: telemetry.bodycompData,
+          targetDate: latestDate,
+        });
+
+        return (
+          <div className="crystal-card rounded-3xl p-5 grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="crystal-well rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Recovery Readiness Score
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {readiness.labelTh}
+                  </p>
+                </div>
+                <span
+                  className={`text-2xl font-extrabold tabular-nums ${
+                    readiness.zone === 'ready'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : readiness.zone === 'moderate'
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  {readiness.score}
+                  <span className="text-xs font-semibold text-slate-400">/100</span>
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                {readiness.actionTh}
+              </p>
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                {readiness.factors.map((f) => (
+                  <div
+                    key={f.label}
+                    className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 py-2"
+                  >
+                    <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400">
+                      <span className="truncate">{f.label}</span>
+                      <span className="font-bold tabular-nums text-slate-700 dark:text-slate-200">
+                        {f.score}/{f.maxScore}
+                      </span>
+                    </div>
+                    <div
+                      className={`font-semibold truncate mt-0.5 ${
+                        f.tone === 'good'
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : f.tone === 'warn'
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {f.value}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="crystal-well rounded-2xl p-4 flex flex-col justify-between gap-3">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      Adaptive TDEE Calibration
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      ปรับค่าเผาผลาญจากน้ำหนักจริง &amp; แคลอรี (21 วันล่าสุด)
+                    </p>
+                  </div>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 uppercase">
+                    {tdeeRes.confidence}
+                  </span>
+                </div>
+                <div className="flex items-baseline gap-2 pt-1">
+                  <span className="text-3xl font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400">
+                    {tdeeRes.adaptiveTdee.toLocaleString()}
+                  </span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">kcal/วัน (จริง)</span>
+                  {tdeeRes.deltaVsTheoretical !== 0 && (
+                    <span
+                      className={`text-xs font-bold tabular-nums ${
+                        tdeeRes.deltaVsTheoretical > 0 ? 'text-emerald-600' : 'text-amber-600'
+                      }`}
+                    >
+                      {tdeeRes.deltaVsTheoretical > 0 ? '+' : ''}
+                      {tdeeRes.deltaVsTheoretical} vs สูตร
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                  {tdeeRes.recommendationTh}
+                </p>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-[11px]">
+                <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2 text-center">
+                  <div className="text-slate-400">กินเฉลี่ย/วัน</div>
+                  <div className="font-bold tabular-nums text-slate-800 dark:text-slate-100">
+                    {tdeeRes.avgDailyIntakeKcal > 0 ? tdeeRes.avgDailyIntakeKcal.toLocaleString() : '-'}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2 text-center">
+                  <div className="text-slate-400">น้ำหนักเปลี่ยน</div>
+                  <div className="font-bold tabular-nums text-slate-800 dark:text-slate-100">
+                    {tdeeRes.spanDays > 0
+                      ? `${tdeeRes.weightDeltaKg > 0 ? '+' : ''}${tdeeRes.weightDeltaKg} kg`
+                      : '-'}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2 text-center">
+                  <div className="text-slate-400">ช่วงข้อมูล</div>
+                  <div className="font-bold tabular-nums text-slate-800 dark:text-slate-100">
+                    {tdeeRes.spanDays > 0 ? `${tdeeRes.spanDays} วัน` : '-'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Dual Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

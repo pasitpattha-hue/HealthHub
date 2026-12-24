@@ -63,6 +63,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import com.example.util.ImageDecodeUtil
+import com.example.util.TakePictureWithReadWriteGrant
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -114,6 +115,9 @@ fun AiSnapScreen(
     onOpenSettings: () -> Unit = {},
     onImageSelected: (Bitmap) -> Unit,
     onMultipleImagesSelected: (List<Bitmap>) -> Unit = { bmps -> bmps.forEach(onImageSelected) },
+    onLaunchCamera: (() -> Unit)? = null,
+    onLaunchGallery: (() -> Unit)? = null,
+    onLaunchMultiGallery: (() -> Unit)? = null,
     onToggleMultiScanMode: (Boolean) -> Unit = {},
     onToggleSavePhotosToDevice: (Boolean) -> Unit = {},
     onSelectQueueItem: (String) -> Unit = {},
@@ -139,32 +143,47 @@ fun AiSnapScreen(
     val coroutineScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     var permissionDeniedNotice by remember { mutableStateOf<String?>(null) }
-    var pendingCameraUriStr by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     var modelMenuExpanded by remember { mutableStateOf(false) }
     val shouldAutoExpandMore = formState.multiScanMode || formState.scanQueue.isNotEmpty()
     var showMoreOptions by remember { mutableStateOf(shouldAutoExpandMore) }
     LaunchedEffect(shouldAutoExpandMore) { if (shouldAutoExpandMore) showMoreOptions = true }
 
-    val takePictureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
-        val uri = pendingCameraUriStr?.let { Uri.parse(it) }
-        pendingCameraUriStr = null
-        if (success && uri != null) {
-            coroutineScope.launch {
-                val bmp = ImageDecodeUtil.decodeScaledBitmap(context, uri, maxDim = 1024)
-                if (bmp != null) {
-                    onImageSelected(bmp)
-                }
-            }
-        }
-    }
-
+    val imageDecodeErrorMsg = tr("ไม่สามารถอ่านไฟล์รูปภาพที่เลือกได้ กรุณาลองใหม่", "Unable to load selected image.")
     val cameraLaunchErrorMsg = tr("ไม่สามารถเปิดกล้องได้ กรุณาลองใหม่", "Unable to launch camera.")
     val cameraPermRequiredMsg = tr(
         "กรุณาอนุญาตสิทธิ์กล้องเพื่อถ่ายรูปอาหาร",
         "Camera permission is required to capture food or workout telemetry."
     )
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = TakePictureWithReadWriteGrant()
+    ) { success ->
+        val filePath = pendingCameraFilePath
+        pendingCameraFilePath = null
+        val file = filePath?.let { File(it) }
+        val hasBytes = file != null && file.exists() && file.length() > 0L
+        if ((success || hasBytes) && file != null) {
+            coroutineScope.launch {
+                val bmp = try {
+                    ImageDecodeUtil.decodeScaledBitmap(context, file, maxDim = 1024)
+                } finally {
+                    runCatching { file.delete() }
+                }
+                if (bmp != null) {
+                    permissionDeniedNotice = null
+                    onImageSelected(bmp)
+                } else {
+                    permissionDeniedNotice = imageDecodeErrorMsg
+                }
+            }
+        } else {
+            runCatching { file?.delete() }
+            if (success) {
+                permissionDeniedNotice = imageDecodeErrorMsg
+            }
+        }
+    }
 
     fun launchCameraCapture() {
         try {
@@ -175,7 +194,7 @@ fun AiSnapScreen(
                 "${context.packageName}.fileprovider",
                 photoFile
             )
-            pendingCameraUriStr = uri.toString()
+            pendingCameraFilePath = photoFile.absolutePath
             takePictureLauncher.launch(uri)
         } catch (_: Exception) {
             permissionDeniedNotice = cameraLaunchErrorMsg
@@ -194,6 +213,11 @@ fun AiSnapScreen(
     }
 
     fun openFoodCamera() {
+        if (onLaunchCamera != null) {
+            permissionDeniedNotice = null
+            onLaunchCamera()
+            return
+        }
         val granted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.CAMERA
@@ -213,9 +237,10 @@ fun AiSnapScreen(
             coroutineScope.launch {
                 val bmp = ImageDecodeUtil.decodeScaledBitmap(context, uri, maxDim = 1024)
                 if (bmp != null) {
+                    permissionDeniedNotice = null
                     onImageSelected(bmp)
                 } else {
-                    onImageSelected(SampleTelemetryGenerators.generateSample(formState.category))
+                    permissionDeniedNotice = imageDecodeErrorMsg
                 }
             }
         }
@@ -228,7 +253,10 @@ fun AiSnapScreen(
             coroutineScope.launch {
                 val decoded = uris.mapNotNull { ImageDecodeUtil.decodeScaledBitmap(context, it, maxDim = 1024) }
                 if (decoded.isNotEmpty()) {
+                    permissionDeniedNotice = null
                     onMultipleImagesSelected(decoded)
+                } else {
+                    permissionDeniedNotice = imageDecodeErrorMsg
                 }
             }
         }
@@ -393,7 +421,12 @@ fun AiSnapScreen(
                         icon = Icons.Default.PhotoLibrary,
                         isPrimary = false,
                         onClick = {
-                            photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            if (onLaunchGallery != null) {
+                                permissionDeniedNotice = null
+                                onLaunchGallery()
+                            } else {
+                                photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }
                         },
                         modifier = Modifier.weight(1f),
                         testTag = "photo_picker_button"
@@ -584,9 +617,14 @@ fun AiSnapScreen(
                             icon = Icons.Filled.Collections,
                             isPrimary = false,
                             onClick = {
-                                multiPhotoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
+                                if (onLaunchMultiGallery != null) {
+                                    permissionDeniedNotice = null
+                                    onLaunchMultiGallery()
+                                } else {
+                                    multiPhotoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
                             },
                             modifier = Modifier.fillMaxWidth(),
                             testTag = "multi_photo_picker_button"

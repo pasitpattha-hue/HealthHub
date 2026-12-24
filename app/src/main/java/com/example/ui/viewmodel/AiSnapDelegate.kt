@@ -1,7 +1,11 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
+import com.example.util.ImageDecodeUtil
+import java.io.File
 import com.example.data.health.GoogleHealthSyncManager
 import com.example.data.health.HuaweiHealthSyncManager
 import com.example.data.local.BodyCompEntity
@@ -131,6 +135,138 @@ class AiSnapDelegate(
     private var reconcileJob: Job? = null
     @Volatile
     private var isSavingQueue: Boolean = false
+
+    private val scannerPrefs by lazy {
+        application.getSharedPreferences(SCANNER_PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    fun prepareCameraCaptureFile(forceNutritionCategory: Boolean = false): File {
+        val imgDir = File(application.cacheDir, "images").apply { mkdirs() }
+        val photoFile = File.createTempFile("meal_snap_", ".jpg", imgDir)
+        scannerPrefs.edit()
+            .putString(KEY_PENDING_CAMERA_PATH, photoFile.absolutePath)
+            .putBoolean(KEY_PENDING_FORCE_NUTRITION, forceNutritionCategory)
+            .apply()
+        return photoFile
+    }
+
+    fun peekPendingCameraForceNutrition(): Boolean =
+        scannerPrefs.getBoolean(KEY_PENDING_FORCE_NUTRITION, false)
+
+    fun consumePendingCameraFilePath(): String? {
+        val path = scannerPrefs.getString(KEY_PENDING_CAMERA_PATH, null)
+        scannerPrefs.edit()
+            .remove(KEY_PENDING_CAMERA_PATH)
+            .remove(KEY_PENDING_FORCE_NUTRITION)
+            .apply()
+        return path
+    }
+
+    fun onCameraCaptureResult(
+        success: Boolean,
+        explicitFilePath: String? = null,
+        forceNutritionCategory: Boolean = false,
+        onLoaded: (() -> Unit)? = null
+    ) {
+        val persistedForce = peekPendingCameraForceNutrition()
+        val filePath = explicitFilePath ?: consumePendingCameraFilePath()
+        if (explicitFilePath != null) {
+            consumePendingCameraFilePath()
+        }
+        if (filePath.isNullOrBlank()) {
+            if (success) {
+                val msg = "⚠️ ไม่พบไฟล์รูปที่ถ่าย กรุณาลองถ่ายใหม่อีกครั้ง"
+                _aiSnapForm.value = _aiSnapForm.value.copy(statusMessage = msg)
+                showSnackbar(msg)
+            }
+            return
+        }
+
+        val file = File(filePath)
+        val hasWrittenBytes = file.exists() && file.length() > 0L
+        if (!success && !hasWrittenBytes) {
+            runCatching { file.delete() }
+            return
+        }
+
+        val shouldForceNutrition = forceNutritionCategory || persistedForce
+        _aiSnapForm.value = _aiSnapForm.value.copy(
+            isAnalyzing = true,
+            statusMessage = "📸 กำลังโหลดรูปภาพที่ถ่าย..."
+        )
+        scope.launch {
+            val bmp = try {
+                ImageDecodeUtil.decodeScaledBitmap(application, file, maxDim = 1024)
+            } finally {
+                runCatching { file.delete() }
+            }
+            if (bmp != null) {
+                if (shouldForceNutrition && !_aiSnapForm.value.multiScanMode) {
+                    _aiSnapForm.value = _aiSnapForm.value.copy(category = CategoryType.NUTRITION)
+                }
+                onLoaded?.invoke()
+                onImageSelected(bmp)
+            } else {
+                val msg = "⚠️ ไม่สามารถอ่านรูปที่ถ่ายได้ กรุณาลองถ่ายใหม่อีกครั้ง"
+                _aiSnapForm.value = _aiSnapForm.value.copy(
+                    isAnalyzing = false,
+                    statusMessage = msg
+                )
+                showSnackbar(msg)
+            }
+        }
+    }
+
+    fun onGalleryUriSelected(uri: Uri, onLoaded: (() -> Unit)? = null) {
+        _aiSnapForm.value = _aiSnapForm.value.copy(
+            isAnalyzing = true,
+            statusMessage = "📸 กำลังโหลดรูปภาพที่เลือก..."
+        )
+        scope.launch {
+            val bmp = ImageDecodeUtil.decodeScaledBitmap(application, uri, maxDim = 1024)
+            if (bmp != null) {
+                onLoaded?.invoke()
+                onImageSelected(bmp)
+            } else {
+                val msg = "⚠️ ไม่สามารถอ่านไฟล์รูปภาพที่เลือกได้ กรุณาลองเลือกรูปอื่น"
+                _aiSnapForm.value = _aiSnapForm.value.copy(
+                    isAnalyzing = false,
+                    statusMessage = msg
+                )
+                showSnackbar(msg)
+            }
+        }
+    }
+
+    fun onMultipleGalleryUrisSelected(uris: List<Uri>, onLoaded: (() -> Unit)? = null) {
+        if (uris.isEmpty()) return
+        _aiSnapForm.value = _aiSnapForm.value.copy(
+            statusMessage = "📸 กำลังโหลดรูปภาพ ${uris.size} รูป..."
+        )
+        scope.launch {
+            val decoded = uris.mapNotNull {
+                ImageDecodeUtil.decodeScaledBitmap(application, it, maxDim = 1024)
+            }
+            val failedCount = uris.size - decoded.size
+            if (decoded.isNotEmpty()) {
+                onLoaded?.invoke()
+                enqueueBatchImages(decoded, _aiSnapForm.value.category)
+                if (failedCount > 0) {
+                    showSnackbar("⚠️ อ่านรูปไม่ได้ $failedCount รูป (โหลดสำเร็จ ${decoded.size} รูป)")
+                }
+            } else {
+                val msg = "⚠️ ไม่สามารถอ่านไฟล์รูปภาพที่เลือกได้ (${uris.size} รูป)"
+                _aiSnapForm.value = _aiSnapForm.value.copy(statusMessage = msg)
+                showSnackbar(msg)
+            }
+        }
+    }
+
+    companion object {
+        private const val SCANNER_PREFS_NAME = "healthhub_scanner_prefs"
+        private const val KEY_PENDING_CAMERA_PATH = "pending_camera_file_path"
+        private const val KEY_PENDING_FORCE_NUTRITION = "pending_camera_force_nutrition"
+    }
 
     private fun markQueueItemFailed(itemId: String, savedPath: String?, error: Throwable) {
         _aiSnapForm.value = _aiSnapForm.value.copy(

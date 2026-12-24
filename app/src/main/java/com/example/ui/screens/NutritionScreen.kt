@@ -132,6 +132,7 @@ fun NutritionScreen(
     onConnectHuaweiHealth: () -> Unit = {},
     onSyncHuaweiHistory: () -> Unit = {},
     onCaptureMealPhotoWithGemini: (Bitmap) -> Unit = {},
+    onLaunchQuickCamera: (() -> Unit)? = null,
     onOpenAiMealScanner: () -> Unit = {},
     onAddMeal: (name: String, calories: Int, protein: Double, carbs: Double, fat: Double, sodium: Int, mealType: String) -> Unit,
     onDeleteMeal: (Long) -> Unit,
@@ -359,14 +360,18 @@ fun NutritionScreen(
                         icon = Icons.Default.CameraAlt,
                         isPrimary = true,
                         onClick = {
-                            val hasPerm = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.CAMERA
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (hasPerm) {
-                                cameraLauncher.launch(null)
+                            if (onLaunchQuickCamera != null) {
+                                onLaunchQuickCamera()
                             } else {
-                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                val hasPerm = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasPerm) {
+                                    cameraLauncher.launch(null)
+                                } else {
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
                             }
                         },
                         modifier = Modifier.weight(1f),

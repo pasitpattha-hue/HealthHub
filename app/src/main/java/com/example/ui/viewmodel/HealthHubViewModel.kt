@@ -818,6 +818,18 @@ class HealthHubViewModel @JvmOverloads constructor(
     }
 
     fun onImageSelected(bitmap: Bitmap) = aiSnapDelegate.onImageSelected(bitmap)
+    fun prepareCameraCaptureFile(forceNutritionCategory: Boolean = false) =
+        aiSnapDelegate.prepareCameraCaptureFile(forceNutritionCategory)
+    fun onCameraCaptureResult(
+        success: Boolean,
+        explicitFilePath: String? = null,
+        forceNutritionCategory: Boolean = false,
+        onLoaded: (() -> Unit)? = null
+    ) = aiSnapDelegate.onCameraCaptureResult(success, explicitFilePath, forceNutritionCategory, onLoaded)
+    fun onGalleryUriSelected(uri: android.net.Uri, onLoaded: (() -> Unit)? = null) =
+        aiSnapDelegate.onGalleryUriSelected(uri, onLoaded)
+    fun onMultipleGalleryUrisSelected(uris: List<android.net.Uri>, onLoaded: (() -> Unit)? = null) =
+        aiSnapDelegate.onMultipleGalleryUrisSelected(uris, onLoaded)
     fun enqueueBatchImages(bitmaps: List<Bitmap>, category: CategoryType = aiSnapForm.value.category) =
         aiSnapDelegate.enqueueBatchImages(bitmaps, category)
     fun setSavePhotosToDevice(enabled: Boolean) = aiSnapDelegate.setSavePhotosToDevice(enabled)

@@ -1,14 +1,21 @@
 package com.example.ui.screens
 
 import android.app.Application
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.example.util.TakePictureWithReadWriteGrant
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.Lifecycle
@@ -259,6 +266,128 @@ fun MainScreen(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         viewModel.onHuaweiHealthAuthResult(result.data)
+    }
+
+    // Hoist camera & photo picker launchers at MainScreen scope so results survive
+    // Activity recreation (e.g., low-memory camera launch on Samsung/Xiaomi/Android 14+).
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = TakePictureWithReadWriteGrant()
+    ) { success ->
+        viewModel.onCameraCaptureResult(
+            success = success,
+            onLoaded = { viewModel.selectTab(MainScreenTab.AI_LOGGER.index) }
+        )
+    }
+
+    var pendingLaunchForceNutrition by remember { mutableStateOf(false) }
+
+    fun startFoodCameraCapture(forceNutrition: Boolean) {
+        try {
+            val photoFile = viewModel.prepareCameraCaptureFile(forceNutritionCategory = forceNutrition)
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                photoFile
+            )
+            takePictureLauncher.launch(uri)
+        } catch (_: Exception) {
+            viewModel.showSnackbar("⚠️ ไม่สามารถเปิดกล้องได้ กรุณาลองใหม่อีกครั้ง")
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            startFoodCameraCapture(forceNutrition = pendingLaunchForceNutrition)
+        } else {
+            viewModel.showSnackbar("⚠️ กรุณาอนุญาตสิทธิ์กล้องเพื่อถ่ายรูปอาหาร")
+        }
+    }
+
+    fun requestOrLaunchFoodCamera(forceNutrition: Boolean) {
+        pendingLaunchForceNutrition = forceNutrition
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            startFoodCameraCapture(forceNutrition = forceNutrition)
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    val singlePhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.onGalleryUriSelected(
+                uri = uri,
+                onLoaded = { viewModel.selectTab(MainScreenTab.AI_LOGGER.index) }
+            )
+        }
+    }
+
+    val fallbackGetContentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.onGalleryUriSelected(
+                uri = uri,
+                onLoaded = { viewModel.selectTab(MainScreenTab.AI_LOGGER.index) }
+            )
+        }
+    }
+
+    val multiPhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            viewModel.onMultipleGalleryUrisSelected(
+                uris = uris,
+                onLoaded = { viewModel.selectTab(MainScreenTab.AI_LOGGER.index) }
+            )
+        }
+    }
+
+    val fallbackMultiGetContentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            viewModel.onMultipleGalleryUrisSelected(
+                uris = uris.take(10),
+                onLoaded = { viewModel.selectTab(MainScreenTab.AI_LOGGER.index) }
+            )
+        }
+    }
+
+    fun launchSingleGalleryPicker() {
+        try {
+            singlePhotoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        } catch (_: Exception) {
+            try {
+                fallbackGetContentLauncher.launch("image/*")
+            } catch (_: Exception) {
+                viewModel.showSnackbar("⚠️ ไม่สามารถเปิดคลังรูปภาพได้ กรุณาลองใหม่")
+            }
+        }
+    }
+
+    fun launchMultiGalleryPicker() {
+        try {
+            multiPhotoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        } catch (_: Exception) {
+            try {
+                fallbackMultiGetContentLauncher.launch(arrayOf("image/*"))
+            } catch (_: Exception) {
+                viewModel.showSnackbar("⚠️ ไม่สามารถเปิดคลังรูปภาพแบบหลายรูปได้ กรุณาลองใหม่")
+            }
+        }
     }
 
     LaunchedEffect(openEcosystemOnStart) {
@@ -557,6 +686,9 @@ fun MainScreen(
                             onOpenSettings = { viewModel.openSettingsDialog() },
                             onImageSelected = { viewModel.onImageSelected(it) },
                             onMultipleImagesSelected = { viewModel.enqueueBatchImages(it) },
+                            onLaunchCamera = { requestOrLaunchFoodCamera(forceNutrition = false) },
+                            onLaunchGallery = { launchSingleGalleryPicker() },
+                            onLaunchMultiGallery = { launchMultiGalleryPicker() },
                             onToggleMultiScanMode = { viewModel.setMultiScanMode(it) },
                             onToggleSavePhotosToDevice = { viewModel.setSavePhotosToDevice(it) },
                             onSelectQueueItem = { viewModel.selectQueueItem(it) },
@@ -661,6 +793,7 @@ fun MainScreen(
                                 viewModel.captureMealPhotoAndEstimateWithGemini(bitmap)
                                 viewModel.selectTab(MainScreenTab.AI_LOGGER.index)
                             },
+                            onLaunchQuickCamera = { requestOrLaunchFoodCamera(forceNutrition = true) },
                             onOpenAiMealScanner = {
                                 viewModel.setAiCategory(CategoryType.NUTRITION)
                                 viewModel.selectTab(MainScreenTab.AI_LOGGER.index)
